@@ -56,6 +56,11 @@ compiler enforces the architecture for you.
 `contracts` depends on nothing - just `audio_frame_t`, `station_event_t`, `station_cmd_t`, and
 the handle types. It exists solely to keep the graph acyclic.
 
+This is verified, not assumed: adding `#include "mumble/mumble.h"` to `audio.c` fails with
+`fatal error: mumble/mumble.h: No such file or directory`. ESP-IDF only puts a component's
+include directory on the search path for components that list it in `REQUIRES`, so an illegal
+dependency cannot be written by accident.
+
 ## Why a coordinator, and not three modules wired in main
 
 Three subsystems is the right count. But "connected together in main" puts the hard part - who
