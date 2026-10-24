@@ -1,0 +1,10 @@
+## Dependencies are added when the code that needs them lands, not before.
+##
+## Expected, in rough order (see docs/protocol.md):
+##   espressif/esp32-arduino-lib + M5Unified  — CoreS3 board bring-up (PMIC, expander, codecs)
+##   libopus                                  — voice codec, 24 kHz SWB
+##   nanopb                                   — Mumble control-channel protobufs
+## mbedTLS ships with ESP-IDF; no dependency needed for the TLS control channel.
+
+dependencies:
+  idf: ">=5.5"

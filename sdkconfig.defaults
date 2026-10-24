@@ -1,0 +1,30 @@
+# Committed defaults. The generated `sdkconfig` is NOT committed — change
+# things here (or via `make menuconfig`, then port the delta here).
+
+CONFIG_IDF_TARGET="esp32s3"
+
+# M5Stack CoreS3 / CoreS3 SE: 16 MB flash, 8 MB *quad* PSRAM.
+# Quad (not octal) is why GPIO33-37 stay free on this board.
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+# Note: IDF's Kconfig maps QIO (and QOUT) to the string "dio" for the image
+# header and esptool args by design - the ROM loader reads in DIO and quad mode
+# is engaged later. Seeing `--flash_mode dio` in the flash command is correct,
+# not a sign this setting was ignored.
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_QUAD=y
+CONFIG_SPIRAM_SPEED_80M=y
+
+# The default single-factory layout gives the app 1 MB, which WiFi + mbedTLS +
+# Opus will outgrow. Two OTA slots so six wall-mounted stations can be updated
+# without being taken down.
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# UNVERIFIED on real hardware. CoreS3's USB-C appears to reach the S3's native
+# USB. If `make log` is silent after the first flash, try
+# CONFIG_ESP_CONSOLE_USB_CDC=y instead.
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
+CONFIG_FREERTOS_HZ=1000

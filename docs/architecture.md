@@ -1,0 +1,215 @@
+# Software architecture
+
+No code exists yet. This is the shape the code should take and, more importantly, the rules
+about how the pieces are allowed to talk to each other.
+
+## The force that shapes everything: three timing domains
+
+This is not primarily a separation-of-concerns problem. It is a **real-time** problem, and the
+module boundaries fall out of that:
+
+| Domain | Deadline | What breaks if it slips |
+|---|---|---|
+| Audio | **Hard**, 20 ms, I2S DMA-driven | Clicks, dropouts, buffer underrun - instantly audible |
+| Network | Soft, ~100 ms | Jitter, a late packet concealed by the buffer |
+| UI | None | Nobody notices 50 ms |
+
+A design that lets the UI thread touch the network, or the network thread touch I2S, couples a
+domain with no deadline to one with a hard deadline. The specific failure that matters here:
+**a wall-mounted station whose touchscreen freezes because the server stopped answering looks
+broken**, even though audio and reconnection are working fine. That must be structurally
+impossible, not merely avoided by careful coding.
+
+## Component graph
+
+ESP-IDF components are the module boundary, so the dependency rules are enforced by the build
+rather than by discipline. An illegal `#include` fails to compile.
+
+```
+                         main/            init + wiring only
+                           │
+                      ┌────┴────┐
+                      │ station │        coordinator: session state machine, policy, config
+                      └────┬────┘
+            ┌──────────────┼──────────────┐
+            │              │              │
+         ┌──┴──┐      ┌────┴────┐     ┌───┴───┐
+         │ ui  │      │ mumble  │     │ audio │
+         └──┬──┘      └────┬────┘     └───┬───┘
+            │              │              │
+            └──────────────┼──────────────┘
+                           │
+                     ┌─────┴─────┐
+                     │ contracts │        shared types + handles, zero logic
+                     └───────────┘
+                           │
+                     ┌─────┴─────┐
+                     │    bsp    │        CoreS3: AXP2101, AW9523B, I2C bus, codec routing
+                     └───────────┘
+```
+
+**The rule that matters: `ui`, `mumble` and `audio` never depend on each other.** They depend
+only on `contracts` and `bsp`. Everything between them goes through `station` (control) or a
+ring buffer handed to both at init (data). Express this in each component's `REQUIRES` and the
+compiler enforces the architecture for you.
+
+`contracts` depends on nothing - just `audio_frame_t`, `station_event_t`, `station_cmd_t`, and
+the handle types. It exists solely to keep the graph acyclic.
+
+## Why a coordinator, and not three modules wired in main
+
+Three subsystems is the right count. But "connected together in main" puts the hard part - who
+owns *state* - either in `main` (which should be doing init, not policy) or implicitly in
+whichever module reaches for it first. Two things need an owner and have no natural home in any
+of the three:
+
+1. **Session state.** Am I connected? Which channel am I in? Is the mic live? The UI renders it,
+   the network changes it, audio is gated by it. If each subsystem keeps its own copy they drift.
+2. **Policy.** Reconnect backoff, what a button press means in the current state, whether to
+   transmit. This is the behaviour of the product and it belongs in one readable place, not
+   smeared across three modules' callbacks.
+
+`station` owns both. It is the only component that knows the others exist.
+
+The second thing missing from a three-module split is **`bsp`**. CoreS3 bring-up - AXP2101
+rails, AW9523B expander, taking the onboard ES7210 off the shared I2S bus - is a precondition
+for *both* audio and UI, and belongs to neither. It also earns its boundary empirically: this
+project has already changed target hardware twice. Everything above `bsp` should survive the
+third change.
+
+## Tasks
+
+Four tasks, not one per component. `station` and `ui` could in principle share a task; they are
+split because the UI does long blocking SPI transfers.
+
+| Task | Core | Prio | Trigger | Owns |
+|---|---|---|---|---|
+| `audio` | **1** | 22 | I2S DMA, every 20 ms | I2S r/w, Opus enc+dec, jitter buffer, mixer, sidetone |
+| `mumble` | 0 | 12 | socket + 5 s ping timer | TLS socket, protobuf, voice framing, server model |
+| `station` | 0 | 10 | command/event queues | Session state machine, policy, NVS config |
+| `ui` | 0 | 4 | 30 Hz tick + touch IRQ | Rendering, touch, screen stack |
+
+**Audio is pinned to core 1 and everything else to core 0.** ESP-IDF puts the WiFi task at
+priority 23 and the lwIP task at 18, both on core 0 - pinning audio to core 1 keeps the one hard
+deadline off the core that WiFi can monopolise. This is the single most important scheduling
+decision in the firmware.
+
+One audio task handles **both** directions. Encode (~6 ms) and decode comfortably fit one 20 ms
+frame, and a single task avoids a queue hop and a second 48 KB stack. Split it only if
+measurement says to.
+
+## Control plane and data plane are separate
+
+The common mistake is one queue for everything. Audio frames at 50 Hz behind a UI redraw event
+is how you get dropouts.
+
+**Control plane** - low rate, small messages, `station` is the hub:
+
+```
+ui ──cmd──▶ station ──cmd──▶ mumble
+                 ◀──event──
+audio ◀──state── station ──state──▶ ui
+```
+
+Commands and events are small structs on FreeRTOS queues. `station` never blocks in a handler;
+anything slow becomes a command to the task that owns it.
+
+**Data plane** - 50 Hz, bypasses `station` entirely. `station` creates two ring buffers at init
+and hands a handle to both `audio` and `mumble`; neither includes the other's headers.
+
+```
+mic ▶ I2S ▶ gate ▶ Opus enc ▶ [tx_ring] ▶ mumble ▶ TLS
+                                 (8 × ~120 B)
+
+TLS ▶ mumble ▶ [rx_ring] ▶ jitter ▶ Opus dec ×N ▶ mix ▶ +sidetone ▶ I2S ▶ ear
+                (encoded packets, not PCM)
+```
+
+Buffer **encoded** packets, never PCM - a few hundred bytes per frame instead of a few KB.
+
+## Multi-speaker mixing is a real requirement
+
+Mumble servers do not mix. Each talker arrives as a **separate stream keyed by session id**, and
+Opus decoders are stateful per stream, so N concurrent speakers means N live decoder instances
+plus a mixer.
+
+This costs more than the earlier single-decoder estimate in `docs/protocol.md`:
+
+| | |
+|---|---|
+| Opus encoder | ~25 KB |
+| Decoder pool, 3 concurrent speakers | ~54 KB |
+| **Codec state total** | **~79 KB**, against the ~45 KB first assumed |
+
+Three concurrent speakers is a policy choice, not a protocol one - on a layout intercom, more
+than three people talking at once is already unintelligible. The pool is allocated at init and
+leased by session id; a fourth talker is dropped rather than allocated for. Keep decoder state
+in **internal** SRAM - PSRAM latency in the codec hot loop costs more than the RAM is worth.
+
+## Session state machine
+
+Owned by `station`, rendered by `ui`, driven by events from `mumble`.
+
+```
+BOOT ▶ WIFI_CONNECTING ▶ TLS_HANDSHAKE ▶ AUTHENTICATING ▶ SYNCING ▶ READY
+          │                   │               │              │         │
+          └───────────────────┴───────────────┴──────────────┴─────────┘
+                                      ▼
+                                  BACKOFF ──(timer)──▶ WIFI_CONNECTING
+```
+
+`READY` is the only state where the mic may be live. Backoff is exponential with jitter and no
+ceiling on attempts: six wall-mounted units must self-heal without anyone walking over to them.
+Every transition is an event to `ui`, so the screen always shows the truth.
+
+## The UI rule
+
+**`ui` never calls into `mumble`, and never blocks on anything but its own rendering.** A tap
+posts an intent to `station` and returns. `station` decides what it means in the current state
+and issues a command. The screen updates when the resulting event arrives - not before.
+
+Consequence: a dead server produces a screen that still scrolls, still responds, and says
+"reconnecting". That is the behaviour this rule exists to buy.
+
+The UI renders from a **snapshot** that `station` publishes - a small struct, double-buffered or
+mutex-guarded with a sub-millisecond critical section. The UI never reads `mumble`'s live server
+model, which is mutated on the network task.
+
+## Testability: keep `mumble` host-buildable
+
+The Mumble client is being written from scratch against no reference implementation. Varint
+framing, protobuf round-trips, and the connect state machine are exactly the bugs that are
+cheap to find on a Mac and miserable to find over a serial cable.
+
+Make transport an injected interface - a struct of `read`/`write`/`close` function pointers -
+so `mumble` depends on no ESP-IDF header. Then the same code links against a host unit test with
+a mock or a real socket. This is worth the small indirection cost many times over.
+
+`audio` can be partly host-tested the same way (jitter buffer, mixer, gate - all pure logic).
+`bsp` and `ui` cannot be, and should not try.
+
+## What `main` does
+
+Nothing but ordering, and it should stay short enough to read in one screen:
+
+```
+bsp_init()                  PMIC rails, I2C, expander, ES7210 off the bus, ES8388 up, LCD, touch
+contracts_init()            ring buffers, queues
+station_init()              NVS config load, state machine, hands handles to the others
+audio_start()  mumble_start()  ui_start()
+```
+
+If `main` grows a decision, it belongs in `station`.
+
+## Open decisions
+
+- **UI toolkit.** LVGL on `esp_lcd` is the standard for a touch UI and is a managed component.
+  M5GFX comes free if M5Unified is used for `bsp`. Picking M5Unified for bring-up does not force
+  M5GFX for the UI, but mixing both means two graphics stacks in flash.
+- **Transmit trigger.** Voice activity detection versus a press-to-talk contact. VAD is nicer on
+  a layout where hands are busy; PTT is more predictable with six open mics. Affects `audio` and
+  the `station` policy, not the architecture.
+- **Where the channel list lives.** NVS config (deterministic, same order on all six stations)
+  versus discovered from `ChannelState`. `docs/protocol.md` argues for NVS.
+- Whether `station` and `ui` genuinely need separate tasks, or whether the UI's blocking SPI
+  transfers can be made asynchronous enough to merge them.

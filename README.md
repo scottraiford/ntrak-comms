@@ -1,0 +1,34 @@
+# ntrak-comms
+
+Wired intercom stations for a model railroad layout: six M5Stack CoreS3 units, each with a
+Module Audio stacked on the M-Bus, driving a TRRS headset or a rewired POTS handset, talking
+to a Mumble server on the LAN.
+
+## Status
+
+Scaffold. The firmware is an empty idle loop - no hardware has been on the bench yet.
+
+## Quickstart
+
+```sh
+make setup      # prints the ESP-IDF install steps (does not run them)
+make doctor     # checks toolchain, ESP-IDF, serial port
+make build
+```
+
+To flash: long-press **RESET** for ~3 s until the green LED lights, release, then:
+
+```sh
+make flash
+```
+
+`make help` lists everything.
+
+## Design record
+
+- [docs/architecture.md](docs/architecture.md) - components, tasks, control/data plane split,
+  session state machine.
+- [docs/hardware.md](docs/hardware.md) - board and module choice, the analog front end, pin
+  budget, per-station BOM.
+- [docs/protocol.md](docs/protocol.md) - the Mumble client, Opus settings, resource budget,
+  channel cycling.
