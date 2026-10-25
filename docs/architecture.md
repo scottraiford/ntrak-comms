@@ -165,7 +165,9 @@ BOOT ▶ WIFI_CONNECTING ▶ TLS_HANDSHAKE ▶ AUTHENTICATING ▶ SYNCING ▶ RE
 
 `READY` is the only state where the mic may be live. Backoff is exponential with jitter and no
 ceiling on attempts: six wall-mounted units must self-heal without anyone walking over to them.
-Every transition is an event to `ui`, so the screen always shows the truth.
+Every transition is an event to `ui`, so the screen always shows the truth. Concretely, every
+state except `READY` renders as the splash with a status line (`docs/ui.md` §2-3); only `READY`
+shows the PTT buttons.
 
 ## The UI rule
 
@@ -173,8 +175,9 @@ Every transition is an event to `ui`, so the screen always shows the truth.
 posts an intent to `station` and returns. `station` decides what it means in the current state
 and issues a command. The screen updates when the resulting event arrives - not before.
 
-Consequence: a dead server produces a screen that still scrolls, still responds, and says
-"reconnecting". That is the behaviour this rule exists to buy.
+Consequence: a dead server produces the splash with "Reconnecting" on its status line - a
+screen that still answers a touch (opening configuration, which is how a bad WiFi setting gets
+fixed) while `station` retries behind it. That is the behaviour this rule exists to buy.
 
 The UI renders from a **snapshot** that `station` publishes - a small struct, double-buffered or
 mutex-guarded with a sub-millisecond critical section. The UI never reads `mumble`'s live server

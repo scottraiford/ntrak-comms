@@ -57,37 +57,13 @@ straight back - the thing this whole design exists to avoid.
 Every endpoint presents as **CTIA**: electret mic on the sleeve, stereo headphone on tip/ring1,
 ground on ring2. Handsets are rewired to match, so there is exactly one electrical profile.
 
-**Mic-line DC sense - now optional.** With press-and-hold PTT on the touchscreen the mic is
-only live while a button is held, so the hook-switch-as-mute rationale is gone. What remains is
-a "no headset plugged in" indicator for the UI. If built, it is the same tap: a TRRS plug has
-four conductors and all four are spoken for, so the mic line's DC level is the only signal a
-handset has:
-
-```
-mic node ──[100k]──┬── CoreS3 Port B, G8 (ADC1)
-                   │
-               [100nF]
-                   │
-                  GND
-```
-
-τ = 10 ms: strips the audio AC, leaves the DC. With the module's ~2.2 kΩ bias off 3.3 V MICBIAS:
-
-| Condition | Mic node |
-|---|---|
-| Electret, no button | ~1.5-2.2 V |
-| Button A / 0 Ω short | ~0 V |
-| Button B / 150 Ω | ~0.21 V |
-| Button C / 250 Ω | ~0.34 V |
-| Button D / 500 Ω | ~0.61 V |
-
-Capture the baseline on jack insertion and threshold as a fraction of it, so electret variation
-between headsets does not matter. Mute the ADC path on a detected press - shorting the mic
-mid-stream makes an audible thump.
-
-**Hook switch = persistent 0 Ω short.** On-hook shorts the mic line, off-hook opens it. One
-contact gives hook detection *and* automatic mic muting, with the largest detection margin of
-any button band. A handset then looks like a headset whose button is held down in the cradle.
+**Headset presence comes from the module, not from custom wiring.** The Module Audio's STM32G030
+performs TRRS insertion detection and exposes it over I2C (0x33). An earlier draft designed a
+mic-line DC tap (100k + 100nF into Port B G8) to decode the CTIA inline-button resistances and a
+handset hook switch wired as a 0 Ω short; it is **not built**. With press-and-hold PTT on the
+touchscreen the mic is only live while a button is held, so the hook-switch-as-mute rationale
+is gone, and insertion detect covers the only remaining need. The circuit and threshold table
+are in git history (`4f3f6c1`) if a handset ever needs to signal more than presence.
 
 **Sidetone is mandatory, not optional.** A handset with no sidetone feels dead and users start
 shouting. Mix the mic path back into the earpiece at -12 to -18 dB, in the codec's analog bypass
@@ -105,13 +81,12 @@ hook-switch-vs-button signature.
 |---|---|
 | M5Stack CoreS3 SE | 40 |
 | M5Stack Module Audio | 18 |
-| Grove/HY2.0 cable, passives for the optional DC tap | 2 |
 | USB-C supply | 3 |
 | Printed wall cradle | 2 |
-| **Total** | **~65** |
+| **Total** | **~63** |
 
 Headset or handset is separate: $8-25 for a stock TRRS headset, $5-20 for a handset depending on
-whether it is surplus or new. Six stations land near $390 plus transducers.
+whether it is surplus or new. Six stations land near $380 plus transducers.
 
 ## References
 

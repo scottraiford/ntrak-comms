@@ -22,9 +22,9 @@ is ~70 px). FT6336U capacitive touch, 2 points. See `docs/hardware.md`.
 power on
    │
    ▼
-SPLASH (5 s)  ── WiFi connection starts here, in the background
+SPLASH "Booting"  ── WiFi connection starts here, in the background
    │  touched ─────────────────────────────────────▶ CONFIG
-   │ timeout
+   │ 5 s timeout
    ▼
 no configuration set? ──yes─────────────────────────▶ CONFIG
    │ no
@@ -33,20 +33,36 @@ WiFi up yet? ──no (failed) ────────────────�
    │ yes
    ▼
 PTT ──two-finger swipe──────────────────────────────▶ CONFIG
+   │ disconnect, or any other error
+   ▼
+SPLASH "Reconnecting" ──touched─────────────────────▶ CONFIG
+   │ READY again
+   ▼
+PTT
 ```
 
 WiFi association begins when the splash begins, so the decision at the 5 s timeout is "is it
 up", not "start trying". "No configuration set" means an empty WiFi SSID in NVS.
+
+**The splash is the screen for every state that is not READY.** A disconnect or any other
+error after boot returns to it, with the status line saying why; it returns to PTT when the
+station is READY again. It never bounces to the configuration UI on its own - that happens only
+for the initial boot failure. A touch on the splash opens the configuration UI at any time,
+including while reconnecting, which is how a bad WiFi setting gets fixed.
 
 ## 3. Splash
 
 A scaled-down render of the Orlando NTrak logo:
 `https://orlandontrak.com/wp-content/uploads/2023/07/Orlando-NTrak-Logo-New.png`
 
+The logo is **reduced in size** to leave room for a **status line at the bottom**: "Booting",
+"Reconnecting", or another informative line. One layout serves boot and every later not-READY
+state; only the text changes.
+
 Over **5 seconds**, color is added to the image in lines rising from the bottom. The refresh
 interval must be granular enough that the animation reads as smooth.
 
-Any touch during the splash opens the configuration UI.
+Any touch on the splash opens the configuration UI.
 
 ## 4. PTT screen
 
@@ -58,7 +74,7 @@ Buttons are **press-and-hold**. Transmissions are short; holding for the duratio
 A station **hears only the channel it has joined**.
 
 - **First press on a button whose channel is not joined: join only.** The station joins that
-  channel, and the button **grows with an animation to about 1.5x its size**, pushing and
+  channel, and the button **grows with an animation to about 2x its area**, pushing and
   squeezing the other three aside. The user usually reuses the last channel; the grown button
   makes that the easy target while the other three stay reachable.
 - If the finger is **still down when the grow animation completes**, transmission begins.
@@ -75,6 +91,12 @@ Every pane has the same frame: a top bar with **Back** on the left, the pane **t
 middle, **Save** on the right. The remaining space is split horizontally - the **top half shows
 information**, the **bottom half holds the scrollable list**.
 
+**Save** commits the pane's changes and returns to the parent pane. Configuration usually
+involves several changes at once, so saving never leaves the tree. Changes take effect on Save:
+a WiFi change reconnects in the background while configuration continues, and the information
+areas reflect it as it happens. **Back** returns to the parent pane. Leaving the tree from the
+root lands on PTT if the station is READY, otherwise on the splash.
+
 ### Root pane
 
 List: `WiFi configuration`, `Channel configuration`, `Audio configuration`.
@@ -83,6 +105,7 @@ Information: whether WiFi is connected, the station's IP address, the station's 
 ### WiFi configuration
 
 List: `Scan`, `Custom SSID`, `Password`.
+Information: the current **SSID** and the station's **IP address**, at least.
 
 - **Scan** scans for networks and lists them, with a lock icon on any that require a password.
   Selecting a secured network opens the password pane.
@@ -148,18 +171,18 @@ the error. `docs/protocol.md` has the sequence.
 
 ### Geometry under growth
 
-"About 1.5x size" needs a definition, because the two readings give very different layouts in a
-2x2 grid on 320x240 (base cells 160x120):
+Growth is **about 2x area**. The implementation is LVGL's flex layout: two flex rows in a flex
+column; animate the joined button's `flex_grow` and its row's from 1 to *g*, and the layout
+reflows every frame with no hand-written geometry. In a 2x2 grid on 320x240 (base cells
+160x120), one *g* on both axes gives:
 
-| Reading | Joined button | Diagonal button | Diagonal in mm |
-|---|---|---|---|
-| 1.5x **linear** (240x180) | 240x180 | **80x60** | 10 x 7.5 - below the fingertip minimum |
-| 1.5x **area** (~1.22x linear) | 192x144 | 128x96 | 16 x 12 - comfortable |
+| `flex_grow` *g* | Area | Joined button | Diagonal button | Diagonal in mm |
+|---|---|---|---|---|
+| 2.41 (= 1 + √2) | **2.0x** | 226x170 | 94x70 | 12 x 9 - at the fingertip minimum |
+| 2.0 | 1.78x | 213x160 | 107x80 | 13 x 10 - a little roomier |
 
-**Recommended: 1.5x area.** It is the natural LVGL implementation too: two flex rows in a flex
-column, animate the joined button's `flex_grow` from 1 to 1.5 and its row's from 1 to 1.5, and
-the layout reflows every frame with no hand-written geometry. Every button stays ≥ 96 px in
-both dimensions.
+Start at *g* = 2.41 for the specified 2x; drop toward 2.0 if the diagonal button feels cramped
+on hardware. The diagonal button's label gets one short line either way.
 
 ### The config list gets ~100 px
 
@@ -179,18 +202,21 @@ panes drop the halves and show only the top bar and the text being edited.
   the line exactly one row per frame** over 5 s; 30 Hz at 1.6 rows per frame is also smooth. No
   framebuffer in RAM is needed.
 
+### Headset presence
+
+The Module Audio's onboard STM32G030 performs TRRS insertion detection and reports it over I2C
+(address 0x33, register map in M5's driver source). That is the presence check. **No custom
+wiring**: the mic-line DC tap in earlier drafts is not built. Presence only drives a "no
+headset" indicator; press-and-hold PTT already gates the mic.
+
 ### Still unspecified
 
-- **The PTT screen while disconnected.** Per `docs/architecture.md`, a dropped server must leave
-  a responsive screen that says so - not a bounce to the config UI, which the boot flow does
-  only for the *initial* failure. The buttons should show a reconnecting state and refuse
-  presses until `READY`.
-- **Information content of the non-root panes.** Only the root pane's is specified.
-- **After Save.** Saving the WiFi pane should trigger a reconnect attempt and, on success, land
-  on the PTT screen rather than back in the tree.
-- **Headset detection.** With press-and-hold PTT the mic is only live while a button is held,
-  so the hook-switch-as-mute rationale for the mic-line DC sense (`docs/hardware.md`) is gone.
-  Its remaining use is a "no headset plugged in" indicator. Optional.
+- **Does the color wipe replay on every return to the splash?** Assumed: it plays once at boot;
+  on later returns the logo is shown already colored with only the status line changing. Five
+  seconds of animation per reconnect attempt would fight the backoff timer.
+- **Does Back discard unsaved changes on the pane?** Assumed yes - Save is the commit.
+- **Information content of the channel and audio panes.** The channel pane presumably previews
+  the four buttons as they will look; the audio pane the server and connection state.
 
 ### Button palette
 
