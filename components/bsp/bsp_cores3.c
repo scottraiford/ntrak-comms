@@ -25,6 +25,12 @@ esp_err_t bsp_touch_read(touch_point_t *pts, int max, int *count)
     return ESP_ERR_NOT_SUPPORTED;
 }
 
+esp_err_t bsp_audio_init(bsp_audio_t *out, int sample_rate)
+{
+    (void)out; (void)sample_rate;
+    return ESP_ERR_NOT_SUPPORTED;
+}
+
 esp_err_t bsp_speaker_set_muted(bool muted)
 {
     (void)muted;

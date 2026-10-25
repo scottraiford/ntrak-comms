@@ -48,6 +48,7 @@ setup:
 	@echo "brew install cmake ninja dfu-util ccache coreutils"
 	@echo "git clone -b v5.5.6 --depth 1 --shallow-submodules --recursive https://github.com/espressif/esp-idf.git $(IDF_PATH)"
 	@echo "$(IDF_PATH)/install.sh esp32s3"
+	@echo "git submodule update --init          # libopus, under components/opus"
 
 doctor:
 	@fail=0; \
@@ -118,6 +119,16 @@ MUMBLE_SRCS    := $(wildcard components/mumble/*.c)
 MUMBLE_TESTS   := $(patsubst components/mumble/host/test_%.c,$(HOST_BUILD)/test_%,$(wildcard components/mumble/host/test_*.c))
 UI_TESTS       := $(HOST_BUILD)/test_gesture
 STATION_TESTS  := $(HOST_BUILD)/test_station
+AUDIO_TESTS    := $(HOST_BUILD)/test_pipeline
+
+# The vendored libopus, built on the host with the device's configuration.
+OPUS_SRC_DIR   := components/opus/opus
+OPUS_SRCS      := $(filter-out %_demo.c %/opus_compare.c %/qext_compare.c %/mini_kfft.c %/analysis.c %/mlp.c %/mlp_data.c, \
+                  $(wildcard $(OPUS_SRC_DIR)/celt/*.c $(OPUS_SRC_DIR)/silk/*.c $(OPUS_SRC_DIR)/silk/fixed/*.c $(OPUS_SRC_DIR)/src/*.c))
+OPUS_OBJS      := $(patsubst $(OPUS_SRC_DIR)/%.c,$(HOST_BUILD)/opus/%.o,$(OPUS_SRCS))
+OPUS_CFLAGS    := -I$(OPUS_SRC_DIR)/include -I$(OPUS_SRC_DIR) -I$(OPUS_SRC_DIR)/celt -I$(OPUS_SRC_DIR)/silk \
+                  -I$(OPUS_SRC_DIR)/silk/fixed -I$(OPUS_SRC_DIR)/src \
+                  -DOPUS_BUILD -DFIXED_POINT=1 -DDISABLE_FLOAT_API -DVAR_ARRAYS -DHAVE_LRINT -DHAVE_LRINTF -DPACKAGE_VERSION=\"1.6.1\"
 MUMBLE_SERVER  ?= 192.168.26.1
 MUMBLE_CHANNEL ?= Red team
 
@@ -132,7 +143,7 @@ UI_CFLAGS      := -Icomponents/ui -Icomponents/ui/include
 
 .PHONY: host-test host-cli host-itest ui-sim ui-shots logo
 
-host-test: $(MUMBLE_TESTS) $(UI_TESTS) $(STATION_TESTS)
+host-test: $(MUMBLE_TESTS) $(UI_TESTS) $(STATION_TESTS) $(AUDIO_TESTS)
 	@for t in $^; do printf '%-26s ' "$$t"; $$t || exit 1; done
 
 $(HOST_BUILD)/test_%: components/mumble/host/test_%.c $(MUMBLE_SRCS) | $(HOST_BUILD)
@@ -143,6 +154,14 @@ $(HOST_BUILD)/test_gesture: components/ui/host/test_gesture.c components/ui/gest
 
 $(HOST_BUILD)/test_station: components/station/host/test_station.c components/station/station_core.c | $(HOST_BUILD)
 	@$(HOST_CC) $(HOST_CFLAGS) -Icomponents/station/include -o $@ $(filter %.c,$^)
+
+$(HOST_BUILD)/opus/%.o: $(OPUS_SRC_DIR)/%.c
+	@mkdir -p $(dir $@)
+	@$(HOST_CC) -std=gnu17 -O2 -w $(OPUS_CFLAGS) -c -o $@ $<
+
+$(HOST_BUILD)/test_pipeline: components/audio/host/test_pipeline.c components/audio/audio_pipeline.c components/audio/codec_libopus.c $(OPUS_OBJS) | $(HOST_BUILD)
+	@test -n "$(OPUS_SRCS)" || { echo "libopus submodule missing: git submodule update --init"; exit 1; }
+	@$(HOST_CC) $(HOST_CFLAGS) -Icomponents/audio -I$(OPUS_SRC_DIR)/include -o $@ $(filter %.c,$^) $(OPUS_OBJS) -lm
 
 $(HOST_BUILD)/mumble_cli: components/mumble/host/mumble_cli.c components/mumble/host/transport_openssl.c $(MUMBLE_SRCS) | $(HOST_BUILD)
 	@test -n "$(OPENSSL_DIR)" || { echo "openssl@3 not found: brew install openssl@3"; exit 1; }

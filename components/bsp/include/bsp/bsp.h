@@ -22,6 +22,15 @@ esp_err_t bsp_display_init(bsp_display_t *out);
 // FT6336U contacts, up to `max`; polled, not interrupt-driven (docs/hardware.md).
 esp_err_t bsp_touch_read(touch_point_t *pts, int max, int *count);
 
+// Full-duplex I2S to the Module Audio's ES8388, stereo 16-bit slots at
+// `sample_rate`, with the onboard ES7210 taken off the bus first. Both are
+// i2s_chan_handle_t.
+typedef struct {
+    void *tx;
+    void *rx;
+} bsp_audio_t;
+esp_err_t bsp_audio_init(bsp_audio_t *out, int sample_rate);
+
 // Onboard AW88298 speaker. Alert tones only - an open-air speaker beside the
 // mic brings AEC back, which this design exists to avoid.
 esp_err_t bsp_speaker_set_muted(bool muted);

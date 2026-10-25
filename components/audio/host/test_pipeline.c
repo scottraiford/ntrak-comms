@@ -1,0 +1,132 @@
+// The pipeline against real libopus: tone in, packets out, packets back in
+// as another talker, audio out. Checks prefill latency, loss concealment,
+// mixing, the slot limit, the PTT tail packet, sidetone and volume.
+#include "check.h"
+#include "audio_pipeline.h"
+#include "opus.h"
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+extern const audio_codec_ops_t audio_codec_libopus;
+
+#define RATE 24000
+#define F    480
+
+static int16_t tone[F * 64];
+static void make_tone(double hz, int amp) { for (int i = 0; i < F * 64; i++) tone[i] = (int16_t)(amp * sin(2 * M_PI * hz * i / RATE)); }
+static double rms(const int16_t *x, int n) { double s = 0; for (int i = 0; i < n; i++) s += (double)x[i] * x[i]; return sqrt(s / n); }
+
+static audio_pipeline_t *make(int sidetone_db, int volume)
+{
+    audio_pipeline_cfg_t cfg = { .sample_rate = RATE, .frame_samples = F, .bitrate = 32000, .complexity = 5,
+                                 .sidetone_db = sidetone_db, .volume = (uint8_t)volume };
+    audio_pipeline_t *p = audio_pipeline_create(&audio_codec_libopus, &cfg, malloc, malloc);
+    CHECK(p != NULL);
+    return p;
+}
+
+// Encode `n` frames of the tone through one pipeline, as packets from `session`.
+static int encode_frames(audio_pipeline_t *enc, audio_packet_t *pkts, int n, uint32_t session)
+{
+    int got = 0;
+    for (int i = 0; i < n; i++) {
+        if (audio_pipeline_capture(enc, tone + (size_t)i * F, &pkts[got])) { pkts[got].session = session; got++; }
+    }
+    return got;
+}
+
+int main(void)
+{
+    printf("libopus %s: encoder state %d B, decoder state %d B (x%d) -> ",
+           opus_get_version_string(), opus_encoder_get_size(1), opus_decoder_get_size(1), AP_MAX_TALKERS);
+    make_tone(440, 8000);
+    static int16_t out[F];
+    static int16_t silence[F];
+    static audio_packet_t pkts[64];
+    const double TONE_RMS = 8000 / sqrt(2);
+
+    // ---- idle: nothing in, nothing out ----
+    audio_pipeline_t *p = make(-60, 100);
+    audio_pipeline_render(p, silence, out, 0);
+    CHECK(rms(out, F) == 0);
+    CHECK(audio_pipeline_active_talkers(p) == 0);
+
+    // ---- capture: 20 ms frames, sequence in 10 ms units, no packets while muted except the tail ----
+    audio_pipeline_t *enc = make(-60, 100);
+    int n = encode_frames(enc, pkts, 4, 7);
+    CHECK(n == 4);
+    CHECK(pkts[0].sequence == 0 && pkts[1].sequence == 2 && pkts[3].sequence == 6);
+    CHECK(pkts[0].len > 10 && pkts[0].len < 200 && !pkts[0].last);
+    audio_pipeline_set_mic_muted(enc, true);
+    CHECK(audio_pipeline_capture(enc, tone, &pkts[4]) && pkts[4].last && pkts[4].sequence == 8);
+    CHECK(!audio_pipeline_capture(enc, tone, &pkts[5]));
+    CHECK(!audio_pipeline_capture(enc, tone, &pkts[5]));
+    audio_pipeline_set_mic_muted(enc, false);
+    CHECK(audio_pipeline_capture(enc, tone, &pkts[5]) && !pkts[5].last && pkts[5].sequence == 10);
+
+    // ---- one talker, packets arriving one per frame: 60 ms prefill, then audio, then silence after `last` ----
+    audio_pipeline_destroy(enc); enc = make(-60, 100);
+    n = encode_frames(enc, pkts, 12, 7);
+    pkts[11].last = true;
+    int audible = 0, first_audible = -1;
+    for (int i = 0; i < 20; i++) {
+        if (i < 12) audio_pipeline_receive(p, &pkts[i], (uint32_t)(i * 20));
+        audio_pipeline_render(p, silence, out, (uint32_t)(i * 20));
+        if (rms(out, F) > TONE_RMS * 0.3) { audible++; if (first_audible < 0) first_audible = i; }
+    }
+    CHECK(first_audible == 2);                      // primed once 3 packets (60 ms) had arrived
+    CHECK(audible == 12);                           // every encoded frame came out, none dropped
+    CHECK(audio_pipeline_active_talkers(p) == 0);   // freed after `last` drained
+
+    // ---- loss: one packet missing inside a burst is concealed, not a hole ----
+    n = encode_frames(enc, pkts, 16, 8);
+    int silent_inside = 0;
+    for (int i = 0; i < 24; i++) {
+        if (i < 16 && i != 8) audio_pipeline_receive(p, &pkts[i], (uint32_t)(1000 + i * 20));
+        audio_pipeline_render(p, silence, out, (uint32_t)(1000 + i * 20));
+        if (i >= 3 && i < 17 && rms(out, F) < TONE_RMS * 0.2) silent_inside++;
+    }
+    CHECK(silent_inside == 0);
+
+    // ---- late and duplicate packets are ignored ----
+    audio_pipeline_destroy(p); p = make(-60, 100);
+    n = encode_frames(enc, pkts, 6, 9);
+    for (int i = 0; i < 6; i++) audio_pipeline_receive(p, &pkts[i], 0);
+    audio_pipeline_receive(p, &pkts[2], 0);         // duplicate
+    int frames_out = 0;
+    for (int i = 0; i < 12; i++) { audio_pipeline_render(p, silence, out, (uint32_t)(i * 20)); if (rms(out, F) > TONE_RMS * 0.3) frames_out++; }
+    CHECK(frames_out == 6);
+
+    // ---- two talkers mix; a fourth is dropped ----
+    audio_pipeline_destroy(p); p = make(-60, 100);
+    make_tone(440, 4000);
+    n = encode_frames(enc, pkts, 8, 11);
+    for (int i = 0; i < 8; i++) { audio_packet_t q = pkts[i]; audio_pipeline_receive(p, &q, 0); q.session = 12; audio_pipeline_receive(p, &q, 0); q.session = 13; audio_pipeline_receive(p, &q, 0); q.session = 14; audio_pipeline_receive(p, &q, 0); }
+    CHECK(audio_pipeline_active_talkers(p) == 3);
+    audio_pipeline_render(p, silence, out, 0);
+    double three = rms(out, F);
+    CHECK(three > (4000 / sqrt(2)) * 2.0);          // three identical streams sum coherently
+    CHECK(three < 32767);
+
+    // ---- sidetone and volume ----
+    make_tone(440, 8000);
+    audio_pipeline_destroy(p); p = make(-6, 100);
+    audio_pipeline_render(p, tone, out, 0);
+    double side = rms(out, F);
+    CHECK(side > TONE_RMS * 0.40 && side < TONE_RMS * 0.60);   // -6 dB ~ 0.5
+    audio_pipeline_set_sidetone_db(p, -60);
+    audio_pipeline_render(p, tone, out, 0);
+    CHECK(rms(out, F) == 0);
+    audio_pipeline_set_sidetone_db(p, 0);
+    audio_pipeline_set_volume(p, 0);
+    audio_pipeline_render(p, tone, out, 0);
+    CHECK(rms(out, F) == 0);
+    audio_pipeline_set_volume(p, 50);
+    audio_pipeline_render(p, tone, out, 0);
+    CHECK(fabs(rms(out, F) - TONE_RMS * 0.5) < TONE_RMS * 0.05);
+
+    audio_pipeline_destroy(p);
+    audio_pipeline_destroy(enc);
+    DONE();
+}

@@ -9,6 +9,7 @@
 #include "station_nvs.h"
 #include "station_transport_esp.h"
 #include "mumble/mumble.h"
+#include "audio/audio.h"
 
 #include "esp_event.h"
 #include "esp_heap_caps.h"
@@ -221,9 +222,16 @@ static void op_resolve_channels(void *ctx, const station_config_t *cfg)
     station_core_on_channels(core, avail);
 }
 
-static void op_mic_enable(void *ctx, bool on) { (void)ctx; mic_open = on; }
+static void op_mic_enable(void *ctx, bool on) { (void)ctx; mic_open = on; audio_set_mic_muted(!on); }
 
-static void op_config_save(void *ctx, const station_config_t *cfg) { (void)ctx; station_nvs_save(cfg); }
+static void apply_audio_settings(const station_config_t *cfg)
+{
+    audio_set_volume(cfg->volume);
+    audio_set_sidetone_db(cfg->sidetone_db);
+    audio_set_bitrate(cfg->bitrate);
+}
+
+static void op_config_save(void *ctx, const station_config_t *cfg) { (void)ctx; station_nvs_save(cfg); apply_audio_settings(cfg); }
 
 static void op_publish(void *ctx, const station_evt_t *ev, const station_snapshot_t *snap)
 {
@@ -296,6 +304,7 @@ esp_err_t station_init(contracts_t *c)
     station_config_t cfg;
     station_nvs_load(&cfg);
     ESP_LOGI(TAG, "station \"%s\", server %s:%u, wifi \"%s\"", cfg.name, cfg.host, cfg.port, cfg.wifi_ssid);
+    apply_audio_settings(&cfg);
 
     esp_err_t err = wifi_init();
     if (err != ESP_OK) return err;

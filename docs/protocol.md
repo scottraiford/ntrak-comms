@@ -64,17 +64,18 @@ What is still to come, in internal RAM, against those 219 KB:
 |---|---|
 | Task stacks: audio 48, station 12, ui 10, main 4, IDF's own (WiFi, tcpip, timer, events, idle, ipc) ~20 | ~94 KB |
 | WiFi static rx/tx buffers (DMA, allocated at init) | ~16 KB |
-| Opus encoder + 3-decoder pool | ~79 KB |
+| Opus encoder + 3-decoder pool (**measured**, fixed-point) | 68.8 KB |
+| Audio frame buffers + decode scratch (internal) | ~10 KB |
 | I2S DMA buffers | ~20 KB |
 | LVGL draw buffers, 2 x 10 lines | ~13 KB |
 | Event loops, logging, slack | ~10 KB |
 | **Total** | **~232 KB against 219 KB** |
 
-**It is at the line, about 13 KB over on the estimates**, with the PSRAM policy already applied
-(TLS session, LVGL pool, the Mumble client, the snapshot, ring buffers and WiFi/lwIP's eligible
-buffers all in PSRAM). One lever closes it: libopus built with the pseudostack (-20 KB of audio
-task stack) or a decoder pool of 2 (-18 KB). Decide when `audio` first links and the Opus
-numbers stop being estimates.
+With the codec state measured rather than estimated, the projection **is about 12 KB over**, with the
+PSRAM policy already applied (TLS session, LVGL pool, the Mumble client, the snapshot, ring
+buffers, the three jitter FIFOs and WiFi/lwIP's eligible buffers all in PSRAM). The levers if
+hardware disagrees: libopus's pseudostack (`NONTHREADSAFE_PSEUDOSTACK`, -20 KB of audio task
+stack, and it fails loudly on overflow so it can be sized) or a decoder pool of 2.
 
 The two fixed costs that dominate are the **codec state (79 KB)** and the **audio task stack
 (48 KB)**. Levers, in order of cheapness: LVGL draw buffers at 20 lines instead of 40 (-25 KB,
@@ -157,9 +158,14 @@ A button whose channel does not exist on the server is shown disabled, not hidde
 
 ## Open questions
 
-- Opus on the device: Espressif's `esp_audio_codec` (binary, optimised for the S3's vector
-  unit) versus vendored libopus (open, host-testable, slower). Leaning `esp_audio_codec` - the
-  CPU budget is the constraint - with the pure-logic parts of `audio` host-tested regardless.
+- ~~Opus on the device~~ **Decided 2026-10-25: libopus 1.6.1 from source** (`components/opus`, a
+  shallow git submodule), fixed-point, no float API, no DNN features, compiled at -O2. From source
+  rather than Espressif's binary `esp_audio_codec` so codec state is placed with
+  `opus_*_get_size` + `_init` into internal RAM, and so `make host-test` runs the pipeline against
+  exactly the code the device runs. Measured state, fixed-point: **encoder 15,268 B, decoder
+  18,404 B** - a pool of 3 decoders plus the encoder is **68.8 KB**, against the 79 KB
+  estimated. The binary library stays the fallback if CPU measurement on hardware says the S3
+  cannot keep up with fixed-point libopus at 24 kHz, complexity 5.
 - The device transport: esp-tls behind `mumble_transport_t`, in `station`, with the read
   timeout mapped onto `esp_tls_conn_read` + `select`.
 - Whether M5Unified (via arduino-esp32 as a managed component) is the right way to get CoreS3

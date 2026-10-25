@@ -1,0 +1,201 @@
+#include "audio_pipeline.h"
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct {
+    bool     used, primed, ending, have_seq;
+    uint32_t session;
+    void    *dec;
+    int16_t *fifo;
+    int      head, count;
+    uint16_t next_seq;
+    uint32_t last_rx;
+} talker_t;
+
+struct audio_pipeline {
+    audio_codec_ops_t    ops;
+    audio_pipeline_cfg_t cfg;
+    void    *enc;
+    bool     muted, tail_sent;
+    uint16_t seq;
+    talker_t t[AP_MAX_TALKERS];
+    int16_t *tmp;                   // decode scratch
+    int32_t *mix;                   // frame accumulator
+    int32_t  vol_q8, side_q8;
+    int      fifo_samples, prefill_samples, max_decode, units_per_frame, samples_per_unit;
+};
+
+static int32_t db_to_q8(int db) { return db <= -60 ? 0 : (int32_t)(256.0f * powf(10.0f, db / 20.0f)); }
+
+audio_pipeline_t *audio_pipeline_create(const audio_codec_ops_t *codec, const audio_pipeline_cfg_t *cfg,
+                                        void *(*alloc_fast)(size_t), void *(*alloc_slow)(size_t))
+{
+    audio_pipeline_t *p = calloc(1, sizeof *p);
+    if (!p) return NULL;
+    p->ops = *codec;
+    p->cfg = *cfg;
+    p->samples_per_unit = cfg->sample_rate / 100;            // Mumble sequence units are 10 ms
+    p->units_per_frame = cfg->frame_samples / p->samples_per_unit;
+    p->fifo_samples = cfg->sample_rate * AP_FIFO_MS / 1000;
+    p->prefill_samples = cfg->sample_rate * AP_PREFILL_MS / 1000;
+    p->max_decode = cfg->sample_rate * AP_MAX_PACKET_MS / 1000;
+    p->vol_q8 = cfg->volume * 256 / 100;
+    p->side_q8 = db_to_q8(cfg->sidetone_db);
+
+    p->enc = p->ops.enc_create(cfg->sample_rate, cfg->bitrate, cfg->complexity, alloc_fast);
+    p->tmp = alloc_fast((size_t)p->max_decode * sizeof(int16_t));
+    p->mix = alloc_fast((size_t)cfg->frame_samples * sizeof(int32_t));
+    bool ok = p->enc && p->tmp && p->mix;
+    for (int i = 0; i < AP_MAX_TALKERS; i++) {
+        p->t[i].dec = p->ops.dec_create(cfg->sample_rate, alloc_fast);
+        p->t[i].fifo = alloc_slow((size_t)p->fifo_samples * sizeof(int16_t));
+        ok = ok && p->t[i].dec && p->t[i].fifo;
+    }
+    if (!ok) { audio_pipeline_destroy(p); return NULL; }
+    return p;
+}
+
+void audio_pipeline_destroy(audio_pipeline_t *p)
+{
+    if (!p) return;
+    if (p->enc) p->ops.enc_destroy(p->enc);
+    for (int i = 0; i < AP_MAX_TALKERS; i++) {
+        if (p->t[i].dec) p->ops.dec_destroy(p->t[i].dec);
+        free(p->t[i].fifo);
+    }
+    free(p->tmp);
+    free(p->mix);
+    free(p);
+}
+
+void audio_pipeline_set_mic_muted(audio_pipeline_t *p, bool muted)
+{
+    if (!muted) p->tail_sent = false;
+    p->muted = muted;
+}
+void audio_pipeline_set_volume(audio_pipeline_t *p, uint8_t volume) { p->vol_q8 = (volume > 100 ? 100 : volume) * 256 / 100; }
+void audio_pipeline_set_sidetone_db(audio_pipeline_t *p, int db) { p->side_q8 = db_to_q8(db); }
+
+// ---------------------------------------------------------------- capture
+
+bool audio_pipeline_capture(audio_pipeline_t *p, const int16_t *mic, audio_packet_t *out)
+{
+    bool last = false;
+    if (p->muted) {
+        if (p->tail_sent) return false;
+        p->tail_sent = true;                 // one closing frame carries the terminator bit
+        last = true;
+    }
+    int n = p->ops.enc_encode(p->enc, mic, p->cfg.frame_samples, out->data, AUDIO_MAX_ENCODED_BYTES);
+    if (n <= 0) return false;
+    out->session = 0;
+    out->sequence = p->seq;
+    out->len = (uint16_t)n;
+    out->last = last;
+    p->seq = (uint16_t)(p->seq + p->units_per_frame);
+    return true;
+}
+
+// ---------------------------------------------------------------- talker FIFOs
+
+static void fifo_push(audio_pipeline_t *p, talker_t *t, const int16_t *pcm, int n)
+{
+    if (n > p->fifo_samples) { pcm += n - p->fifo_samples; n = p->fifo_samples; }
+    int overflow = t->count + n - p->fifo_samples;
+    if (overflow > 0) { t->head = (t->head + overflow) % p->fifo_samples; t->count -= overflow; }
+    int tail = (t->head + t->count) % p->fifo_samples;
+    int first = p->fifo_samples - tail;
+    if (first > n) first = n;
+    memcpy(t->fifo + tail, pcm, (size_t)first * sizeof(int16_t));
+    if (n > first) memcpy(t->fifo, pcm + first, (size_t)(n - first) * sizeof(int16_t));
+    t->count += n;
+}
+
+static void fifo_pop(audio_pipeline_t *p, talker_t *t, int16_t *out, int n)
+{
+    int first = p->fifo_samples - t->head;
+    if (first > n) first = n;
+    memcpy(out, t->fifo + t->head, (size_t)first * sizeof(int16_t));
+    if (n > first) memcpy(out + first, t->fifo, (size_t)(n - first) * sizeof(int16_t));
+    t->head = (t->head + n) % p->fifo_samples;
+    t->count -= n;
+}
+
+static void slot_free(talker_t *t) { t->used = false; t->count = 0; t->head = 0; t->primed = false; t->ending = false; t->have_seq = false; }
+
+static talker_t *slot_for(audio_pipeline_t *p, uint32_t session, uint32_t now)
+{
+    for (int i = 0; i < AP_MAX_TALKERS; i++)
+        if (p->t[i].used && p->t[i].session == session) return &p->t[i];
+    talker_t *pick = NULL;
+    for (int i = 0; i < AP_MAX_TALKERS && !pick; i++) if (!p->t[i].used) pick = &p->t[i];
+    for (int i = 0; i < AP_MAX_TALKERS && !pick; i++)
+        if (p->t[i].ending && p->t[i].count == 0) pick = &p->t[i];
+    for (int i = 0; i < AP_MAX_TALKERS && !pick; i++)
+        if ((uint32_t)(now - p->t[i].last_rx) > AP_TALKER_TIMEOUT_MS) pick = &p->t[i];
+    if (!pick) return NULL;                                   // a fourth talker is dropped
+    slot_free(pick);
+    pick->used = true;
+    pick->session = session;
+    p->ops.dec_reset(pick->dec);
+    return pick;
+}
+
+void audio_pipeline_receive(audio_pipeline_t *p, const audio_packet_t *pkt, uint32_t now)
+{
+    talker_t *t = slot_for(p, pkt->session, now);
+    if (!t) return;
+    if (t->have_seq) {
+        int16_t d = (int16_t)(pkt->sequence - t->next_seq);
+        if (d < 0) return;                                     // late or duplicate
+        if (d > 0) {
+            int gap = d * p->samples_per_unit;
+            if (gap <= p->cfg.sample_rate * AP_MAX_GAP_MS / 1000) {
+                int n = p->ops.dec_decode(t->dec, NULL, 0, p->tmp, gap);   // conceal
+                if (n > 0) fifo_push(p, t, p->tmp, n);
+            }                                                  // else: resync silently
+        }
+    }
+    int n = p->ops.dec_nb_samples(t->dec, pkt->data, pkt->len);
+    if (n <= 0 || n > p->max_decode) return;
+    n = p->ops.dec_decode(t->dec, pkt->data, pkt->len, p->tmp, n);
+    if (n <= 0) return;
+    fifo_push(p, t, p->tmp, n);
+    t->next_seq = (uint16_t)(pkt->sequence + n / p->samples_per_unit);
+    t->have_seq = true;
+    t->last_rx = now;
+    t->ending = pkt->last;
+}
+
+// ---------------------------------------------------------------- render
+
+static inline int16_t clip16(int32_t v) { return v > 32767 ? 32767 : v < -32768 ? -32768 : (int16_t)v; }
+
+void audio_pipeline_render(audio_pipeline_t *p, const int16_t *mic, int16_t *out, uint32_t now)
+{
+    int F = p->cfg.frame_samples;
+    memset(p->mix, 0, (size_t)F * sizeof(int32_t));
+    for (int i = 0; i < AP_MAX_TALKERS; i++) {
+        talker_t *t = &p->t[i];
+        if (!t->used) continue;
+        if (!t->primed && (t->count >= p->prefill_samples || (t->ending && t->count > 0))) t->primed = true;
+        if (t->primed) {
+            int n = t->count < F ? t->count : F;
+            fifo_pop(p, t, p->tmp, n);
+            for (int k = 0; k < n; k++) p->mix[k] += p->tmp[k];
+            if (n < F) t->primed = false;                     // underrun: wait for the margin again
+        }
+        if (t->count == 0 && (t->ending || (uint32_t)(now - t->last_rx) > AP_TALKER_TIMEOUT_MS)) slot_free(t);
+    }
+    if (p->side_q8 > 0 && mic)
+        for (int k = 0; k < F; k++) p->mix[k] += (mic[k] * p->side_q8) >> 8;
+    for (int k = 0; k < F; k++) out[k] = clip16((p->mix[k] * p->vol_q8) >> 8);
+}
+
+int audio_pipeline_active_talkers(const audio_pipeline_t *p)
+{
+    int n = 0;
+    for (int i = 0; i < AP_MAX_TALKERS; i++) if (p->t[i].used) n++;
+    return n;
+}

@@ -203,7 +203,10 @@ pointers (`mumble_transport_t`) - so `mumble` depends on no ESP-IDF header. This
 works: see "What exists" in `docs/protocol.md`. Then the same code links against a host unit test with
 a mock or a real socket. This is worth the small indirection cost many times over.
 
-`audio` can be partly host-tested the same way (jitter buffer, mixer, gate - all pure logic).
+`audio` is host-tested the same way: `audio_pipeline.c` (per-talker jitter FIFOs with concealment,
+mixer, sidetone, volume, the PTT tail packet) runs against the vendored libopus in
+`test_pipeline.c`, so the codec the device uses is the codec the tests use. Only `audio.c` (I2S
+and the task) is device-only.
 `bsp` and `ui` cannot be, and should not try.
 
 ## What `main` does
