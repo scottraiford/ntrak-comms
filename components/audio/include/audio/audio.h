@@ -12,8 +12,12 @@
 
 #define AUDIO_TASK_CORE        1
 #define AUDIO_TASK_PRIORITY   22
-// libopus with VAR_ARRAYS wants 15-25 KB of stack inside the encode call.
-#define AUDIO_TASK_STACK   (48 * 1024)
+// libopus with VAR_ARRAYS keeps its scratch on this stack. Measured on the host
+// at this exact configuration (24 kHz, 20 ms, 32 kbps, complexity 5, decode with
+// concealment): 23.5 KB peak, an upper bound for 32-bit pointers. 32 KB leaves
+// ~8 KB for call frames and logging. Confirm with uxTaskGetStackHighWaterMark
+// on hardware; FreeRTOS's stack canary makes an overflow loud (docs/protocol.md).
+#define AUDIO_TASK_STACK   (32 * 1024)
 
 #define AUDIO_SAMPLE_RATE  24000      // super-wideband; docs/protocol.md
 #define AUDIO_FRAME        480        // 20 ms

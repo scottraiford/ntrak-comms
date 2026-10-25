@@ -62,20 +62,33 @@ What is still to come, in internal RAM, against those 219 KB:
 
 | | Internal RAM |
 |---|---|
-| Task stacks: audio 48, station 12, ui 10, main 4, IDF's own (WiFi, tcpip, timer, events, idle, ipc) ~20 | ~94 KB |
+| Task stacks: audio **32 (measured scratch + margin)**, station 12, ui 10, main 4, IDF's own ~20 | ~78 KB |
 | WiFi static rx/tx buffers (DMA, allocated at init) | ~16 KB |
 | Opus encoder + 3-decoder pool (**measured**, fixed-point) | 68.8 KB |
 | Audio frame buffers + decode scratch (internal) | ~10 KB |
 | I2S DMA buffers | ~20 KB |
 | LVGL draw buffer, 1 x 5 lines | ~3 KB |
 | Event loops, logging, slack | ~10 KB |
-| **Total** | **~222 KB against 219 KB** |
+| **Total** | **~206 KB against 219 KB** |
 
-With the codec state measured rather than estimated, the projection **is about 3 KB over - at the line, inside the estimates' noise**, with the
+With the codec state measured rather than estimated, the projection **fits with ~13 KB of headroom**, with the
 PSRAM policy already applied (TLS session, LVGL pool, the Mumble client, the snapshot, ring
-buffers, the three jitter FIFOs and WiFi/lwIP's eligible buffers all in PSRAM). The levers if
-hardware disagrees: libopus's pseudostack (`NONTHREADSAFE_PSEUDOSTACK`, -20 KB of audio task
-stack, and it fails loudly on overflow so it can be sized) or a decoder pool of 2.
+buffers, the three jitter FIFOs and WiFi/lwIP's eligible buffers all in PSRAM). The levers if hardware disagrees, in order:
+
+1. **The audio task stack is sized from a measurement**, not an estimate. libopus's scratch at
+   this configuration peaks at **23.5 KB** (host canary measurement, 2026-10-25, an upper bound
+   for the device's 32-bit pointers); with `VAR_ARRAYS` that scratch is on the task stack, so
+   32 KB carries ~8 KB of margin. The bench confirms it with `uxTaskGetStackHighWaterMark`.
+2. A decoder pool of 2 (-18 KB): two remote talkers at once instead of three. Sidetone is the
+   raw mic mixed into the output and never touches a decoder, so it is unaffected.
+3. libopus's pseudostack (`NONTHREADSAFE_PSEUDOSTACK`) with the scratch buffer in **PSRAM**:
+   the task stack drops to ~16 KB and the 23.5 KB of scratch leaves internal RAM entirely,
+   -32 KB, at a CPU cost that only hardware can measure (the S3's 64 KB data cache would hold
+   most of the working set). With the buffer internal instead it saves only ~4 KB. Either
+   way build it with `ENABLE_HARDENING`: **the plain pseudostack has no bounds check** and an
+   overflow silently corrupts the heap; hardened, `PUSH` calls `CELT_FATAL("pseudostack
+   overflow")`, which is how the 23.5 KB figure was bracketed. Only the audio task may call
+   libopus under this option - already true of the design.
 
 The two fixed costs that dominate are the **codec state (79 KB)** and the **audio task stack
 (48 KB)**. Levers, in order of cheapness: LVGL draw buffers at 20 lines instead of 40 (-25 KB,
