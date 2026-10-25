@@ -13,8 +13,8 @@ other end just hears narrower audio.
 
 Probed 2026-10-25 from the development network. **umurmur 0.2.20**, protocol **1.2.4**, Linux
 on MIPS (a router), port 64738. TLS 1.3 negotiates. `CodecVersion.opus = true`. Welcome text
-"Orlando N-Trak voice chat"; `ServerConfig.message_length = 512`. Channel tree: Root (0) → a
-default channel (1) → `Red team` (2), `Blue team` (3). Self-signed certificate, SHA-256
+"Orlando N-Trak voice chat"; `ServerConfig.message_length = 512`. Channel tree: Root (0) → `Lobby`
+(1) → `Red team` (2), `Blue team` (3). Self-signed certificate, SHA-256
 `d4c1785d558e0571a37d5784c18a40a79d749d9b8cb1b0a2db88c2cf2fd65779`.
 
 Two things the capture taught that the spec does not say:
@@ -59,6 +59,30 @@ Two traps that are cheap to avoid and expensive to debug:
 - **WiFi modem sleep must be off.** Power save adds 100 ms+ of jitter and ruins the experience.
 
 Core 0 carries WiFi and TLS; core 1 carries I2S, the codec and the audio pipeline.
+
+## What exists
+
+`components/mumble/` (2026-10-25): TLS control channel with hand-rolled protobuf, the legacy
+voice framing over the TCP tunnel, a merged channel/user model, join with confirmation, cert
+pinning, ping and liveness. Verified three ways, all without hardware:
+
+- `make host-test` - unit tests. `test_client.c` drives the state machine through a scripted
+  in-memory transport: handshake in the real server's order, partial-update merging, self
+  resolution after `ServerSync`, join confirmation, voice both ways, an oversized message
+  skipped, a frame split across reads, the ping timer, liveness, `Reject`, pinning.
+- `make host-cli` - `build-host/mumble_cli`, the same client on OpenSSL.
+- `make host-itest` - two CLI instances in one channel on the real server; one sends 25 fake
+  voice packets, the other counts what the server relays. **The server forwards Opus payloads
+  verbatim, so a recognisable fake payload proves the framing end to end with no codec.** It
+  creates two transient users (`ntrak-listen`, `ntrak-send`) for about eight seconds.
+
+**Protobuf is hand-rolled** (`pb.c`, ~130 lines): the message subset uses only varint, bool,
+string and bytes, and a generic wire-format reader with per-message field switches covers it.
+nanopb would add a Python generator to every build, including the host one, for no gain here.
+Unknown fields are skipped, so new server versions adding fields cost nothing.
+
+Not built: UDP with OCB2 (the `CryptSetup` key and nonces are kept for it), `VoiceTarget`,
+text messages out, positional audio.
 
 ## Protocol work
 
@@ -118,7 +142,11 @@ A button whose channel does not exist on the server is shown disabled, not hidde
 
 ## Open questions
 
-- Which ESP-IDF component provides libopus, versus vendoring it.
+- Opus on the device: Espressif's `esp_audio_codec` (binary, optimised for the S3's vector
+  unit) versus vendored libopus (open, host-testable, slower). Leaning `esp_audio_codec` - the
+  CPU budget is the constraint - with the pure-logic parts of `audio` host-tested regardless.
+- The device transport: esp-tls behind `mumble_transport_t`, in `station`, with the read
+  timeout mapped onto `esp_tls_conn_read` + `select`.
 - Whether M5Unified (via arduino-esp32 as a managed component) is the right way to get CoreS3
   board bring-up, or whether hand-written AXP2101/AW9523B init is less total weight. M5Unified's
   source is the reference either way.

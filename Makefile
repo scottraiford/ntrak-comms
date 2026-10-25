@@ -35,6 +35,10 @@ help:
 	@echo "  make clean       drop build output   |   make fullclean  also drops sdkconfig"
 	@echo "  make setup       print toolchain install instructions"
 	@echo ""
+	@echo "  make host-test   build and run the mumble unit tests on this Mac"
+	@echo "  make host-cli    build build-host/mumble_cli (OpenSSL stands in for esp-tls)"
+	@echo "  make host-itest  relay 25 voice packets through MUMBLE_SERVER=$(MUMBLE_SERVER)"
+	@echo ""
 	@echo "  PORT=$(if $(PORT),$(PORT),<none detected>)   IDF_PATH=$(IDF_PATH)"
 
 setup:
@@ -95,3 +99,47 @@ clean: check-idf
 
 fullclean: clean
 	@rm -f sdkconfig sdkconfig.old dependencies.lock
+
+# ---------------------------------------------------------------- host builds
+# `mumble` depends on nothing from ESP-IDF, so its unit tests and a CLI build
+# and run on the Mac with plain cc. OpenSSL stands in for esp-tls behind the
+# same injected transport interface.
+
+HOST_BUILD     := build-host
+HOST_CC        ?= cc
+OPENSSL_DIR    ?= $(shell brew --prefix openssl@3 2>/dev/null)
+HOST_CFLAGS    := -std=gnu17 -g -O1 -Wall -Wextra -Wno-unused-parameter \
+                  -Icomponents/mumble -Icomponents/mumble/include -Icomponents/mumble/host
+MUMBLE_SRCS    := $(wildcard components/mumble/*.c)
+MUMBLE_TESTS   := $(patsubst components/mumble/host/test_%.c,$(HOST_BUILD)/test_%,$(wildcard components/mumble/host/test_*.c))
+MUMBLE_SERVER  ?= 192.168.26.1
+MUMBLE_CHANNEL ?= Red team
+
+.PHONY: host-test host-cli host-itest
+
+host-test: $(MUMBLE_TESTS)
+	@for t in $^; do printf '%-26s ' "$$t"; $$t || exit 1; done
+
+$(HOST_BUILD)/test_%: components/mumble/host/test_%.c $(MUMBLE_SRCS) components/mumble/host/check.h | $(HOST_BUILD)
+	@$(HOST_CC) $(HOST_CFLAGS) -o $@ $(filter %.c,$^)
+
+$(HOST_BUILD)/mumble_cli: components/mumble/host/mumble_cli.c components/mumble/host/transport_openssl.c $(MUMBLE_SRCS) | $(HOST_BUILD)
+	@test -n "$(OPENSSL_DIR)" || { echo "openssl@3 not found: brew install openssl@3"; exit 1; }
+	@$(HOST_CC) $(HOST_CFLAGS) -I$(OPENSSL_DIR)/include -o $@ $^ -L$(OPENSSL_DIR)/lib -lssl -lcrypto
+
+host-cli: $(HOST_BUILD)/mumble_cli
+
+# Two clients in one channel on a real server: one sends 25 fake voice packets,
+# the other counts what the server relays. No codec involved.
+host-itest: $(HOST_BUILD)/mumble_cli
+	@$(HOST_BUILD)/mumble_cli $(MUMBLE_SERVER) -u ntrak-listen -j "$(MUMBLE_CHANNEL)" -l 6 > $(HOST_BUILD)/itest-listen.log 2>&1 & \
+	 pid=$$!; sleep 2; \
+	 $(HOST_BUILD)/mumble_cli $(MUMBLE_SERVER) -u ntrak-send -j "$(MUMBLE_CHANNEL)" -s 25 > $(HOST_BUILD)/itest-send.log 2>&1 \
+	   || { echo "sender failed:"; cat $(HOST_BUILD)/itest-send.log; kill $$pid 2>/dev/null; exit 1; }; \
+	 wait $$pid; \
+	 if grep -q "voice packets received: 25 " $(HOST_BUILD)/itest-listen.log; then \
+	   echo "host-itest: 25/25 voice packets relayed through $(MUMBLE_SERVER) (\"$(MUMBLE_CHANNEL)\")"; \
+	 else echo "host-itest FAILED:"; cat $(HOST_BUILD)/itest-listen.log; exit 1; fi
+
+$(HOST_BUILD):
+	@mkdir -p $@

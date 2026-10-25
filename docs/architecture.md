@@ -189,8 +189,9 @@ The Mumble client is being written from scratch against no reference implementat
 framing, protobuf round-trips, and the connect state machine are exactly the bugs that are
 cheap to find on a Mac and miserable to find over a serial cable.
 
-Make transport an injected interface - a struct of `read`/`write`/`close` function pointers -
-so `mumble` depends on no ESP-IDF header. Then the same code links against a host unit test with
+Transport is an injected interface - a struct of `connect`/`read`/`write`/`close` function
+pointers (`mumble_transport_t`) - so `mumble` depends on no ESP-IDF header. This is built and
+works: see "What exists" in `docs/protocol.md`. Then the same code links against a host unit test with
 a mock or a real socket. This is worth the small indirection cost many times over.
 
 `audio` can be partly host-tested the same way (jitter buffer, mixer, gate - all pure logic).
