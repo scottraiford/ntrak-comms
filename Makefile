@@ -44,6 +44,7 @@ help:
 	@echo "  make host-voice  a talker and a listener station, real codec, through MUMBLE_SERVER"
 	@echo "  make ui-sim      run the UI in an SDL window (c: two-finger swipe, d: drop server, x: deny join)"
 	@echo "  make ui-shots    headless tour of every screen -> build-host/shots/*.png"
+	@echo "  make mac-app     the whole station as a macOS app (build-host/NTrak Comms.app); make mac-run opens it"
 	@echo "  make logo        regenerate the splash logo asset from assets/"
 	@echo ""
 	@echo "  PORT=$(if $(PORT),$(PORT),<none detected>)   IDF_PATH=$(IDF_PATH)"
@@ -159,7 +160,7 @@ UI_SRCS        := components/ui/ui.c components/ui/ui_theme.c components/ui/ui_s
                   components/ui/ui_ptt.c components/ui/ui_config.c components/ui/gesture.c
 UI_CFLAGS      := -Icomponents/ui -Icomponents/ui/include
 
-.PHONY: host-test host-cli host-itest host-voice ui-sim ui-shots logo
+.PHONY: host-test host-cli host-itest host-voice ui-sim ui-shots logo mac mac-app mac-run
 
 host-test: $(MUMBLE_TESTS) $(UI_TESTS) $(STATION_TESTS) $(AUDIO_TESTS)
 	@for t in $^; do printf '%-26s ' "$$t"; $$t || exit 1; done
@@ -235,6 +236,39 @@ $(HOST_BUILD)/ui_sim: components/ui/host/ui_sim.c $(UI_SRCS) $(LVGL_OBJS) compon
 
 ui-sim: $(HOST_BUILD)/ui_sim
 	@$(HOST_BUILD)/ui_sim --logo components/ui/splash_logo.bin
+
+# ---- the Mac station: the whole thing minus hardware, as a program and an .app ----
+MAC_BIN  := $(HOST_BUILD)/ntrak-comms
+MAC_APP  := $(HOST_BUILD)/NTrak Comms.app
+MAC_SRCS := components/station/host/station_mac.c components/station/station_core.c \
+            components/station/station_bridge.c components/audio/audio_pipeline.c \
+            components/audio/codec_libopus.c components/mumble/host/transport_openssl.c \
+            components/mumble/host/udp_posix.c $(MUMBLE_SRCS) $(UI_SRCS)
+
+$(MAC_BIN): $(MAC_SRCS) $(LVGL_OBJS) $(OPUS_OBJS) components/ui/lv_conf.h | $(HOST_BUILD)
+	@test -n "$(OPENSSL_DIR)" || { echo "openssl@3 not found: brew install openssl@3"; exit 1; }
+	@$(HOST_CC) $(HOST_CFLAGS) $(MUMBLE_CFLAGS) $(UI_CFLAGS) $(LVGL_CFLAGS) -Icomponents/station/include \
+	   -Icomponents/audio -I$(OPUS_SRC_DIR)/include -I$(OPENSSL_DIR)/include -o $@ $(filter %.c,$^) \
+	   $(LVGL_OBJS) $(OPUS_OBJS) $(shell sdl2-config --libs) -L$(OPENSSL_DIR)/lib -lssl -lcrypto -lm -lpthread
+
+mac: $(MAC_BIN)
+
+# The bundle: binary, logo, icon from the logo, plist with the microphone usage
+# string. Ad-hoc signed so Gatekeeper is quiet; links SDL2 and OpenSSL from
+# Homebrew, so it runs on a Mac that has them.
+mac-app: $(MAC_BIN)
+	@rm -rf "$(MAC_APP)" && mkdir -p "$(MAC_APP)/Contents/MacOS" "$(MAC_APP)/Contents/Resources"
+	@cp $(MAC_BIN) "$(MAC_APP)/Contents/MacOS/ntrak-comms"
+	@cp components/ui/splash_logo.bin "$(MAC_APP)/Contents/Resources/"
+	@cp tools/mac/Info.plist "$(MAC_APP)/Contents/"
+	@.venv/bin/python tools/mac_icon.py $(HOST_BUILD)/mac/icon.iconset >/dev/null
+	@iconutil -c icns $(HOST_BUILD)/mac/icon.iconset -o "$(MAC_APP)/Contents/Resources/icon.icns"
+	@codesign -s - --force --deep "$(MAC_APP)" 2>/dev/null || true
+	@echo "built: $(MAC_APP)   (open it, or: make mac-run)"
+
+# Runs the app with the repo's stations.csv if there is one, else ~/.ntrak-comms/stations.csv.
+mac-run: mac-app
+	@if [ -f stations.csv ]; then open "$(MAC_APP)" --args --csv "$(CURDIR)/stations.csv"; else open "$(MAC_APP)"; fi
 
 # Headless tour of every screen -> build-host/shots/*.png
 ui-shots: $(HOST_BUILD)/ui_sim

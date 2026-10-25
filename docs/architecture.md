@@ -211,6 +211,19 @@ server: `make host-voice` starts a listener and a talker (`host/station_cli.c`),
 through the real codec over UDP, the listener decoding it - **101 audible frames for 100 sent**.
 That exercises every component but `bsp` on the real wire.
 
+**The Mac station** (`components/station/host/station_mac.c`, `make mac-app`) is the whole
+station minus hardware as a macOS app, for research, testing and demos. Two threads of our own
+mirror the device: the main thread owns SDL and LVGL (the UI task); a second owns the core,
+the bridge and the Mumble client (the station task), so the blocking TLS connect never touches
+the screen. SDL's audio callback is the audio task, paced by the sound card as I2S paces the
+device. Four mutex-guarded queues - commands, events, capture packets, received packets -
+stand in for the FreeRTOS ones, and the snapshot is copied under a mutex exactly as on the
+device. Right-click, a two-finger trackpad swipe (which macOS delivers as horizontal wheel
+motion) or `c` is the two-finger swipe. Configuration is a row of `stations.csv`
+(`~/.ntrak-comms/stations.csv` unless `--csv`), written back on Save; WiFi is a mock that is
+always up. **Nothing in shared code changed for it**: the device build is byte-identical
+before and after (DIRAM 135,447, binary 1,543,808).
+
 `audio` is host-tested the same way: `audio_pipeline.c` (per-talker jitter FIFOs with concealment,
 mixer, sidetone, volume, the PTT tail packet) runs against the vendored libopus in
 `test_pipeline.c`, so the codec the device uses is the codec the tests use. Only `audio.c` (I2S

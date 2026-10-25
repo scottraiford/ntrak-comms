@@ -1,0 +1,436 @@
+// The whole station as a macOS program, for research, testing and demos.
+//
+// Two threads of our own, mirroring the device: the main thread owns SDL and
+// LVGL (the UI task), a second owns station_core, the bridge and the Mumble
+// client (the station task) - so the blocking TLS connect never touches the
+// screen. SDL's audio callback is the audio task, paced by the sound card as
+// I2S paces the device. Four mutex-guarded queues stand in for the FreeRTOS
+// ones. Nothing in shared code changes for this file to exist.
+//
+//   right-click, a two-finger trackpad swipe, or `c`  ->  the two-finger swipe
+//   configuration lives in a row of stations.csv      ->  ~/.ntrak-comms/stations.csv
+//   logs, when there is no terminal                   ->  ~/.ntrak-comms/ntrak-comms.log
+
+#include "ui/ui_core.h"
+#include "station/station_core.h"
+#include "station/station_bridge.h"
+#include "audio_pipeline.h"
+#include "transport_openssl.h"
+#include "udp_posix.h"
+#include "splash_logo.h"
+#include "lvgl/lvgl.h"
+
+#include <SDL.h>
+#include <arpa/inet.h>
+#include <errno.h>
+#include <ifaddrs.h>
+#include <mach-o/dyld.h>
+#include <netinet/in.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+extern const audio_codec_ops_t audio_codec_libopus;
+
+#define RATE 24000
+#define F    480
+
+static uint32_t now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint32_t)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+}
+
+// ---------------------------------------------------------------- queues
+
+typedef struct { pthread_mutex_t m; uint8_t *buf; size_t esz, cap, head, count; } mq_t;
+
+static void mq_init(mq_t *q, size_t esz, size_t cap)
+{
+    pthread_mutex_init(&q->m, NULL);
+    q->buf = calloc(cap, esz); q->esz = esz; q->cap = cap; q->head = q->count = 0;
+}
+static bool mq_push(mq_t *q, const void *e)
+{
+    pthread_mutex_lock(&q->m);
+    bool ok = q->count < q->cap;
+    if (ok) { memcpy(q->buf + ((q->head + q->count) % q->cap) * q->esz, e, q->esz); q->count++; }
+    pthread_mutex_unlock(&q->m);
+    return ok;
+}
+static bool mq_pop(mq_t *q, void *e)
+{
+    pthread_mutex_lock(&q->m);
+    bool ok = q->count > 0;
+    if (ok) { memcpy(e, q->buf + q->head * q->esz, q->esz); q->head = (q->head + 1) % q->cap; q->count--; }
+    pthread_mutex_unlock(&q->m);
+    return ok;
+}
+
+static mq_t cmd_q, evt_q, tx_q, rx_q, cap_ring;
+static pthread_mutex_t snap_m = PTHREAD_MUTEX_INITIALIZER;
+static station_snapshot_t snap_shared;
+
+static _Atomic int a_mic_muted = 1, a_volume = 80, a_sidetone = -12, a_swipe, a_wifi_pending, a_scan_pending;
+
+// ---------------------------------------------------------------- paths
+
+static char home_dir[512], data_dir[600], exe_dir[1024];
+
+static void init_paths(void)
+{
+    const char *h = getenv("HOME");
+    snprintf(home_dir, sizeof home_dir, "%s", h ? h : "/tmp");
+    snprintf(data_dir, sizeof data_dir, "%s/.ntrak-comms", home_dir);
+    mkdir(data_dir, 0755);
+    char raw[1024]; uint32_t n = sizeof raw;
+    if (_NSGetExecutablePath(raw, &n) == 0 && realpath(raw, exe_dir)) {
+        char *slash = strrchr(exe_dir, '/');
+        if (slash) *slash = 0;
+    } else snprintf(exe_dir, sizeof exe_dir, ".");
+}
+
+// The bundle's Resources first, then the repo layout when run from a checkout.
+static bool resource(const char *name, char *out, size_t cap)
+{
+    snprintf(out, cap, "%s/../Resources/%s", exe_dir, name);
+    if (access(out, R_OK) == 0) return true;
+    snprintf(out, cap, "components/ui/%s", name);
+    return access(out, R_OK) == 0;
+}
+
+// ---------------------------------------------------------------- configuration: a row of stations.csv
+
+static const char *CSV_HEADER =
+    "station,name,wifi_ssid,wifi_psk,host,port,cert_fp,"
+    "b1_label,b1_channel,b1_color,b2_label,b2_channel,b2_color,"
+    "b3_label,b3_channel,b3_color,b4_label,b4_channel,b4_color,bitrate,volume,sidetone_db";
+
+static int split(char *line, char **f, int max)
+{
+    int n = 0;
+    char *p = line;
+    while (n < max) {
+        f[n++] = p;
+        char *c = strchr(p, ',');
+        if (!c) break;
+        *c = 0; p = c + 1;
+    }
+    char *nl = strpbrk(f[n - 1], "\r\n");
+    if (nl) *nl = 0;
+    return n;
+}
+
+static void cfg_set(station_config_t *c, const char *col, const char *v)
+{
+    if (!strcmp(col, "name")) snprintf(c->name, sizeof c->name, "%s", v);
+    else if (!strcmp(col, "wifi_ssid")) snprintf(c->wifi_ssid, sizeof c->wifi_ssid, "%s", v);
+    else if (!strcmp(col, "wifi_psk")) snprintf(c->wifi_psk, sizeof c->wifi_psk, "%s", v);
+    else if (!strcmp(col, "host")) snprintf(c->host, sizeof c->host, "%s", v);
+    else if (!strcmp(col, "port")) c->port = (uint16_t)atoi(v);
+    else if (!strcmp(col, "cert_fp")) snprintf(c->cert_fp, sizeof c->cert_fp, "%s", v);
+    else if (!strcmp(col, "bitrate")) c->bitrate = (uint32_t)atoi(v);
+    else if (!strcmp(col, "volume")) c->volume = (uint8_t)atoi(v);
+    else if (!strcmp(col, "sidetone_db")) c->sidetone_db = (int8_t)atoi(v);
+    else if (col[0] == 'b' && col[1] >= '1' && col[1] <= '4' && col[2] == '_') {
+        station_button_cfg_t *b = &c->buttons[col[1] - '1'];
+        if (!strcmp(col + 3, "label")) snprintf(b->label, sizeof b->label, "%s", v);
+        else if (!strcmp(col + 3, "channel")) snprintf(b->channel, sizeof b->channel, "%s", v);
+        else if (!strcmp(col + 3, "color")) b->color = (uint8_t)atoi(v);
+    }
+}
+
+static void cfg_row(const station_config_t *c, const char *station, char *out, size_t cap)
+{
+    size_t n = (size_t)snprintf(out, cap, "%s,%s,%s,%s,%s,%u,%s", station, c->name, c->wifi_ssid, c->wifi_psk, c->host, c->port, c->cert_fp);
+    for (int i = 0; i < STATION_BUTTONS && n < cap; i++)
+        n += (size_t)snprintf(out + n, cap - n, ",%s,%s,%u", c->buttons[i].label, c->buttons[i].channel, c->buttons[i].color);
+    if (n < cap) snprintf(out + n, cap - n, ",%u,%u,%d", (unsigned)c->bitrate, c->volume, c->sidetone_db);
+    for (char *p = out; *p; p++) if (*p == '\n' || *p == '\r') *p = ' ';
+}
+
+static bool csv_load(const char *path, const char *station, station_config_t *cfg)
+{
+    FILE *f = fopen(path, "r");
+    if (!f) return false;
+    char hdr[1024], line[1024];
+    if (!fgets(hdr, sizeof hdr, f)) { fclose(f); return false; }
+    char *cols[40]; int nc = split(hdr, cols, 40);
+    bool found = false;
+    while (fgets(line, sizeof line, f)) {
+        char *v[40]; int nv = split(line, v, 40);
+        if (nv < 1 || strcmp(v[0], station)) continue;
+        for (int i = 1; i < nv && i < nc; i++) if (v[i][0]) cfg_set(cfg, cols[i], v[i]);
+        found = true;
+        break;
+    }
+    fclose(f);
+    return found;
+}
+
+static void csv_save(const char *path, const char *station, const station_config_t *cfg)
+{
+    char *lines[256]; int n = 0; bool replaced = false;
+    char row[1024]; cfg_row(cfg, station, row, sizeof row);
+    FILE *f = fopen(path, "r");
+    if (f) {
+        char line[1024];
+        while (n < 255 && fgets(line, sizeof line, f)) {
+            size_t len = strlen(station);
+            if (n > 0 && !strncmp(line, station, len) && line[len] == ',') { lines[n++] = strdup(row); replaced = true; }
+            else { char *nl = strpbrk(line, "\r\n"); if (nl) *nl = 0; lines[n++] = strdup(line); }
+        }
+        fclose(f);
+    }
+    if (n == 0) lines[n++] = strdup(CSV_HEADER);
+    if (!replaced) lines[n++] = strdup(row);
+    f = fopen(path, "w");
+    if (!f) { fprintf(stderr, "cannot write %s: %s\n", path, strerror(errno)); return; }
+    for (int i = 0; i < n; i++) { fprintf(f, "%s\n", lines[i]); free(lines[i]); }
+    fclose(f);
+    fprintf(stderr, "configuration saved to %s\n", path);
+}
+
+static void cfg_defaults(station_config_t *c)
+{
+    memset(c, 0, sizeof *c);
+    snprintf(c->name, sizeof c->name, "mac-station");
+    c->port = 64738; c->bitrate = 32000; c->volume = 80; c->sidetone_db = -12;
+    for (int i = 0; i < STATION_BUTTONS; i++) { snprintf(c->buttons[i].label, 16, "Button %d", i + 1); c->buttons[i].color = (uint8_t)(i * 2); }
+}
+
+// ---------------------------------------------------------------- the station thread
+
+static station_core_t   *core;
+static station_bridge_t *bridge;
+static char csv_path[700], station_id[32], local_ip[16] = "127.0.0.1";
+
+static void find_local_ip(void)
+{
+    struct ifaddrs *ifs = NULL;
+    if (getifaddrs(&ifs) != 0) return;
+    for (struct ifaddrs *i = ifs; i; i = i->ifa_next) {
+        if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET || !strncmp(i->ifa_name, "lo", 2)) continue;
+        inet_ntop(AF_INET, &((struct sockaddr_in *)i->ifa_addr)->sin_addr, local_ip, sizeof local_ip);
+        break;
+    }
+    freeifaddrs(ifs);
+}
+
+static uint32_t op_now(void *c) { (void)c; return now_ms(); }
+static void op_wifi_connect(void *c, const char *s, const char *p) { (void)c; (void)s; (void)p; a_wifi_pending = 1; }
+static void op_wifi_scan(void *c) { (void)c; a_scan_pending = 1; }
+static void op_mic(void *c, bool on) { (void)c; a_mic_muted = !on; }
+static void op_save(void *c, const station_config_t *cfg)
+{
+    (void)c;
+    csv_save(csv_path, station_id, cfg);
+    a_volume = cfg->volume; a_sidetone = cfg->sidetone_db;
+}
+static void op_publish(void *c, const station_evt_t *ev, const station_snapshot_t *snap)
+{
+    (void)c;
+    pthread_mutex_lock(&snap_m);
+    snap_shared = *snap;
+    pthread_mutex_unlock(&snap_m);
+    if (!mq_push(&evt_q, ev)) fprintf(stderr, "event queue full\n");
+}
+
+static void voice_rx(void *c, const audio_packet_t *pkt) { (void)c; mq_push(&rx_q, pkt); }
+static void on_log(void *u, int level, const char *msg) { (void)u; if (level <= 2) fprintf(stderr, "[mumble] %s\n", msg); }
+
+static void *station_thread(void *arg)
+{
+    (void)arg;
+    station_cmd_t cmd;
+    audio_packet_t pkt;
+    for (;;) {
+        while (mq_pop(&cmd_q, &cmd)) station_core_command(core, &cmd);
+        if (atomic_exchange(&a_wifi_pending, 0)) station_core_on_wifi_up(core, local_ip);
+        if (atomic_exchange(&a_scan_pending, 0)) {
+            station_scan_entry_t e[3] = { { "LayoutNet", true, -42 }, { "Clubhouse", true, -55 }, { "Guest", false, -61 } };
+            station_core_on_scan(core, e, 3);
+        }
+        if (!station_bridge_poll(bridge, 5)) usleep(5000);
+        while (mq_pop(&tx_q, &pkt)) station_bridge_send_voice(bridge, &pkt);
+        station_core_tick(core);
+    }
+    return NULL;
+}
+
+// ---------------------------------------------------------------- audio: SDL's callback is the audio task
+
+static audio_pipeline_t *pipe_;
+static SDL_AudioDeviceID dev_in, dev_out;
+
+static void cap_cb(void *ud, Uint8 *stream, int len)
+{
+    (void)ud;
+    if (len == F * 2) mq_push(&cap_ring, stream);          // drop on overflow; the next frame is 20 ms away
+}
+
+static void play_cb(void *ud, Uint8 *stream, int len)
+{
+    (void)ud;
+    static int16_t mic[F];
+    static int muted = -1, volume = -1, sidetone = -1000;
+    if (len != F * 2) { memset(stream, 0, (size_t)len); return; }
+    if (!mq_pop(&cap_ring, mic)) memset(mic, 0, sizeof mic);
+    int m = a_mic_muted, v = a_volume, s = a_sidetone;
+    if (m != muted) { muted = m; audio_pipeline_set_mic_muted(pipe_, muted); }
+    if (v != volume) { volume = v; audio_pipeline_set_volume(pipe_, (uint8_t)volume); }
+    if (s != sidetone) { sidetone = s; audio_pipeline_set_sidetone_db(pipe_, sidetone); }
+    uint32_t t = now_ms();
+    audio_packet_t pkt;
+    if (audio_pipeline_capture(pipe_, mic, &pkt)) mq_push(&tx_q, &pkt);
+    while (mq_pop(&rx_q, &pkt)) audio_pipeline_receive(pipe_, &pkt, t);
+    audio_pipeline_render(pipe_, mic, (int16_t *)stream, t);
+}
+
+static bool audio_open(void)
+{
+    SDL_AudioSpec want = { .freq = RATE, .format = AUDIO_S16SYS, .channels = 1, .samples = F }, have;
+    want.callback = play_cb;
+    dev_out = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
+    if (!dev_out) { fprintf(stderr, "no playback device: %s\n", SDL_GetError()); return false; }
+    want.callback = cap_cb;
+    dev_in = SDL_OpenAudioDevice(NULL, 1, &want, &have, 0);
+    if (!dev_in) fprintf(stderr, "no capture device (%s); the mic is silent\n", SDL_GetError());
+    SDL_PauseAudioDevice(dev_out, 0);
+    if (dev_in) SDL_PauseAudioDevice(dev_in, 0);
+    return true;
+}
+
+// ---------------------------------------------------------------- input: the two-finger swipe
+
+// Runs inside SDL_PumpEvents on the main thread; it only sets a flag that the
+// UI loop acts on outside LVGL's own event handling.
+static int event_watch(void *ud, SDL_Event *e)
+{
+    (void)ud;
+    static float wheel_acc; static uint32_t wheel_t0;
+    if (e->type == SDL_MOUSEBUTTONDOWN && e->button.button == SDL_BUTTON_RIGHT) a_swipe = 1;
+    else if (e->type == SDL_KEYDOWN && e->key.keysym.sym == SDLK_c) a_swipe = 1;
+    else if (e->type == SDL_MOUSEWHEEL) {
+        // A two-finger trackpad swipe arrives as horizontal wheel motion.
+        uint32_t t = now_ms();
+        if (t - wheel_t0 > 400) wheel_acc = 0;
+        wheel_t0 = t;
+        wheel_acc += e->wheel.preciseX;
+        if (wheel_acc > 24 || wheel_acc < -24) { a_swipe = 1; wheel_acc = 0; }
+    }
+    return 0;
+}
+
+static void ui_send(void *ctx, const station_cmd_t *cmd) { (void)ctx; mq_push(&cmd_q, cmd); }
+
+// ---------------------------------------------------------------- main
+
+int main(int argc, char **argv)
+{
+    init_paths();
+    snprintf(csv_path, sizeof csv_path, "%s/stations.csv", data_dir);
+    snprintf(station_id, sizeof station_id, "1");
+    const char *server = NULL, *logo_arg = NULL;
+    float zoom = 3.0f;
+    int exit_after = 0;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--csv") && i + 1 < argc) snprintf(csv_path, sizeof csv_path, "%s", argv[++i]);
+        else if (!strcmp(argv[i], "--station") && i + 1 < argc) snprintf(station_id, sizeof station_id, "%s", argv[++i]);
+        else if (!strcmp(argv[i], "--server") && i + 1 < argc) server = argv[++i];
+        else if (!strcmp(argv[i], "--zoom") && i + 1 < argc) zoom = (float)atof(argv[++i]);
+        else if (!strcmp(argv[i], "--logo") && i + 1 < argc) logo_arg = argv[++i];
+        else if (!strcmp(argv[i], "--exit-after") && i + 1 < argc) exit_after = atoi(argv[++i]);
+        else { fprintf(stderr, "usage: ntrak-comms [--csv FILE] [--station ID] [--server HOST] [--zoom N] [--logo FILE] [--exit-after S]\n"); return 2; }
+    }
+    if (!isatty(2)) {                                        // launched from Finder: keep a log
+        char log[700]; snprintf(log, sizeof log, "%s/ntrak-comms.log", data_dir);
+        freopen(log, "a", stderr); setvbuf(stderr, NULL, _IOLBF, 0);
+        freopen(log, "a", stdout); setvbuf(stdout, NULL, _IOLBF, 0);
+    }
+    fprintf(stderr, "ntrak-comms (mac): config %s station %s\n", csv_path, station_id);
+
+    station_config_t cfg;
+    cfg_defaults(&cfg);
+    if (!csv_load(csv_path, station_id, &cfg)) fprintf(stderr, "no row '%s' in %s; using defaults (save in the configuration UI to create it)\n", station_id, csv_path);
+    if (server) snprintf(cfg.host, sizeof cfg.host, "%s", server);
+    snprintf(cfg.wifi_ssid, sizeof cfg.wifi_ssid, "mac");     // the Mac has a network; the core proceeds to the server
+    find_local_ip();
+    a_volume = cfg.volume; a_sidetone = cfg.sidetone_db;
+
+    static uint8_t logo[SPLASH_LOGO_BYTES];
+    char logo_path[1100];
+    if (logo_arg) snprintf(logo_path, sizeof logo_path, "%s", logo_arg);
+    else if (!resource("splash_logo.bin", logo_path, sizeof logo_path)) { fprintf(stderr, "splash_logo.bin not found\n"); return 1; }
+    FILE *lf = fopen(logo_path, "rb");
+    if (!lf || fread(logo, 1, sizeof logo, lf) != sizeof logo) { fprintf(stderr, "cannot read %s\n", logo_path); return 1; }
+    fclose(lf);
+
+    mq_init(&cmd_q, sizeof(station_cmd_t), 16);
+    mq_init(&evt_q, sizeof(station_evt_t), 32);
+    mq_init(&tx_q, sizeof(audio_packet_t), 8);
+    mq_init(&rx_q, sizeof(audio_packet_t), 16);
+    mq_init(&cap_ring, F * sizeof(int16_t), 4);
+
+    audio_pipeline_cfg_t pc = { .sample_rate = RATE, .frame_samples = F, .bitrate = (int)cfg.bitrate, .complexity = 5,
+                                .sidetone_db = cfg.sidetone_db, .volume = cfg.volume };
+    pipe_ = audio_pipeline_create(&audio_codec_libopus, &pc, malloc, malloc);
+    if (!pipe_) { fprintf(stderr, "audio pipeline failed\n"); return 1; }
+
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_EVENTS) != 0) { fprintf(stderr, "SDL: %s\n", SDL_GetError()); return 1; }
+    lv_init();
+    lv_tick_set_cb(now_ms);
+    lv_display_t *disp = lv_sdl_window_create(320, 240);
+    lv_sdl_window_set_zoom(disp, zoom);
+    lv_sdl_window_set_title(disp, "NTrak Comms");
+    lv_sdl_mouse_create();
+    SDL_AddEventWatch(event_watch, NULL);
+    audio_open();
+
+    mumble_transport_t *tr = transport_openssl_new();
+    mumble_udp_t *udp = udp_posix_new();
+    station_bridge_io_t io = { .voice_rx = voice_rx, .now_ms = now_ms, .log = on_log, .log_level = 2 };
+    bridge = station_bridge_create(NULL, tr, udp, &io);
+    station_ops_t ops = {
+        .ctx = bridge, .now_ms = op_now, .wifi_connect = op_wifi_connect, .wifi_scan = op_wifi_scan,
+        .server_connect = station_bridge_server_connect, .server_disconnect = station_bridge_server_disconnect,
+        .server_join = station_bridge_server_join, .resolve_channels = station_bridge_resolve_channels,
+        .mic_enable = op_mic, .config_save = op_save, .publish = op_publish,
+    };
+    core = station_core_create(&ops, &cfg);                 // publishes BOOT/WIFI_CONNECTING into evt_q
+    station_bridge_set_core(bridge, core);
+
+    ui_sink_t sink = { .send = ui_send };
+    ui_init(&sink, logo, now_ms());
+
+    pthread_t th;
+    pthread_create(&th, NULL, station_thread, NULL);
+
+    uint32_t t0 = now_ms();
+    station_evt_t ev;
+    station_snapshot_t snap;
+    for (;;) {
+        while (mq_pop(&evt_q, &ev)) {
+            pthread_mutex_lock(&snap_m);
+            snap = snap_shared;
+            pthread_mutex_unlock(&snap_m);
+            ui_apply(&ev, &snap);
+        }
+        if (atomic_exchange(&a_swipe, 0)) ui_two_finger_swipe();
+        ui_tick(now_ms());
+        lv_timer_handler();
+        if (exit_after && now_ms() - t0 > (uint32_t)exit_after * 1000) {
+            pthread_mutex_lock(&snap_m);
+            fprintf(stderr, "exit-after: state %d joined %d\n", snap_shared.state, snap_shared.joined);
+            pthread_mutex_unlock(&snap_m);
+            return 0;
+        }
+        usleep(4000);
+    }
+}

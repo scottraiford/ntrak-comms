@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>               <string>ntrak-comms</string>
+    <key>CFBundleDisplayName</key>        <string>NTrak Comms</string>
+    <key>CFBundleIdentifier</key>         <string>local.ntrak-comms.station</string>
+    <key>CFBundleVersion</key>            <string>0.1</string>
+    <key>CFBundleShortVersionString</key> <string>0.1</string>
+    <key>CFBundlePackageType</key>        <string>APPL</string>
+    <key>CFBundleExecutable</key>         <string>ntrak-comms</string>
+    <key>CFBundleIconFile</key>           <string>icon</string>
+    <key>LSMinimumSystemVersion</key>     <string>12.0</string>
+    <key>NSHighResolutionCapable</key>    <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>The station needs the microphone to talk on the intercom.</string>
+</dict>
+</plist>
