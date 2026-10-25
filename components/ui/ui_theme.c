@@ -1,4 +1,5 @@
 #include "ui_theme.h"
+#include "contracts/station_schema.h"
 #include <string.h>
 
 const lv_font_t *ui_font_small  = &lv_font_montserrat_14;
@@ -6,11 +7,8 @@ const lv_font_t *ui_font_body   = &lv_font_montserrat_16;
 const lv_font_t *ui_font_button = &lv_font_montserrat_20;
 
 // docs/ui.md §7: eight colours distinct at ~100 px, none of them the chrome colour.
-static const uint32_t palette[UI_PALETTE_N] = {
-    0xD64545, 0xE8842C, 0x3FA34D, 0x2AA198, 0x3B82C4, 0x8E5BB5, 0xD86FA1, 0x8A8F98,
-};
 
-lv_color_t ui_palette(uint8_t idx) { return lv_color_hex(palette[idx % UI_PALETTE_N]); }
+lv_color_t ui_palette(uint8_t idx) { return lv_color_hex(station_palette[idx % STATION_PALETTE_N]); }
 
 lv_color_t ui_text_on(lv_color_t bg)
 {

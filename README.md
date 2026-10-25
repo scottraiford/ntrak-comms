@@ -15,7 +15,8 @@ has been on the bench yet.** What exists:
   touchscreen buttons that join a channel first and transmit once the server confirms.
 - The screens (LVGL 9.6): a logo splash whose status line says what is wrong, the PTT grid with
   the 2x grow animation, and a configuration tree (WiFi scan, channels from the server's own
-  list, audio and server settings, update mode) reached by a two-finger swipe.
+  list, audio and server settings, remote configuration) reached by a two-finger swipe - and the
+  same settings on a web page served by the station, generated from one shared schema.
 - Signed over-the-air updates with rollback (below), per-station provisioning as an NVS image,
   and the whole station as a macOS app for demos and testing.
 - 1,355 host checks across eight test programs, two host stations relaying real voice through
@@ -64,18 +65,22 @@ pane's Save writes it. Needs SDL2 and OpenSSL from Homebrew.
   voice targets.
 - [docs/ui.md](docs/ui.md) - the screens: splash, PTT, configuration tree, keyboard; NVS.
 
-## Updating a station over WiFi
+## Configuring and updating a station over WiFi
 
-Images are signed: run `make ota-key` once and keep the key (it is gitignored). On the station,
-`Configuration > Enable update` restarts it into update mode - no audio, no Mumble, just WiFi
-and a page - and the splash shows `Update mode - http://<ip>/ota`. Open that address in a
-browser and upload `build/ntrak-comms.bin`, or run
+On the station, `Configuration > Enable remote configuration` restarts it into a boot with no
+audio and no Mumble, just WiFi and a page, and the splash shows `Remote config - http://<ip>/`.
+That page, styled after the club site, offers every setting the touch screen does - WiFi (with
+a scan), the four buttons, server and audio - plus a firmware upload and the station's status.
+Saves are written at once; WiFi changes and everything else apply when you press **Restart into
+normal operation** (or `Disable remote configuration` on the touch screen).
+
+Images are signed: run `make ota-key` once and keep the key (it is gitignored). Upload
+`build/ntrak-comms.bin` from the page, or run
 
 ```bash
 make ota HOST=<ip>
 ```
 
 The station verifies the signature, restarts into the new image, and rolls back to the previous
-one if the new build cannot reach the server within five minutes. `Disable update` on the
-configuration pane restarts it normally without updating.
+one if the new build cannot reach the server within five minutes.
 

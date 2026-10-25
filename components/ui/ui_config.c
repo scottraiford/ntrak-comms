@@ -6,6 +6,7 @@
 #include "ui_internal.h"
 #include "ui_theme.h"
 #include "contracts/station_config.h"
+#include "contracts/station_schema.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,15 +14,10 @@
 enum { PANE_ROOT, PANE_WIFI, PANE_WIFI_SCAN, PANE_CHANNELS, PANE_CHANNEL, PANE_PALETTE,
        PANE_AUDIO, PANE_KEYBOARD, PANE_SIDETONE, PANE_CHANNEL_LIST };
 
-// Sidetone presets: your own voice in the earpiece. -60 dB is off in the pipeline.
-static const struct { const char *name; int db; } sidetone_presets[] = {
-    { "Off", -60 }, { "Low", -18 }, { "Medium", -12 }, { "High", -6 },
-};
-#define SIDETONE_PRESETS 4
-
+// Sidetone presets (contracts/station_schema.c): your own voice in the earpiece; -60 dB is off.
 static const char *sidetone_name(int db)
 {
-    for (int k = 0; k < SIDETONE_PRESETS; k++) if (sidetone_presets[k].db == db) return sidetone_presets[k].name;
+    for (int k = 0; k < STATION_DB_PRESETS; k++) if (station_db_presets[k].db == db) return station_db_presets[k].name;
     static char buf[12];
     snprintf(buf, sizeof buf, "%d dB", db);
     return buf;
@@ -41,28 +37,17 @@ static lv_obj_t *scr, *topbar, *title_lbl, *back_btn, *save_btn, *body, *info, *
 
 // ---------------------------------------------------------------- fields
 
+// Labels and kinds come from the schema, so the panes and the remote page agree.
 static const char *field_name(int f)
 {
-    switch (f) {
-    case STATION_FIELD_WIFI_SSID: return "SSID";
-    case STATION_FIELD_WIFI_PSK: return "Password";
-    case STATION_FIELD_NAME: return "Station name";
-    case STATION_FIELD_HOST: return "Server";
-    case STATION_FIELD_PORT: return "Port";
-    case STATION_FIELD_CERT_FP: return "Certificate";
-    case STATION_FIELD_BUTTON_LABEL: return "Label";
-    case STATION_FIELD_BUTTON_CHANNEL: return "Channel";
-    case STATION_FIELD_BITRATE: return "Bitrate";
-    case STATION_FIELD_VOLUME: return "Volume";
-    case STATION_FIELD_SIDETONE: return "Sidetone dB";
-    }
-    return "";
+    const station_schema_t *e = station_schema_find((station_field_t)f);
+    return e ? e->label : "";
 }
 
 static bool field_numeric(int f)
 {
-    return f == STATION_FIELD_PORT || f == STATION_FIELD_BITRATE || f == STATION_FIELD_VOLUME ||
-           f == STATION_FIELD_SIDETONE;
+    const station_schema_t *e = station_schema_find((station_field_t)f);
+    return e && (e->kind == STATION_KIND_NUMBER || e->kind == STATION_KIND_DB || e->kind == STATION_KIND_PALETTE);
 }
 
 static void field_get(const station_config_t *c, int f, int i, char *out, size_t cap)
@@ -250,7 +235,7 @@ static void goto_cb(lv_event_t *e)
     case 0: push(PANE_WIFI, 0, 0); break;
     case 1: push(PANE_CHANNELS, 0, 0); break;
     case 2: push(PANE_AUDIO, 0, 0); break;
-    case 3: {                                                       // Enable / Disable update: the station restarts
+    case 3: {                                                       // Enable / Disable remote configuration: the station restarts
         station_cmd_t c = { .kind = STATION_CMD_UPDATE_MODE, .arg = !ui_snapshot()->update_mode };
         ui_send(&c);
         break;
@@ -282,13 +267,19 @@ static void scan_cb(lv_event_t *e)
 
 static void channels_cb(lv_event_t *e) { push(PANE_CHANNEL, (int)(intptr_t)lv_event_get_user_data(e), 0); }
 
-static void channel_cb(lv_event_t *e)
+// A field on the Channel or Audio pane: the schema's kind picks the editor.
+static void field_cb(lv_event_t *e)
 {
-    int id = (int)(intptr_t)lv_event_get_user_data(e);
-    int i = top()->index;
-    if (id == 0) push(PANE_KEYBOARD, i, STATION_FIELD_BUTTON_LABEL);
-    else if (id == 1) push(PANE_CHANNEL_LIST, i, 0);
-    else push(PANE_PALETTE, i, 0);
+    int field = (int)(intptr_t)lv_event_get_user_data(e);
+    const station_schema_t *sc = station_schema_find((station_field_t)field);
+    int i = sc && sc->per_button ? top()->index : 0;
+    if (!sc) return;
+    switch (sc->kind) {
+    case STATION_KIND_CHANNEL: push(PANE_CHANNEL_LIST, i, 0); break;
+    case STATION_KIND_PALETTE: push(PANE_PALETTE, i, 0); break;
+    case STATION_KIND_DB:      push(PANE_SIDETONE, 0, 0); break;
+    default:                   push(PANE_KEYBOARD, i, field); break;
+    }
 }
 
 static void channel_list_cb(lv_event_t *e)
@@ -308,18 +299,9 @@ static void palette_cb(lv_event_t *e)
     pop();
 }
 
-static void audio_cb(lv_event_t *e)
-{
-    static const int fields[] = { STATION_FIELD_NAME, STATION_FIELD_HOST, STATION_FIELD_PORT, STATION_FIELD_CERT_FP,
-                                  STATION_FIELD_BITRATE, STATION_FIELD_VOLUME, STATION_FIELD_SIDETONE };
-    int field = fields[(int)(intptr_t)lv_event_get_user_data(e)];
-    if (field == STATION_FIELD_SIDETONE) push(PANE_SIDETONE, 0, 0);
-    else push(PANE_KEYBOARD, 0, field);
-}
-
 static void sidetone_cb(lv_event_t *e)
 {
-    edit.sidetone_db = (int8_t)sidetone_presets[(int)(intptr_t)lv_event_get_user_data(e)].db;
+    edit.sidetone_db = station_db_presets[(int)(intptr_t)lv_event_get_user_data(e)].db;
     pop();
 }
 
@@ -342,10 +324,10 @@ static void render_info(void)
         else if (s->reason[0] && !s->wifi_connected && (s->state == STATION_STATE_WIFI_FAILED || s->state == STATION_STATE_WIFI_CONNECTING || s->state == STATION_STATE_BACKOFF))
              { snprintf(buf, sizeof buf, "not connected - %s", s->reason); info_line("WiFi: %s", buf); }
         else info_line("WiFi: %s", "not connected");
-        info_line("Station: %s", s->config.name[0] ? s->config.name : "-");
-        if (s->state == STATION_STATE_UPDATE) {                        // the page's address on its own line, unbroken
-            info_line("Status: %s", ui_state_text(s->state));
-            if (s->reason[0]) info_line("Upload at %s", s->reason);
+        if (s->state != STATION_STATE_UPDATE) info_line("Station: %s", s->config.name[0] ? s->config.name : "-");
+        if (s->state == STATION_STATE_UPDATE) {                        // the page's address on its own line, unbroken;
+            info_line("Status: %s", ui_state_text(s->state));         // four lines fit, so the name (on the page) is left out
+            if (s->reason[0]) info_line("Configure at %s", s->reason);
             if (s->version[0]) info_line("Firmware: %s", s->version);
             break;
         }
@@ -419,7 +401,7 @@ static void render_list(void)
         item("WiFi configuration", goto_cb, 0);
         item("Channel configuration", goto_cb, 1);
         item("Audio configuration", goto_cb, 2);
-        item(s->update_mode ? "Disable update" : "Enable update", goto_cb, 3);
+        item(s->update_mode ? "Disable remote configuration" : "Enable remote configuration", goto_cb, 3);
         break;
     case PANE_WIFI:
         item("Scan", wifi_cb, 0);
@@ -439,11 +421,17 @@ static void render_list(void)
             item_kv(key, edit.buttons[i].label, channels_cb, i);
         }
         break;
-    case PANE_CHANNEL:
-        item_kv("Label", edit.buttons[fr->index].label, channel_cb, 0);
-        item_kv("Channel", edit.buttons[fr->index].channel, channel_cb, 1);
-        item("Color", channel_cb, 2);
+    case PANE_CHANNEL: {                                            // every per-button field in the schema
+        size_t n = 0;
+        const station_schema_t *sc = station_schema(&n);
+        for (size_t k = 0; k < n; k++) {
+            if (!sc[k].per_button) continue;
+            if (sc[k].kind == STATION_KIND_PALETTE) { item(sc[k].label, field_cb, sc[k].field); continue; }
+            field_get(&edit, sc[k].field, fr->index, v, sizeof v);
+            item_kv(sc[k].label, v, field_cb, sc[k].field);
+        }
         break;
+    }
     case PANE_PALETTE: {
         lv_obj_t *wrap = ui_plain(list);
         lv_obj_set_size(wrap, LV_PCT(100), LV_SIZE_CONTENT);
@@ -466,13 +454,14 @@ static void render_list(void)
         }
         break;
     }
-    case PANE_AUDIO: {
-        static const int fields[] = { STATION_FIELD_NAME, STATION_FIELD_HOST, STATION_FIELD_PORT, STATION_FIELD_CERT_FP,
-                                      STATION_FIELD_BITRATE, STATION_FIELD_VOLUME, STATION_FIELD_SIDETONE };
-        for (int k = 0; k < 7; k++) {
-            if (fields[k] == STATION_FIELD_SIDETONE) { item_kv("Sidetone", sidetone_name(edit.sidetone_db), audio_cb, k); continue; }
-            field_get(&edit, fields[k], 0, v, sizeof v);
-            item_kv(field_name(fields[k]), v, audio_cb, k);
+    case PANE_AUDIO: {                                              // every field in the schema's audio group
+        size_t n = 0;
+        const station_schema_t *sc = station_schema(&n);
+        for (size_t k = 0; k < n; k++) {
+            if (strcmp(sc[k].group, "audio")) continue;
+            if (sc[k].kind == STATION_KIND_DB) { item_kv(sc[k].label, sidetone_name(edit.sidetone_db), field_cb, sc[k].field); continue; }
+            field_get(&edit, sc[k].field, 0, v, sizeof v);
+            item_kv(sc[k].label, v, field_cb, sc[k].field);
         }
         break;
     }
@@ -486,10 +475,10 @@ static void render_list(void)
         item("Custom name...", channel_list_cb, -1);
         break;
     case PANE_SIDETONE:
-        for (int k = 0; k < SIDETONE_PRESETS; k++) {
+        for (int k = 0; k < STATION_DB_PRESETS; k++) {
             char text[32];
-            snprintf(text, sizeof text, "%s%s", sidetone_presets[k].name,
-                     sidetone_presets[k].db == edit.sidetone_db ? "   (current)" : "");
+            snprintf(text, sizeof text, "%s%s", station_db_presets[k].name,
+                     station_db_presets[k].db == edit.sidetone_db ? "   (current)" : "");
             item(text, sidetone_cb, k);
         }
         break;

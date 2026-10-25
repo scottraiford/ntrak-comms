@@ -154,7 +154,8 @@ The data model (`station_nvs.c`):
 | `station` | `host`, `port`, `cert_fp` | str, u16, str | Audio configuration pane |
 | `ch0`..`ch3` | `label`, `channel`, `color` | str, str (path, ≤63), u8 | `color` indexes the palette |
 | `audio` | `bitrate`, `volume`, `sidetone_db` | u32, u8, i8 | sidetone: -60 = off, never above 0 |
-| `station` | `update` | u8 | set by `Enable update`; the next boot is an update-mode boot, which clears it |
+| `station` | `update` | u8 | set by `Enable remote configuration`; the next boot serves the page, and leaving the mode clears it |
+| `station` | `chans` | blob | the server's channel paths as last seen, '\n'-joined, for the page and the touch list in that mode |
 
 Provisioning: `make provision STATION=n` builds this layout as an NVS image from a row of
 `stations.csv` (`tools/provision.py`, `stations.example.csv`), and `make flash-config` writes
@@ -195,11 +196,19 @@ its SDL keypad device there before its hotkeys, the Mac app queues SDL text-inpu
 from its event watch. The device has no caller, so the linker drops the function: the firmware
 image is byte-identical with or without it.
 
-**Update mode** (`docs/architecture.md`, "OTA"): the root pane's fourth entry is `Enable update`,
-which restarts the station into a boot with no audio and no Mumble; the splash then reads
-`Update mode - http://<ip>/ota`, the root pane shows `Upload at http://<ip>/ota` on its own line
-(the URL must not wrap), and the entry reads `Disable update`. The Audio pane shows the running
-firmware version. Both are in the tour (`splash-update`, `config-root-update`).
+**Remote configuration** (`docs/architecture.md`, "Remote configuration and OTA"): the root
+pane's fourth entry is `Enable remote configuration`, which restarts the station into a boot with
+no audio and no Mumble that serves the configuration page; the splash then reads
+`Remote config - http://<ip>/`, the root pane shows `Configure at http://<ip>/` on its own line
+(the URL must not wrap; the station name gives way to it), and the entry reads `Disable remote
+configuration`. The Audio pane shows the running firmware version. Both are in the tour
+(`splash-update`, `config-root-update`).
+
+**The panes render from the schema.** `contracts/station_schema.c` lists every field with its
+label, group, kind and limits; the Channel pane shows the per-button fields and the Audio pane
+the audio group, each field's kind choosing its editor (keyboard, channel list, palette, sidetone
+presets). The WiFi pane keeps its hand-made Scan / Custom SSID / Password flow. The web page
+builds its form from the same table over `/api/schema`.
 
 **The root pane shows memory**: "Memory: 203 KB + 7.7 MB PSRAM free" - free internal heap and
 free PSRAM, stamped by the device glue at every publish (`heap_caps_get_free_size`) and refreshed

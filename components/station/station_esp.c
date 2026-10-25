@@ -8,7 +8,7 @@
 #include "station/station_core.h"
 #include "station/station_bridge.h"
 #include "station_nvs.h"
-#include "station_ota_esp.h"
+#include "station_web_esp.h"
 #include "esp_ota_ops.h"
 #include "esp_app_desc.h"
 #include "esp_system.h"
@@ -231,6 +231,7 @@ static void op_publish(void *ctx, const station_evt_t *ev, const station_snapsho
     contracts->snapshot->mem_psram_free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
     snprintf(contracts->snapshot->version, sizeof contracts->snapshot->version, "%s", esp_app_get_description()->version);
     xSemaphoreGive(contracts->snapshot_mutex);
+    if (ev->kind == STATION_EVT_CHANNEL_LIST) station_nvs_save_channels(snap->channels, snap->channel_count);   // for remote configuration
     if (xQueueSend(contracts->evt_q, ev, 0) != pdTRUE) ESP_LOGW(TAG, "event queue full, dropped %d", ev->kind);
 }
 
@@ -238,12 +239,12 @@ static void op_update_mode(void *ctx, bool on)
 {
     (void)ctx;
     esp_err_t err = station_nvs_set_update_flag(on);
-    ESP_LOGW(TAG, "restarting %s update mode (%s)", on ? "into" : "out of", esp_err_to_name(err));
+    ESP_LOGW(TAG, "restarting %s remote configuration (%s)", on ? "into" : "out of", esp_err_to_name(err));
     vTaskDelay(pdMS_TO_TICKS(300));                  // let the log and the last UI event out
     esp_restart();
 }
 
-static void op_ota_serve(void *ctx) { (void)ctx; station_ota_start(station_name); }
+static void op_ota_serve(void *ctx) { (void)ctx; station_web_start(contracts, station_name); }
 
 // First ServerSync of this boot: a pending image has proven itself.
 static void op_app_healthy(void *ctx)
@@ -331,7 +332,7 @@ esp_err_t station_init(contracts_t *c)
     apply_audio_settings(&cfg);
 
     update_mode = station_nvs_update_flag();
-    if (update_mode) ESP_LOGW(TAG, "update mode: audio and the Mumble client stay off this boot");
+    if (update_mode) ESP_LOGW(TAG, "remote configuration: audio and the Mumble client stay off this boot");
     esp_ota_img_states_t st;
     if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY) {
         rollback_pending = true;
@@ -357,6 +358,12 @@ esp_err_t station_init(contracts_t *c)
     if (!core) return ESP_ERR_NO_MEM;
     station_core_set_update_mode(core, update_mode);
     if (bridge) station_bridge_set_core(bridge, core);
+    if (update_mode) {                              // the channel list as last seen, for the page and the touch UI
+        station_channel_t *cached = heap_caps_calloc(STATION_CHANNELS_MAX, sizeof *cached, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        int n = cached ? station_nvs_load_channels(cached, STATION_CHANNELS_MAX) : 0;
+        if (n) station_core_on_channel_list(core, cached, n);
+        free(cached);
+    }
     return ESP_OK;
 }
 

@@ -264,7 +264,7 @@ static void op_update_mode(void *c, bool on)
     execv(exe_path[0] ? exe_path : g_argv[0], args);
     fprintf(stderr, "execv failed: %s\n", strerror(errno));
 }
-static void op_ota_serve(void *c) { (void)c; fprintf(stderr, "update mode: the Mac serves no update page\n"); }
+static void op_ota_serve(void *c) { (void)c; fprintf(stderr, "remote configuration: the Mac serves no page\n"); }
 static void op_mic(void *c, bool on) { (void)c; a_mic_muted = !on; }
 static void op_bitrate(void *c, uint32_t b) { (void)c; a_bitrate = (int)b; fprintf(stderr, "encoder bitrate %u bps\n", (unsigned)b); }
 static void op_save(void *c, const station_config_t *cfg)

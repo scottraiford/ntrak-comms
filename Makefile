@@ -39,7 +39,7 @@ help:
 	@echo "  make flash-config STATION=n  write that image to the nvs partition (long-press RESET first)"
 	@echo ""
 	@echo "  make ota-key     create $(OTA_KEY), the image signing key (once; back it up; gitignored)"
-	@echo "  make ota HOST=ip push build/ntrak-comms.bin to a station that is in update mode"
+	@echo "  make ota HOST=ip push build/ntrak-comms.bin to a station in remote-configuration mode"
 	@echo ""
 	@echo "  make host-test   build and run the mumble unit tests on this Mac"
 	@echo "  make host-cli    build build-host/mumble_cli (OpenSSL stands in for esp-tls)"
@@ -48,7 +48,7 @@ help:
 	@echo "  make ui-sim      run the UI in an SDL window (c: two-finger swipe, d: drop server, x: deny join)"
 	@echo "  make ui-shots    headless tour of every screen -> build-host/shots/*.png"
 	@echo "  make mac-app     the whole station as a macOS app (build-host/NTrak Comms.app); make mac-run opens it"
-	@echo "  make logo        regenerate the splash logo asset from assets/"
+	@echo "  make logo        regenerate the splash and web-page logo assets from assets/"
 	@echo ""
 	@echo "  PORT=$(if $(PORT),$(PORT),<none detected>)   IDF_PATH=$(IDF_PATH)"
 
@@ -135,10 +135,10 @@ ota-key: check-idf
 	@$(IDF) python -m espsecure generate_signing_key --version 2 --scheme rsa3072 "$(OTA_KEY)"
 	@echo "wrote $(OTA_KEY) - back it up. It is gitignored and every station's updates depend on it."
 
-# Pushes the signed image to a station's update page. The station must be in
-# update mode (Configuration > Enable update); it restarts into the new image.
+# Pushes the signed image to a station's page. The station must be in remote-
+# configuration mode (Configuration > Enable remote configuration); it restarts into the new image.
 ota: check-idf
-	@test -n "$(HOST)" || { echo "usage: make ota HOST=<station ip>   (the station shows it in update mode)"; exit 1; }
+	@test -n "$(HOST)" || { echo "usage: make ota HOST=<station ip>   (the station shows it in remote-configuration mode)"; exit 1; }
 	@test -f build/ntrak-comms.bin || { echo "run: make build"; exit 1; }
 	@curl -sS --fail-with-body -H "Content-Type: application/octet-stream" --data-binary @build/ntrak-comms.bin "http://$(HOST)/ota"; echo
 
@@ -180,7 +180,7 @@ LVGL_CFLAGS    := -I$(LVGL_DIR)/include -I$(LVGL_DIR) -I$(LVGL_DIR)/src \
                   -DLV_CONF_PATH='"$(CURDIR)/components/ui/lv_conf.h"' $(shell sdl2-config --cflags 2>/dev/null)
 UI_SRCS        := components/ui/ui.c components/ui/ui_theme.c components/ui/ui_splash.c \
                   components/ui/ui_ptt.c components/ui/ui_config.c components/ui/gesture.c \
-                  components/contracts/station_config.c
+                  components/contracts/station_config.c components/contracts/station_schema.c
 UI_CFLAGS      := -Icomponents/ui -Icomponents/ui/include
 
 .PHONY: host-test host-cli host-itest host-voice ui-sim ui-shots logo mac mac-app mac-run
@@ -194,7 +194,7 @@ $(HOST_BUILD)/test_%: components/mumble/host/test_%.c $(MUMBLE_SRCS) | $(HOST_BU
 $(HOST_BUILD)/test_gesture: components/ui/host/test_gesture.c components/ui/gesture.c | $(HOST_BUILD)
 	@$(HOST_CC) $(HOST_CFLAGS) $(UI_CFLAGS) -o $@ $(filter %.c,$^)
 
-$(HOST_BUILD)/test_station: components/station/host/test_station.c components/station/station_core.c components/contracts/station_config.c | $(HOST_BUILD)
+$(HOST_BUILD)/test_station: components/station/host/test_station.c components/station/station_core.c components/contracts/station_config.c components/contracts/station_schema.c | $(HOST_BUILD)
 	@$(HOST_CC) $(HOST_CFLAGS) -Icomponents/station/include -o $@ $(filter %.c,$^)
 
 $(HOST_BUILD)/opus/%.o: $(OPUS_SRC_DIR)/%.c
@@ -303,6 +303,7 @@ ui-shots: $(HOST_BUILD)/ui_sim
 
 logo:
 	@.venv/bin/python tools/logo2bin.py
+	@.venv/bin/python tools/web_logo.py
 
 $(HOST_BUILD):
 	@mkdir -p $@

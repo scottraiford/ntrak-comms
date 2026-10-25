@@ -93,11 +93,11 @@ static void apply_bitrate(station_core_t *s)
     }
 }
 
-// WiFi is up in update mode: the page's address is the status, and nothing else starts.
+// WiFi is up in remote-configuration mode: the page's address is the status, and nothing else starts.
 static void enter_update(station_core_t *s)
 {
     char url[sizeof s->snap.reason];
-    snprintf(url, sizeof url, "http://%s/ota", s->snap.ip);
+    snprintf(url, sizeof url, "http://%s/", s->snap.ip);
     set_reason(s, url);
     set_state(s, STATION_STATE_UPDATE);
     if (s->ops.ota_serve) s->ops.ota_serve(s->ops.ctx);
@@ -284,6 +284,7 @@ static void save_config(station_core_t *s)
     s->ops.config_save(s->ops.ctx, &s->snap.config);
     apply_bitrate(s);
     emit(s, STATION_EVT_CONFIG_CHANGED, 0);
+    if (s->update_mode) return;        // remote configuration: saved now, applied by the restart that leaves it
 
     if (wifi_changed) {
         s->ops.server_disconnect(s->ops.ctx);

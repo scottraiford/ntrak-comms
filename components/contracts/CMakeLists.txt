@@ -2,7 +2,7 @@
 # shares. Depends on nothing but FreeRTOS, and must stay that way - this
 # component exists to keep the dependency graph acyclic.
 idf_component_register(
-    SRCS "station_config.c"
+    SRCS "station_config.c" "station_schema.c"
     INCLUDE_DIRS "include"
     REQUIRES freertos
 )

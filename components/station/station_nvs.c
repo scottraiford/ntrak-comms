@@ -1,6 +1,9 @@
 // NVS layout per docs/ui.md §6: namespaces wifi, station, ch0..ch3, audio.
 #include "station_nvs.h"
 #include "esp_log.h"
+#include "esp_heap_caps.h"
+#include <string.h>
+#include <stdio.h>
 #include "esp_mac.h"
 #include "nvs.h"
 #include "nvs_flash.h"
@@ -129,4 +132,54 @@ esp_err_t station_nvs_set_update_flag(bool on)
     if (err == ESP_OK) err = nvs_commit(h);
     nvs_close(h);
     return err;
+}
+
+static size_t join_channels(const station_channel_t *ch, int n, char *out, size_t cap)
+{
+    size_t len = 0;
+    for (int i = 0; i < n && len < cap; i++)
+        len += (size_t)snprintf(out + len, cap - len, "%s%s", i ? "\n" : "", ch[i].path);
+    return len < cap ? len : cap - 1;
+}
+
+esp_err_t station_nvs_save_channels(const station_channel_t *ch, int n)
+{
+    static char *buf, *old;                              // PSRAM, kept: 1 KB each
+    const size_t cap = STATION_CHANNELS_MAX * sizeof ch->path;
+    if (!buf) { buf = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); old = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); }
+    if (!buf || !old) return ESP_ERR_NO_MEM;
+    size_t len = join_channels(ch, n, buf, cap);
+    nvs_handle_t h;
+    esp_err_t err = nvs_open("station", NVS_READWRITE, &h);
+    if (err != ESP_OK) return err;
+    size_t old_len = cap;
+    if (nvs_get_blob(h, "chans", old, &old_len) == ESP_OK && old_len == len + 1 && !memcmp(old, buf, len + 1)) { nvs_close(h); return ESP_OK; }
+    err = nvs_set_blob(h, "chans", buf, len + 1);
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    return err;
+}
+
+int station_nvs_load_channels(station_channel_t *ch, int max)
+{
+    const size_t cap = STATION_CHANNELS_MAX * sizeof ch->path;
+    char *buf = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!buf) return 0;
+    nvs_handle_t h;
+    size_t len = cap;
+    int n = 0;
+    if (nvs_open("station", NVS_READONLY, &h) == ESP_OK) {
+        if (nvs_get_blob(h, "chans", buf, &len) == ESP_OK && len > 1) {
+            buf[len - 1] = 0;
+            for (char *p = buf; p && *p && n < max; ) {
+                char *nl = strchr(p, '\n');
+                if (nl) *nl = 0;
+                snprintf(ch[n++].path, sizeof ch[n - 1].path, "%s", p);
+                p = nl ? nl + 1 : NULL;
+            }
+        }
+        nvs_close(h);
+    }
+    free(buf);
+    return n;
 }

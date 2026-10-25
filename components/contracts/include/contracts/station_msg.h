@@ -8,7 +8,7 @@
 #include <stdint.h>
 
 #define STATION_BUTTONS   4
-#define STATION_STR_MAX  64
+#define STATION_STR_MAX  65   // the longest field (cert_fp, 64 hex) plus its terminator
 #define STATION_SCAN_MAX 12
 #define STATION_CHANNELS_MAX 16
 

@@ -125,7 +125,7 @@ static void fs_tick(uint32_t now)
         switch (fs.snap.state) {
         case STATION_STATE_WIFI_CONNECTING:
             fs.snap.wifi_connected = true; snprintf(fs.snap.ip, sizeof fs.snap.ip, "192.168.1.57"); fs.snap.reason[0] = 0;
-            if (fs.snap.update_mode) { snprintf(fs.snap.reason, sizeof fs.snap.reason, "http://%s/ota", fs.snap.ip); set_state(STATION_STATE_UPDATE); break; }
+            if (fs.snap.update_mode) { snprintf(fs.snap.reason, sizeof fs.snap.reason, "http://%s/", fs.snap.ip); set_state(STATION_STATE_UPDATE); break; }
             set_state(STATION_STATE_CONNECTING); fs.t_next = now + 900; break;
         case STATION_STATE_CONNECTING:
             for (int i = 0; i < STATION_BUTTONS; i++) fs.snap.button_available[i] = true;
@@ -282,7 +282,7 @@ static void s_chanlist(void)     { ui_open_config(); ui_config_debug_goto(3, 0);
 static void s_deny(void)         { fs.deny_next = true; station_cmd_t c = { .kind = STATION_CMD_BUTTON_DOWN, .index = 3 }; fs_send(NULL, &c); station_cmd_t u = { .kind = STATION_CMD_BUTTON_UP, .index = 3 }; fs_send(NULL, &u); }
 static void s_denied(void)       { shot("ptt-denied"); fs_drop_server(now_ms()); }
 static void s_reconnecting(void) { shot("splash-reconnecting"); }
-// Update mode: Enable update on the root pane "restarts" the fake station; the splash shows the page's URL.
+// Remote configuration: Enable remote configuration on the root pane "restarts" the fake station; the splash shows the page's URL.
 static void s_update_on(void)    { ui_open_config(); shot("config-root-ready"); station_cmd_t c = { .kind = STATION_CMD_UPDATE_MODE, .arg = 1 }; fs_send(NULL, &c); ui_debug_close_config(); }
 static void s_update_splash(void) { shot("splash-update"); }
 static void s_update_root(void)  { ui_open_config(); shot("config-root-update"); ui_debug_close_config(); }

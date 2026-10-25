@@ -28,7 +28,7 @@ void app_main(void)
 
     TRY(bsp_init());
     TRY(station_init(&c));
-    if (station_update_mode()) ESP_LOGW(TAG, "update mode: audio not started");
+    if (station_update_mode()) ESP_LOGW(TAG, "remote configuration: audio not started");
     else TRY(audio_start(&c));
     TRY(ui_start(&c));
     TRY(station_start());

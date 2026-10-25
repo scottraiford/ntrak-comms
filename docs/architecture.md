@@ -237,27 +237,41 @@ mixer, sidetone, volume, the PTT tail packet) runs against the vendored libopus 
 and the task) is device-only. `ui` runs on the host as the simulator and the Mac app. Only
 `bsp` cannot, and should not try.
 
-## OTA: update mode is a boot, not a state
+## Remote configuration and OTA: a boot, not a state
 
-Six units on a wall get new firmware over WiFi. The design that fits the memory budget
-is to make updating a **separate kind of boot** rather than a mode a running station enters:
+Six units on a wall get configured and updated over WiFi from a desktop. The design that fits
+the memory budget is to make that a **separate kind of boot** rather than a mode a running
+station enters:
 
-- **Entering.** `Configuration > Enable update` sends `STATION_CMD_UPDATE_MODE`; the device glue
-  writes a one-byte flag to NVS (`station/update`) and restarts. The Mac app re-executes itself
-  with `--update-mode`, which is the same thing.
-- **The update-mode boot.** `station_init` reads the flag; `main` then skips `audio_start`, the
-  glue never creates the Mumble bridge, and the core is told `station_core_set_update_mode`.
-  WiFi comes up as usual, and instead of connecting to the server the core enters
-  `STATION_STATE_UPDATE` with the page's address as its reason - the splash reads
-  `Update mode - http://192.168.26.41/ota` - and calls `ota_serve`, which starts
-  `esp_http_server` on port 80 (`station_ota_esp.c`). Nothing was torn down to make room: the
+- **Entering.** `Configuration > Enable remote configuration` sends `STATION_CMD_UPDATE_MODE`;
+  the device glue writes a one-byte flag to NVS (`station/update`) and restarts. The Mac app
+  re-executes itself with `--update-mode`, which is the same thing.
+- **The remote-configuration boot.** `station_init` reads the flag; `main` then skips
+  `audio_start`, the glue never creates the Mumble bridge, and the core is told
+  `station_core_set_update_mode`. WiFi comes up as usual, and instead of connecting to the
+  server the core enters `STATION_STATE_UPDATE` with the page's address as its reason - the
+  splash reads `Remote config - http://192.168.26.41/` - and calls `ota_serve`, which starts
+  `esp_http_server` on port 80 (`station_web_esp.c`). Nothing was torn down to make room: the
   audio task's 32 KB stack, the I2S buffers and the TLS session simply never existed this boot,
-  and the server, its 8 KB task and its 4 KB flash buffer live in that space. The swipe still
-  opens configuration, where the entry now reads `Disable update`: clear the flag, restart.
-- **The upload.** `GET /ota` is a page with a file picker; `POST /ota` streams the image into
-  the inactive slot through `esp_ota_begin/write/end`. `make ota HOST=<ip>` does the same with
-  `curl`. On success the flag is cleared and the station restarts into the new image; on any
-  failure the running firmware is untouched and the page says why.
+  and the server, its 8 KB task and its buffers live in that space. The swipe still opens
+  configuration, where the entry now reads `Disable remote configuration`: clear the flag,
+  restart - which is when a changed WiFi setting takes effect.
+- **The page** (`components/station/web/index.html`, embedded in flash with the club logo) is
+  built entirely from `GET /api/schema`, which is `contracts/station_schema.c` serialised: every
+  configurable field with its key, label, group, kind and limits. The touch UI's Channel and
+  Audio panes render from the same table, and `test_station` checks that every `station_field_t`
+  has an entry that round-trips through `station_config_set_field`. **A field added to the
+  schema therefore appears on the page and in the panes without touching either.** The page
+  reads `GET /api/config` and `GET /api/state` (address, version, memory, headset, the WiFi scan
+  and the server's channel list as last seen - cached in NVS at every sync, since this boot
+  never connects), posts the whole form back to `POST /api/config` as `SET_FIELD` commands and a
+  `SAVE_CONFIG` through the same queue the touch UI uses, runs a scan with `POST /api/scan`, and
+  ends the mode with `POST /api/restart`. The core does not reconnect on a save in this mode,
+  so a new WiFi password cannot cut the session that set it.
+- **The upload.** `POST /ota` streams a signed image into the inactive slot through
+  `esp_ota_begin/write/end`; the page's Firmware card and `make ota HOST=<ip>` both use it. On
+  success the flag is cleared and the station restarts into the new image; on any failure the
+  running firmware is untouched and the page says why.
 - **Signed images.** `CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT` + RSA-3072: the build appends a
   signature block (`make ota-key` makes the key once; it is gitignored and must be backed up),
   and `esp_ota_end` rejects an image whose signature does not verify against the public key in
@@ -269,9 +283,11 @@ is to make updating a **separate kind of boot** rather than a mode a running sta
   image valid; if five minutes pass without one, the glue restarts and the bootloader boots the
   previous image. A broken build therefore costs one reboot, not a ladder.
 
-Costs: ~50 KB of flash for the HTTP server and OTA code, and 0 bytes of internal RAM in a
-normal boot (`station_ota_esp.c` has no static state beyond a handle). The partition table has
-had two 3 MB slots since the scaffold; the signed image is 1.6 MB.
+The page is styled after the club's site - white, a light-blue header band with the logo,
+Bevan headings in orange, green pill buttons - and needs nothing from the internet but the two
+fonts, which it falls back from. Costs: ~115 KB of flash for the HTTP server, cJSON, the page
+and the logo, and 0 bytes of internal RAM in a normal boot. The partition table has had two 3 MB
+slots since the scaffold; the signed image is 1.7 MB.
 
 ## What `main` does
 

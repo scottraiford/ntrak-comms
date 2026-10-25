@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Station configuration</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css?family=Bevan|Battambang:400,700&display=swap" rel="stylesheet">
+<style>
+/* The club site's look: white page, light-blue header band, Bevan headings in orange, green pill buttons. */
+:root{--band:#D2DFF7;--orange:#FF7F00;--green:#107900;--red:#A82400;--ink:#424242;--line:#e3e3e3}
+body{margin:0;font:16px/1.5 Battambang,Georgia,"Times New Roman",serif;color:var(--ink);background:#fff}
+header{background:var(--band);padding:14px 24px;display:flex;align-items:center;gap:22px;flex-wrap:wrap}
+header img{height:76px}
+h1{font:28px Bevan,Georgia,serif;color:var(--orange);margin:0;font-weight:400}
+h2{font:22px Bevan,Georgia,serif;color:var(--orange);margin:0 0 12px;font-weight:400}
+main{max-width:1060px;margin:0 auto;padding:18px 24px 60px}
+.status{display:flex;gap:20px;flex-wrap:wrap;margin:4px 0 20px;color:#666}
+.card{border:2px solid var(--orange);border-radius:10px;padding:18px 20px;margin-bottom:22px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px 22px}
+.btns{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:16px}
+.btn{border:1px solid var(--line);border-radius:8px;padding:12px}
+.btn h3{margin:0 0 8px;font:700 16px Battambang,Georgia,serif;color:var(--green)}
+label{display:block;font-weight:700;margin-bottom:3px}
+small{display:block;color:#777;line-height:1.3}
+input,select{width:100%;box-sizing:border-box;font:inherit;padding:7px 9px;border:1px solid #bbb;border-radius:6px;background:#fff}
+.row{display:flex;gap:8px;align-items:flex-start}.row>div{flex:1}
+.sw{display:flex;gap:6px;flex-wrap:wrap;padding-top:4px}
+.sw span{width:36px;height:28px;border-radius:6px;cursor:pointer;border:3px solid transparent;box-sizing:border-box}
+.sw span.on{border-color:#222}
+button{font:400 16px Bevan,Georgia,serif;color:#fff;background:var(--green);border:0;border-radius:24px;padding:9px 26px;cursor:pointer;white-space:nowrap}
+button.o{background:var(--orange)}button.r{background:var(--red)}button:disabled{opacity:.5}
+.bar{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+#msg{font-weight:700;color:var(--green)}#msg.err{color:var(--red)}
+</style>
+</head>
+<body>
+<header><img src="logo.jpg" alt=""><div><h1>Station configuration</h1><div id="who">Loading…</div></div></header>
+<main>
+<div class="status" id="status"></div>
+<form id="f"></form>
+<div class="card"><h2>Firmware</h2><p id="fw"></p>
+<div class="row"><div><input type="file" id="img" accept=".bin"></div><button type="button" class="o" id="up">Upload</button></div>
+<div id="fwmsg"></div></div>
+<div class="card"><h2>Finished?</h2>
+<p>Settings are saved to the station the moment you press Save. WiFi changes, and everything else,
+take effect when the station restarts into normal operation, which ends remote configuration.
+<b>Disable remote configuration</b> on the touch screen does the same.</p>
+<button type="button" class="r" id="restart">Restart into normal operation</button> <span id="rmsg"></span></div>
+</main>
+<script>
+// Everything on this page is built from /api/schema, so a field added to the
+// station's configuration appears here without a change to this file.
+const $ = s => document.querySelector(s);
+let S, C, T;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const ssidOptions = () => T.scan.map(e => `<option value="${esc(e.ssid)}">${e.secure ? '\u{1F512} ' : ''}${e.rssi} dBm</option>`).join('');
+
+async function load() {
+  [S, C, T] = await Promise.all(['/api/schema', '/api/config', '/api/state'].map(u => fetch(u).then(r => r.json())));
+  render();
+}
+
+function status() {
+  $('#who').textContent = (T.name || 'Unnamed station') + ' at http://' + T.ip + '/';
+  $('#status').innerHTML = `<span>Firmware ${esc(T.version)}</span>` +
+    `<span>${T.memInternal / 1024 | 0} KB internal + ${(T.memPsram / 1048576).toFixed(1)} MB PSRAM free</span>` +
+    `<span>Headset ${T.headset ? 'connected' : 'not detected'}</span>`;
+  $('#fw').textContent = `Running ${T.version} (built ${T.built}) from ${T.partition}. Upload a signed build/ntrak-comms.bin: ` +
+    `the station restarts into it, and rolls back if the new build cannot reach the server within five minutes.`;
+}
+
+function field(f, i) {
+  const v = f.perButton ? C[f.key][i] : C[f.key];
+  const id = f.key + (f.perButton ? i : '');
+  let w;
+  if (f.kind === 'palette') {
+    w = `<div class="sw" data-k="${f.key}" data-i="${i}">` +
+        S.palette.map((c, k) => `<span style="background:${c}" data-v="${k}" class="${k === v ? 'on' : ''}" title="${c}"></span>`).join('') + '</div>';
+  } else if (f.kind === 'db') {
+    const o = S.dbPresets.map(p => `<option value="${p.db}" ${p.db === v ? 'selected' : ''}>${esc(p.name)} (${p.db} dB)</option>`);
+    if (!S.dbPresets.some(p => p.db === v)) o.push(`<option value="${v}" selected>${v} dB</option>`);
+    w = `<select name="${id}">${o.join('')}</select>`;
+  } else if (f.kind === 'number') {
+    w = `<input type="number" name="${id}" min="${f.min}" max="${f.max}" value="${v}">`;
+  } else if (f.kind === 'ssid') {
+    w = `<div class="row"><div><input name="${id}" list="ssids" maxlength="${f.maxLen}" value="${esc(v)}" autocomplete="off"></div>` +
+        `<button type="button" class="o" id="scan">Scan</button></div><datalist id="ssids">${ssidOptions()}</datalist>`;
+  } else if (f.kind === 'channel') {
+    w = `<input name="${id}" list="chans" maxlength="${f.maxLen}" value="${esc(v)}" autocomplete="off">`;
+  } else {
+    w = `<input name="${id}" maxlength="${f.maxLen}" value="${esc(v)}" autocomplete="off" spellcheck="false">`;
+  }
+  return `<div><label>${esc(f.label)}</label>${w}${f.help ? `<small>${esc(f.help)}</small>` : ''}</div>`;
+}
+
+function render() {
+  status();
+  let h = '';
+  for (const g of S.groups) {
+    h += `<div class="card"><h2>${esc(g.title)}</h2>`;
+    if (g.perButton) {
+      h += '<div class="btns">';
+      for (let i = 0; i < S.buttons; i++)
+        h += `<div class="btn"><h3>Button ${i + 1}</h3><div class="grid" style="grid-template-columns:1fr">` + g.fields.map(f => field(f, i)).join('') + '</div></div>';
+      h += '</div>';
+    } else {
+      h += '<div class="grid">' + g.fields.map(f => field(f, 0)).join('') + '</div>';
+    }
+    h += '</div>';
+  }
+  h += `<datalist id="chans">${T.channels.map(c => `<option value="${esc(c)}">`).join('')}</datalist>` +
+       `<div class="card bar"><button type="submit">Save</button><span id="msg"></span>` +
+       `<small style="display:inline">${T.channels.length ? 'Channels are the server’s list as last seen.' : 'No channel list yet: the station has not synced with the server.'}</small></div>`;
+  $('#f').innerHTML = h;
+  document.querySelectorAll('.sw span').forEach(s => s.onclick = () => {
+    s.parentNode.querySelectorAll('span').forEach(x => x.classList.remove('on'));
+    s.classList.add('on');
+  });
+  const sc = $('#scan');
+  if (sc) sc.onclick = async () => {
+    sc.disabled = true; sc.textContent = 'Scanning…';
+    try {
+      T = await (await fetch('/api/scan', { method: 'POST' })).json();
+      $('#ssids').innerHTML = ssidOptions();
+      msg(T.scan.length + ' networks found');
+    } catch (e) { msg('Scan failed: ' + e, true); }
+    sc.disabled = false; sc.textContent = 'Scan';
+  };
+}
+
+function collect() {
+  const o = {};
+  for (const g of S.groups) for (const f of g.fields) {
+    const get = i => {
+      const id = f.key + (f.perButton ? i : '');
+      if (f.kind === 'palette') {
+        const on = document.querySelector(`.sw[data-k="${f.key}"][data-i="${i}"] span.on`);
+        return on ? +on.dataset.v : 0;
+      }
+      const el = document.querySelector(`#f [name="${id}"]`);
+      return f.kind === 'number' || f.kind === 'db' ? +el.value : el.value;
+    };
+    o[f.key] = f.perButton ? Array.from({ length: S.buttons }, (_, i) => get(i)) : get(0);
+  }
+  return o;
+}
+
+function msg(t, err) { const m = $('#msg'); m.textContent = t; m.className = err ? 'err' : ''; }
+
+$('#f').onsubmit = async e => {
+  e.preventDefault();
+  msg('Saving…');
+  try {
+    const r = await fetch('/api/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(collect()) });
+    if (!r.ok) throw new Error(await r.text());
+    C = await r.json();
+    msg('Saved');
+  } catch (e) { msg('Not saved: ' + e.message, true); }
+};
+$('#up').onclick = async () => {
+  const x = $('#img').files[0];
+  if (!x) return;
+  const b = $('#up');
+  b.disabled = true;
+  $('#fwmsg').textContent = `Uploading ${x.name} (${x.size} bytes)…`;
+  try { $('#fwmsg').textContent = await (await fetch('/ota', { method: 'POST', body: x })).text(); }
+  catch (e) { $('#fwmsg').textContent = 'Failed: ' + e; }
+  b.disabled = false;
+};
+$('#restart').onclick = async () => {
+  if (!confirm('Restart the station into normal operation?')) return;
+  try { $('#rmsg').textContent = await (await fetch('/api/restart', { method: 'POST' })).text(); }
+  catch (e) { $('#rmsg').textContent = 'Failed: ' + e; }
+};
+load().catch(e => { $('#who').textContent = 'Could not load the configuration: ' + e; });
+</script>
+</body>
+</html>

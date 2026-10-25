@@ -2,6 +2,9 @@
 // rule in every ordering, backoff, and configuration saves.
 #include "check.h"
 #include "station/station_core.h"
+#include "contracts/station_schema.h"
+#include "contracts/station_config.h"
+#include <stdlib.h>
 #include <string.h>
 
 static uint32_t clock_ms = 1000;
@@ -319,7 +322,7 @@ int main(void)
     CHECK(station_core_snapshot(s)->update_mode && n_wifi_connect == 1);
     station_core_on_wifi_up(s, "10.0.0.7");
     CHECK(station_core_snapshot(s)->state == STATION_STATE_UPDATE);
-    CHECK(!strcmp(station_core_snapshot(s)->reason, "http://10.0.0.7/ota"));
+    CHECK(!strcmp(station_core_snapshot(s)->reason, "http://10.0.0.7/"));
     CHECK(n_ota_serve == 1 && n_srv_connect == 0);
     cmd(s, STATION_CMD_SPLASH_DONE, 0);
     CHECK(count(STATION_EVT_OPEN_CONFIG) == 0);                          // the splash stays, showing the URL
@@ -331,7 +334,7 @@ int main(void)
     CHECK(n_wifi_connect == 2 && n_srv_connect == 0);
     station_core_on_wifi_up(s, "10.0.0.8");
     CHECK(station_core_snapshot(s)->state == STATION_STATE_UPDATE && n_ota_serve == 2);
-    CHECK(!strcmp(station_core_snapshot(s)->reason, "http://10.0.0.8/ota"));
+    CHECK(!strcmp(station_core_snapshot(s)->reason, "http://10.0.0.8/"));
     station_cmd_t um = { .kind = STATION_CMD_UPDATE_MODE, .arg = 0 };
     station_core_command(s, &um);
     CHECK(n_update_mode == 1 && !last_update_on);                         // the platform restarts
@@ -342,5 +345,45 @@ int main(void)
     um.arg = 1; station_core_command(s, &um);
     CHECK(n_update_mode == 1 && last_update_on);
     station_core_destroy(s);
+
+    // ---- remote configuration: a save is written now and applied by the restart, never a reconnect ----
+    reset_log();
+    c = configured();
+    s = station_core_create(&ops, &c);
+    station_core_set_update_mode(s, true);
+    station_core_on_wifi_up(s, "10.0.0.7");
+    f = (station_cmd_t){ .kind = STATION_CMD_SET_FIELD, .field = STATION_FIELD_WIFI_SSID }; strcpy(f.str, "other");
+    station_core_command(s, &f);
+    cmd(s, STATION_CMD_SAVE_CONFIG, 0);
+    CHECK(n_save == 1 && !strcmp(station_core_snapshot(s)->config.wifi_ssid, "other"));
+    CHECK(n_wifi_connect == 1 && n_srv_connect == 0 && station_core_snapshot(s)->state == STATION_STATE_UPDATE);
+    CHECK(!strcmp(station_core_snapshot(s)->reason, "http://10.0.0.7/"));
+    station_core_destroy(s);
+
+    // ---- the schema describes every field, with unique keys, and each entry round-trips ----
+    {
+        size_t n = 0;
+        const station_schema_t *sc = station_schema(&n);
+        for (int fld = 0; fld <= STATION_FIELD_SIDETONE; fld++) CHECK(station_schema_find((station_field_t)fld) != NULL);
+        for (size_t i = 0; i < n; i++) for (size_t j = i + 1; j < n; j++) CHECK(strcmp(sc[i].key, sc[j].key) || sc[i].per_button != sc[j].per_button);
+        size_t ng = 0; const station_group_t *g = station_groups(&ng);
+        for (size_t i = 0; i < n; i++) {
+            bool known = false;
+            for (size_t k = 0; k < ng; k++) if (!strcmp(g[k].id, sc[i].group)) known = true;
+            CHECK(known);
+            station_config_t cfg = { 0 };
+            char out[96];
+            int idx = sc[i].per_button ? STATION_BUTTONS - 1 : 0;
+            if (sc[i].kind == STATION_KIND_NUMBER || sc[i].kind == STATION_KIND_DB || sc[i].kind == STATION_KIND_PALETTE) {
+                CHECK(station_config_set_field(&cfg, sc[i].field, idx, NULL, sc[i].max));
+                CHECK(station_config_get_field(&cfg, sc[i].field, idx, out, sizeof out) && atoi(out) == sc[i].max);
+            } else {
+                CHECK(sc[i].max_len > 0 && sc[i].max_len < sizeof out);
+                char v[96]; memset(v, 'x', sc[i].max_len); v[sc[i].max_len] = 0;
+                CHECK(station_config_set_field(&cfg, sc[i].field, idx, v, 0));
+                CHECK(station_config_get_field(&cfg, sc[i].field, idx, out, sizeof out) && !strcmp(out, v));   // max_len fits the struct
+            }
+        }
+    }
     DONE();
 }

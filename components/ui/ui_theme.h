@@ -7,7 +7,7 @@
 #define UI_H 240
 #define UI_TOPBAR_H 36
 #define UI_INFO_H   100
-#define UI_PALETTE_N 8
+#define UI_PALETTE_N 8    // == STATION_PALETTE_N; the colours are station_palette (contracts)
 
 #define UI_COLOR_DARK   0x1F4D2E   // docs/ui.md §1
 #define UI_COLOR_DARK2  0x163A22   // bars and list backgrounds
