@@ -6,6 +6,7 @@
 
 #include "mumble/mumble.h"
 #include "transport_openssl.h"
+#include "udp_posix.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,7 +35,7 @@ static const char *state_name(mumble_state_t s)
 typedef struct {
     bool verbose;
     int  joined_channel;       // from SELF_CHANNEL
-    unsigned voice_count;
+    unsigned voice_count, voice_udp;
     uint32_t voice_sessions[16];
     unsigned voice_session_count;
     unsigned denied;
@@ -86,8 +87,12 @@ static void on_event(void *user, const mumble_event_t *ev)
     case MUMBLE_EVT_TEXT:
         printf("text from %u: %s\n", ev->text.actor, ev->text.text);
         break;
+    case MUMBLE_EVT_UDP:
+        printf("udp: %s\n", ev->udp.up ? "up" : "down (tunnel)");
+        break;
     case MUMBLE_EVT_VOICE: {
         x->voice_count++;
+        if (ev->voice.udp) x->voice_udp++;
         bool seen = false;
         for (unsigned i = 0; i < x->voice_session_count; i++) if (x->voice_sessions[i] == ev->voice.session) seen = true;
         if (!seen && x->voice_session_count < 16) x->voice_sessions[x->voice_session_count++] = ev->voice.session;
@@ -103,7 +108,8 @@ static void usage(void)
 {
     fprintf(stderr,
         "usage: mumble_cli HOST [-p PORT] [-u USER] [-P PASSWORD] [-f SHA256HEX]\n"
-        "                  [-j CHANNEL] [-s N] [-l SECONDS] [-v]\n"
+        "                  [-j CHANNEL] [-s N] [-l SECONDS] [-v] [--tcp]\n"
+        "  --tcp  no UDP: voice over the TLS tunnel only\n"
         "  -j  join CHANNEL by name once synced\n"
         "  -s  send N fake 20 ms voice packets, then exit\n"
         "  -l  listen for SECONDS, counting voice packets, then exit\n");
@@ -120,9 +126,11 @@ int main(int argc, char **argv)
     if (argc < 2) usage();
     const char *host = argv[1], *user = "ntrak-cli", *password = NULL, *fp = NULL, *join = NULL;
     int port = 64738, send_n = 0, listen_s = 0;
+    bool use_udp = true;
     ctx_t x = { .joined_channel = -1 };
     for (int i = 2; i < argc; i++) {
         if (!strcmp(argv[i], "-v")) x.verbose = true;
+        else if (!strcmp(argv[i], "--tcp")) use_udp = false;
         else if (i + 1 >= argc) usage();
         else if (!strcmp(argv[i], "-p")) port = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-u")) user = argv[++i];
@@ -135,6 +143,7 @@ int main(int argc, char **argv)
     }
 
     mumble_transport_t *tr = transport_openssl_new();
+    mumble_udp_t *udp = use_udp ? udp_posix_new() : NULL;
     mumble_config_t cfg = {
         .host = host, .port = (uint16_t)port, .username = user, .password = password,
         .cert_sha256_hex = fp, .os = "host", .os_version = "cli",
@@ -142,7 +151,7 @@ int main(int argc, char **argv)
         .log = on_log, .log_level = x.verbose ? 3 : 2,
     };
     mumble_client_t *c;
-    if (mumble_client_create(&c, &cfg, tr) != MUMBLE_OK) { fprintf(stderr, "create failed\n"); return 1; }
+    if (mumble_client_create(&c, &cfg, tr, udp) != MUMBLE_OK) { fprintf(stderr, "create failed\n"); return 1; }
     if (mumble_client_connect(c) != MUMBLE_OK) { fprintf(stderr, "connect failed\n"); return 1; }
 
     if (!WAIT_UNTIL(mumble_client_state(c) == MUMBLE_READY, 10000)) {
@@ -164,6 +173,7 @@ int main(int argc, char **argv)
     }
 
     if (send_n > 0) {
+        if (use_udp && !WAIT_UNTIL(mumble_client_udp(c), 4000)) fprintf(stderr, "udp never came up; sending over the tunnel\n");
         uint8_t payload[60];
         int64_t seq = 0;
         for (int i = 0; i < send_n; i++) {
@@ -182,11 +192,12 @@ int main(int argc, char **argv)
         uint32_t t0 = now_ms();
         while (now_ms() - t0 < (uint32_t)listen_s * 1000 && mumble_client_state(c) == MUMBLE_READY)
             mumble_client_poll(c, 50);
-        printf("voice packets received: %u (from %u sessions)\n", x.voice_count, x.voice_session_count);
+        printf("voice packets received: %u (from %u sessions), %u via udp\n", x.voice_count, x.voice_session_count, x.voice_udp);
     }
 
     mumble_client_disconnect(c);
     mumble_client_destroy(c);
     transport_openssl_free(tr);
+    udp_posix_free(udp);
     return 0;
 }

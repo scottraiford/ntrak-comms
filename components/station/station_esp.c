@@ -8,6 +8,7 @@
 #include "station/station_core.h"
 #include "station_nvs.h"
 #include "station_transport_esp.h"
+#include "station_udp_esp.h"
 #include "mumble/mumble.h"
 #include "audio/audio.h"
 
@@ -42,6 +43,7 @@ static contracts_t        *contracts;
 static station_core_t     *core;
 static mumble_client_t    *client;
 static mumble_transport_t *transport;
+static mumble_udp_t       *udp;
 static bool                client_up, mic_open;
 static QueueHandle_t       plat_q;
 static station_scan_entry_t *scan_buf;
@@ -146,6 +148,9 @@ static void on_mumble_event(void *user, const mumble_event_t *ev)
     case MUMBLE_EVT_PERMISSION_DENIED:
         station_core_on_join_denied(core);
         break;
+    case MUMBLE_EVT_UDP:
+        ESP_LOGI(TAG, "voice path: %s", ev->udp.up ? "UDP" : "TCP tunnel");
+        break;
     case MUMBLE_EVT_CODEC:
         if (!ev->codec.opus) ESP_LOGW(TAG, "server did not select Opus; voice unavailable");
         break;
@@ -192,7 +197,7 @@ static void op_server_connect(void *ctx, const station_config_t *cfg)
         .now_ms = mumble_now_ms,
         .on_event = on_mumble_event, .log = on_mumble_log, .log_level = 2,
     };
-    int r = mumble_client_create(&client, &mc, transport);           // ~12.6 KB: lands in PSRAM
+    int r = mumble_client_create(&client, &mc, transport, udp);      // ~13 KB: lands in PSRAM
     if (r != MUMBLE_OK) { ESP_LOGE(TAG, "mumble client create: %d", r); station_core_on_server_lost(core, r); return; }
     r = mumble_client_connect(client);
     if (r != MUMBLE_OK) { station_core_on_server_lost(core, r); return; }
@@ -309,7 +314,8 @@ esp_err_t station_init(contracts_t *c)
     esp_err_t err = wifi_init();
     if (err != ESP_OK) return err;
     transport = station_transport_esp_new();
-    if (!transport) return ESP_ERR_NO_MEM;
+    udp = station_udp_esp_new();
+    if (!transport || !udp) return ESP_ERR_NO_MEM;
 
     core = station_core_create(&ops, &cfg);      // starts the boot flow: WiFi during the splash
     return core ? ESP_OK : ESP_ERR_NO_MEM;

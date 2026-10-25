@@ -20,3 +20,13 @@ typedef struct mumble_transport {
     // NULL if the transport cannot provide it. Used for pinning.
     const uint8_t *(*peer_cert_sha256)(void *ctx);
 } mumble_transport_t;
+
+// Optional datagram transport for the voice path. Without it, voice rides the
+// TLS connection (UDPTunnel). The client encrypts every datagram itself.
+typedef struct mumble_udp {
+    void *ctx;
+    int  (*open)(void *ctx, const char *host, uint16_t port);          // 0 or <0
+    int  (*send)(void *ctx, const void *buf, size_t len);              // 0 or <0
+    int  (*recv)(void *ctx, void *buf, size_t cap);                    // >0 bytes, 0 none waiting, <0 error
+    void (*close)(void *ctx);
+} mumble_udp_t;

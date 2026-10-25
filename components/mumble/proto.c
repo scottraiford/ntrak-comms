@@ -40,6 +40,13 @@ size_t proto_encode_userstate_move(uint8_t *buf, size_t cap, uint32_t session, u
     return finish(&w);
 }
 
+size_t proto_encode_cryptsetup(uint8_t *buf, size_t cap, const uint8_t *client_nonce)
+{
+    pb_writer_t w; pb_w_init(&w, buf, cap);
+    if (client_nonce) pb_w_bytes(&w, 2, client_nonce, 16);
+    return w.overflow ? 0 : w.len;      // an empty message is a valid resync request
+}
+
 // A decoder walks every field and keeps the ones it knows. `seen` lets a
 // message with a required field (channel_id, session) reject its absence.
 

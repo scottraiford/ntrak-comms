@@ -51,6 +51,7 @@ typedef enum {
     MUMBLE_EVT_REJECT,
     MUMBLE_EVT_TEXT,
     MUMBLE_EVT_VOICE,             // one Opus packet from another user
+    MUMBLE_EVT_UDP,               // the UDP voice path came up or fell back to the tunnel
 } mumble_evt_kind_t;
 
 // Pointers inside an event are valid only during the callback.
@@ -69,7 +70,8 @@ typedef struct {
         struct { uint32_t type; const char *reason; } reject;
         struct { uint32_t actor; const char *text; } text;
         struct { uint32_t session; int64_t sequence; uint8_t target;
-                 const uint8_t *data; size_t len; bool last; } voice;
+                 const uint8_t *data; size_t len; bool last; bool udp; } voice;
+        struct { bool up; } udp;
     };
 } mumble_event_t;
 
@@ -96,9 +98,10 @@ typedef struct {
 
 typedef struct mumble_client mumble_client_t;
 
-// Strings in cfg are copied; cfg need not outlive the call.
+// Strings in cfg are copied; cfg need not outlive the call. `udp` may be NULL:
+// voice then always uses the tunnel.
 int  mumble_client_create(mumble_client_t **out, const mumble_config_t *cfg,
-                          const mumble_transport_t *transport);
+                          const mumble_transport_t *transport, const mumble_udp_t *udp);
 void mumble_client_destroy(mumble_client_t *c);
 
 // Connects the transport, checks the pin, sends Version and Authenticate.
@@ -114,6 +117,7 @@ mumble_state_t mumble_client_state(const mumble_client_t *c);
 uint32_t       mumble_client_session(const mumble_client_t *c);
 int            mumble_client_channel(const mumble_client_t *c);    // own channel id, -1 unknown
 bool           mumble_client_opus(const mumble_client_t *c);
+bool           mumble_client_udp(const mumble_client_t *c);        // voice currently goes over UDP
 int            mumble_find_channel(const mumble_client_t *c, const char *name);   // id or -1
 const char    *mumble_channel_name(const mumble_client_t *c, uint32_t id);        // NULL if unknown
 const char    *mumble_user_name(const mumble_client_t *c, uint32_t session);
@@ -122,7 +126,7 @@ const char    *mumble_user_name(const mumble_client_t *c, uint32_t session);
 // with MUMBLE_EVT_PERMISSION_DENIED. Not in the new channel until confirmed.
 int  mumble_join_channel(mumble_client_t *c, uint32_t channel_id);
 
-// One Opus frame over the TCP tunnel. `sequence` counts 10 ms units (a 20 ms
+// One Opus frame, over UDP when that path is up, else the TCP tunnel. `sequence` counts 10 ms units (a 20 ms
 // frame advances it by 2); `last` marks the end of a transmission.
 int  mumble_send_voice(mumble_client_t *c, const uint8_t *opus, size_t len,
                        int64_t sequence, bool last);

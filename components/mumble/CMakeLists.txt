@@ -5,7 +5,7 @@
 # implementation; those bugs are cheap to find on a Mac and miserable to find
 # over a serial cable. Adding an IDF dependency here forfeits that.
 idf_component_register(
-    SRCS "mumble.c" "pb.c" "proto.c" "mvarint.c"
+    SRCS "mumble.c" "pb.c" "proto.c" "mvarint.c" "aes128.c" "crypt.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "."
 )

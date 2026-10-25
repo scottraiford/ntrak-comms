@@ -163,22 +163,23 @@ $(HOST_BUILD)/test_pipeline: components/audio/host/test_pipeline.c components/au
 	@test -n "$(OPUS_SRCS)" || { echo "libopus submodule missing: git submodule update --init"; exit 1; }
 	@$(HOST_CC) $(HOST_CFLAGS) -Icomponents/audio -I$(OPUS_SRC_DIR)/include -o $@ $(filter %.c,$^) $(OPUS_OBJS) -lm
 
-$(HOST_BUILD)/mumble_cli: components/mumble/host/mumble_cli.c components/mumble/host/transport_openssl.c $(MUMBLE_SRCS) | $(HOST_BUILD)
+$(HOST_BUILD)/mumble_cli: components/mumble/host/mumble_cli.c components/mumble/host/transport_openssl.c components/mumble/host/udp_posix.c $(MUMBLE_SRCS) | $(HOST_BUILD)
 	@test -n "$(OPENSSL_DIR)" || { echo "openssl@3 not found: brew install openssl@3"; exit 1; }
 	@$(HOST_CC) $(HOST_CFLAGS) $(MUMBLE_CFLAGS) -I$(OPENSSL_DIR)/include -o $@ $^ -L$(OPENSSL_DIR)/lib -lssl -lcrypto
 
 host-cli: $(HOST_BUILD)/mumble_cli
 
 # Two clients in one channel on a real server: one sends 25 fake voice packets,
-# the other counts what the server relays. No codec involved.
+# the other counts what the server relays - and that they arrived over UDP,
+# which means OCB2 round-tripped through the server both ways. No codec involved.
 host-itest: $(HOST_BUILD)/mumble_cli
 	@$(HOST_BUILD)/mumble_cli $(MUMBLE_SERVER) -u ntrak-listen -j "$(MUMBLE_CHANNEL)" -l 6 > $(HOST_BUILD)/itest-listen.log 2>&1 & \
 	 pid=$$!; sleep 2; \
 	 $(HOST_BUILD)/mumble_cli $(MUMBLE_SERVER) -u ntrak-send -j "$(MUMBLE_CHANNEL)" -s 25 > $(HOST_BUILD)/itest-send.log 2>&1 \
 	   || { echo "sender failed:"; cat $(HOST_BUILD)/itest-send.log; kill $$pid 2>/dev/null; exit 1; }; \
 	 wait $$pid; \
-	 if grep -q "voice packets received: 25 " $(HOST_BUILD)/itest-listen.log; then \
-	   echo "host-itest: 25/25 voice packets relayed through $(MUMBLE_SERVER) (\"$(MUMBLE_CHANNEL)\")"; \
+	 if grep -q "voice packets received: 25 (from 1 sessions), 25 via udp" $(HOST_BUILD)/itest-listen.log; then \
+	   echo "host-itest: 25/25 voice packets relayed over UDP (OCB2) through $(MUMBLE_SERVER) (\"$(MUMBLE_CHANNEL)\")"; \
 	 else echo "host-itest FAILED:"; cat $(HOST_BUILD)/itest-listen.log; exit 1; fi
 
 # ---- the UI simulator: the real screens on SDL, driven by a fake station ----

@@ -23,6 +23,7 @@ size_t proto_encode_authenticate(uint8_t *buf, size_t cap, const char *username,
                                  const char *password, bool opus);
 size_t proto_encode_ping(uint8_t *buf, size_t cap, uint64_t timestamp);
 size_t proto_encode_userstate_move(uint8_t *buf, size_t cap, uint32_t session, uint32_t channel_id);
+size_t proto_encode_cryptsetup(uint8_t *buf, size_t cap, const uint8_t *client_nonce);   // NULL = resync request
 
 // ---- decoders: return false on malformed input; absent fields leave has_* false ----
 typedef struct { uint32_t version; char release[32]; } proto_version_t;

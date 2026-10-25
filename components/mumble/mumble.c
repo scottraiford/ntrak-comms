@@ -1,4 +1,5 @@
 #include "mumble/mumble.h"
+#include "crypt.h"
 #include "mvarint.h"
 #include "pb.h"
 #include "proto.h"
@@ -17,6 +18,9 @@
 #define VOICE_OPUS      4
 #define VOICE_PING      1
 #define VOICE_LAST_BIT  0x2000
+#define UDP_PING        0x20          // type 1 << 5
+#define UDP_TIMEOUT_MS  10000         // no datagram in this long: back to the tunnel
+#define UDP_RESYNC_MS   5000
 
 typedef struct { bool used; uint32_t id, parent; char name[MUMBLE_NAME_MAX]; } channel_t;
 typedef struct { bool used; uint32_t session, channel; char name[MUMBLE_NAME_MAX]; } user_t;
@@ -27,6 +31,12 @@ struct mumble_client {
     char fp_hex[65], os[32], os_version[32];
     uint16_t port;
     const mumble_transport_t *tr;
+    const mumble_udp_t *udp;
+    mumble_crypt_t crypt;
+    bool     udp_open, udp_up;
+    uint32_t last_udp_rx_ms, last_udp_ping_ms, last_resync_ms;
+    uint32_t udp_bad;
+    uint8_t  udp_buf[6 + MUMBLE_VOICE_MAX + 32];
 
     mumble_state_t state;
     uint8_t  rx[RX_CAP];
@@ -39,7 +49,6 @@ struct mumble_client {
     bool     opus;
     uint32_t max_bandwidth;
     char     welcome[MUMBLE_WELCOME_MAX];
-    proto_cryptsetup_t crypt;         // kept for a future UDP path
     uint32_t last_rx_ms, last_ping_ms;
 
     channel_t channels[MAX_CHANNELS];
@@ -116,6 +125,9 @@ static void reset_session(mumble_client_t *c)
     c->rx_len = 0; c->skip = 0;
     c->session = 0; c->self_channel = -1; c->opus = false;
     c->welcome[0] = 0;
+    if (c->udp_open) { c->udp->close(c->udp->ctx); c->udp_open = false; }
+    c->udp_up = false; c->udp_bad = 0;
+    memset(&c->crypt, 0, sizeof c->crypt);
 }
 
 // ---------------------------------------------------------------- events, state
@@ -163,9 +175,11 @@ static int send_ping(mumble_client_t *c)
     return n ? send_tx(c, MT_PING, n) : MUMBLE_ERR_NOMEM;
 }
 
+static void udp_start(mumble_client_t *c);
+
 // ---------------------------------------------------------------- voice in
 
-static void handle_voice(mumble_client_t *c, const uint8_t *p, size_t n)
+static void handle_voice(mumble_client_t *c, const uint8_t *p, size_t n, bool via_udp)
 {
     if (n < 1) return;
     uint8_t type = p[0] >> 5, target = p[0] & 0x1f;
@@ -190,6 +204,7 @@ static void handle_voice(mumble_client_t *c, const uint8_t *p, size_t n)
     ev.voice.data = p + pos;
     ev.voice.len = len;
     ev.voice.last = (hdr & VOICE_LAST_BIT) != 0;
+    ev.voice.udp = via_udp;
     emit(c, &ev);                     // trailing bytes, if any, are positional audio
     return;
 bad:
@@ -221,9 +236,17 @@ static void handle_message(mumble_client_t *c, uint16_t type, const uint8_t *p, 
     case MT_CRYPTSETUP: {
         proto_cryptsetup_t m;
         if (!proto_decode_cryptsetup(p, n, &m)) break;
-        if (m.has_key)          { memcpy(c->crypt.key, m.key, 16); c->crypt.has_key = true; }
-        if (m.has_client_nonce) { memcpy(c->crypt.client_nonce, m.client_nonce, 16); c->crypt.has_client_nonce = true; }
-        if (m.has_server_nonce) { memcpy(c->crypt.server_nonce, m.server_nonce, 16); c->crypt.has_server_nonce = true; }
+        if (m.has_key && m.has_client_nonce && m.has_server_nonce) {
+            mumble_crypt_init(&c->crypt, m.key, m.client_nonce, m.server_nonce);
+            udp_start(c);
+        } else if (m.has_server_nonce) {
+            mumble_crypt_set_decrypt_iv(&c->crypt, m.server_nonce);      // resync reply
+            c->udp_bad = 0;
+        } else if (c->crypt.ready) {
+            // The server asks for our nonce.
+            size_t k = proto_encode_cryptsetup(c->tx + 6, TX_CAP - 6, c->crypt.encrypt_iv);
+            if (k) send_tx(c, MT_CRYPTSETUP, k);
+        }
         break;
     }
     case MT_CODECVERSION: {
@@ -323,7 +346,7 @@ static void handle_message(mumble_client_t *c, uint16_t type, const uint8_t *p, 
         break;
     }
     case MT_UDPTUNNEL:
-        handle_voice(c, p, n);
+        handle_voice(c, p, n, false);
         break;
     case MT_PING:
         break;
@@ -331,6 +354,73 @@ static void handle_message(mumble_client_t *c, uint16_t type, const uint8_t *p, 
         LOGD(c, "ignoring message type %u (%zu bytes)", type, n);
         break;
     }
+}
+
+// ---------------------------------------------------------------- UDP voice path
+
+static void udp_set_up(mumble_client_t *c, bool up)
+{
+    if (c->udp_up == up) return;
+    c->udp_up = up;
+    LOGI(c, up ? "voice over UDP" : "voice over the TCP tunnel");
+    mumble_event_t ev = { .kind = MUMBLE_EVT_UDP };
+    ev.udp.up = up;
+    emit(c, &ev);
+}
+
+static void udp_send_plain(mumble_client_t *c, const uint8_t *plain, size_t len)
+{
+    uint8_t *enc = c->udp_buf;
+    if (len + 4 > sizeof c->udp_buf) return;
+    mumble_crypt_encrypt(&c->crypt, plain, len, enc);
+    if (c->udp->send(c->udp->ctx, enc, len + 4) < 0) LOGD(c, "udp send failed");
+}
+
+static void udp_ping(mumble_client_t *c)
+{
+    uint8_t p[12];
+    size_t n = 1;
+    p[0] = UDP_PING;
+    n += mvarint_encode(p + n, sizeof p - n, (int64_t)c->cfg.now_ms());
+    udp_send_plain(c, p, n);
+    c->last_udp_ping_ms = c->cfg.now_ms();
+}
+
+static void udp_start(mumble_client_t *c)
+{
+    if (!c->udp || !c->crypt.ready) return;
+    if (!c->udp_open) {
+        if (c->udp->open(c->udp->ctx, c->host, c->port) < 0) { LOGW(c, "udp open failed; tunnel only"); return; }
+        c->udp_open = true;
+    }
+    c->last_udp_rx_ms = c->cfg.now_ms();
+    udp_ping(c);
+}
+
+static void udp_poll(mumble_client_t *c, uint32_t now)
+{
+    if (!c->udp_open) return;
+    uint8_t in[sizeof c->udp_buf], plain[sizeof c->udp_buf];
+    int n;
+    while ((n = c->udp->recv(c->udp->ctx, in, sizeof in)) > 0) {
+        if (!mumble_crypt_decrypt(&c->crypt, in, (size_t)n, plain)) {
+            if (++c->udp_bad >= 8 && (uint32_t)(now - c->last_resync_ms) > UDP_RESYNC_MS) {
+                LOGW(c, "udp decrypt failures; requesting resync");
+                size_t k = proto_encode_cryptsetup(c->tx + 6, TX_CAP - 6, NULL);
+                if (k) send_tx(c, MT_CRYPTSETUP, k);
+                c->last_resync_ms = now;
+                c->udp_bad = 0;
+            }
+            continue;
+        }
+        c->udp_bad = 0;
+        c->last_udp_rx_ms = now;
+        udp_set_up(c, true);
+        if ((plain[0] >> 5) == VOICE_PING) continue;              // our ping, echoed
+        handle_voice(c, plain, (size_t)n - 4, true);
+    }
+    if ((uint32_t)(now - c->last_udp_ping_ms) >= c->cfg.ping_interval_ms) udp_ping(c);
+    if (c->udp_up && (uint32_t)(now - c->last_udp_rx_ms) > UDP_TIMEOUT_MS) udp_set_up(c, false);
 }
 
 // Dispatches every complete frame in rx, compacts the remainder.
@@ -392,7 +482,7 @@ static void copy_str(char *dst, size_t cap, const char *src)
 }
 
 int mumble_client_create(mumble_client_t **out, const mumble_config_t *cfg,
-                         const mumble_transport_t *transport)
+                         const mumble_transport_t *transport, const mumble_udp_t *udp)
 {
     if (!out || !cfg || !transport || !cfg->host || !cfg->username || !cfg->now_ms)
         return MUMBLE_ERR_ARG;
@@ -401,6 +491,7 @@ int mumble_client_create(mumble_client_t **out, const mumble_config_t *cfg,
     if (!c) return MUMBLE_ERR_NOMEM;
     c->cfg = *cfg;
     c->tr = transport;
+    c->udp = udp;
     copy_str(c->host, sizeof c->host, cfg->host);
     copy_str(c->username, sizeof c->username, cfg->username);
     copy_str(c->password, sizeof c->password, cfg->password);
@@ -485,6 +576,8 @@ int mumble_client_poll(mumble_client_t *c, uint32_t timeout_ms)
         int r = process_rx(c);
         if (r) return r;
     }
+    if (c->state == MUMBLE_READY || c->state == MUMBLE_AUTHENTICATING) udp_poll(c, now);
+    if (c->state == MUMBLE_DISCONNECTED) return MUMBLE_ERR_STATE;
     if (now - c->last_ping_ms >= c->cfg.ping_interval_ms) {
         c->last_ping_ms = now;
         int r = send_ping(c);
@@ -502,6 +595,7 @@ mumble_state_t mumble_client_state(const mumble_client_t *c)   { return c->state
 uint32_t       mumble_client_session(const mumble_client_t *c) { return c->session; }
 int            mumble_client_channel(const mumble_client_t *c) { return c->self_channel; }
 bool           mumble_client_opus(const mumble_client_t *c)    { return c->opus; }
+bool           mumble_client_udp(const mumble_client_t *c)     { return c->udp_up; }
 
 int mumble_find_channel(const mumble_client_t *c, const char *name)
 {
@@ -547,5 +641,6 @@ int mumble_send_voice(mumble_client_t *c, const uint8_t *opus, size_t len,
     n += k;
     memcpy(b + n, opus, len);
     n += len;
+    if (c->udp_up) { udp_send_plain(c, b, n); return MUMBLE_OK; }
     return send_tx(c, MT_UDPTUNNEL, n);
 }

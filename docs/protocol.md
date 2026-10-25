@@ -113,6 +113,19 @@ the client to pin, a non-blocking socket with `select()` for the read timeout. T
 itself is allocated with plain `calloc` and, at 12.6 KB, lands in PSRAM under the project's
 `SPIRAM_MALLOC_ALWAYSINTERNAL=4096` policy.
 
+**UDP voice with OCB2-AES128** (2026-10-25): `aes128.c` is a plain-C single-block AES, `crypt.c` a
+reimplementation of Mumble's `CryptState` - OCB2, one nonce byte and a three-byte tag per
+datagram, the late/lost/replay nonce rules, and the 2019 XEX* mitigation on both sides. On
+`CryptSetup` the client opens the datagram transport and pings; the first datagram the server
+answers marks the path up and voice moves off the tunnel. Ten seconds of silence moves it back;
+eight consecutive decrypt failures request a nonce resync over TCP. `make host-itest` now asserts
+that all 25 packets arrived **over UDP**, which proves the cipher interoperates with the server in
+both directions. `test_crypt.c` carries the FIPS-197 vector, round trips at every length class,
+tag failures, replay, loss, lateness, the nonce wrap, and the mitigation's bit flip.
+
+Still not built: `VoiceTarget` (not needed under the join model), text messages out, positional
+audio.
+
 ## Protocol work
 
 No complete public ESP32 Mumble voice client appears to exist - the projects that turn up stop at

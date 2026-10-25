@@ -95,7 +95,7 @@ int main(void)
 {
     mumble_client_t *c;
     mumble_config_t cfg = { .host = "test", .username = "me", .now_ms = now_ms, .on_event = on_event };
-    CHECK(mumble_client_create(&c, &cfg, &tr) == MUMBLE_OK);
+    CHECK(mumble_client_create(&c, &cfg, &tr, NULL) == MUMBLE_OK);
     CHECK(mumble_client_state(c) == MUMBLE_DISCONNECTED);
     CHECK(mumble_client_poll(c, 0) == MUMBLE_ERR_STATE);
 
@@ -237,16 +237,16 @@ int main(void)
     mumble_client_destroy(c);
     mumble_transport_t tr2 = tr; tr2.peer_cert_sha256 = pinned_fp_fn;
     cfg.cert_sha256_hex = "d4c1000000000000000000000000000000000000000000000000000000000000";
-    CHECK(mumble_client_create(&c, &cfg, &tr2) == MUMBLE_OK);
+    CHECK(mumble_client_create(&c, &cfg, &tr2, NULL) == MUMBLE_OK);
     CHECK(mumble_client_connect(c) == MUMBLE_OK);
     mumble_client_disconnect(c);
     mumble_client_destroy(c);
     cfg.cert_sha256_hex = "D4C2000000000000000000000000000000000000000000000000000000000000";
-    CHECK(mumble_client_create(&c, &cfg, &tr2) == MUMBLE_OK);
+    CHECK(mumble_client_create(&c, &cfg, &tr2, NULL) == MUMBLE_OK);
     CHECK(mumble_client_connect(c) == MUMBLE_ERR_CERT);
     CHECK(!mem.connected);
     mumble_client_destroy(c);
     cfg.cert_sha256_hex = "short";
-    CHECK(mumble_client_create(&c, &cfg, &tr2) == MUMBLE_ERR_ARG);
+    CHECK(mumble_client_create(&c, &cfg, &tr2, NULL) == MUMBLE_ERR_ARG);
     DONE();
 }
