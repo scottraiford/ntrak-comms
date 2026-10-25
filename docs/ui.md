@@ -147,6 +147,10 @@ Working data model, to be firmed up when `station` is written:
 | `ch0`..`ch3` | `label`, `channel`, `color` | str, str, u8 | `color` indexes the palette |
 | `audio` | `bitrate`, `volume`, `sidetone_db` | u32, u8, i8 | sidetone: -60 = off, never above 0 |
 
+Provisioning: `make provision STATION=n` builds this layout as an NVS image from a row of
+`stations.csv` (`tools/provision.py`, `stations.example.csv`), and `make flash-config` writes
+just that partition. Six stations differ in one or two cells; the rest is shared.
+
 The 2 MB `storage` partition is not needed by this spec and stays unused for now.
 
 ## 7. Implementation notes

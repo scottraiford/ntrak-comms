@@ -7,3 +7,4 @@ managed_components/
 *.log
 .venv/
 build-host/
+stations.csv

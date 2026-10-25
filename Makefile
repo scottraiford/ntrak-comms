@@ -19,7 +19,7 @@ export IDF_CCACHE_ENABLE := 1
 IDF := source "$(IDF_EXPORT)" >/dev/null &&
 
 .DEFAULT_GOAL := help
-.PHONY: help setup doctor check-idf check-port build flash erase monitor log menuconfig size clean fullclean
+.PHONY: help setup doctor check-idf check-port build flash erase monitor log menuconfig size clean fullclean provision flash-config
 
 help:
 	@echo "ntrak-comms — M5Stack CoreS3 / CoreS3 SE (ESP32-S3)"
@@ -34,6 +34,9 @@ help:
 	@echo "  make size        binary size breakdown"
 	@echo "  make clean       drop build output   |   make fullclean  also drops sdkconfig"
 	@echo "  make setup       print toolchain install instructions"
+	@echo ""
+	@echo "  make provision STATION=n   build-host/nvs-n.bin from stations.csv (CSV=... to override)"
+	@echo "  make flash-config STATION=n  write that image to the nvs partition (long-press RESET first)"
 	@echo ""
 	@echo "  make host-test   build and run the mumble unit tests on this Mac"
 	@echo "  make host-cli    build build-host/mumble_cli (OpenSSL stands in for esp-tls)"
@@ -100,6 +103,20 @@ size: check-idf
 
 clean: check-idf
 	@$(IDF) idf.py fullclean
+
+# ---- per-station configuration (docs/ui.md §6, tools/provision.py) ----
+STATION ?=
+CSV     ?= stations.csv
+
+provision: check-idf
+	@test -n "$(STATION)" || { echo "usage: make provision STATION=<id> [CSV=stations.csv]"; exit 1; }
+	@test -f "$(CSV)" || { echo "$(CSV) not found - copy stations.example.csv to stations.csv and fill it in"; exit 1; }
+	@$(IDF) python tools/provision.py "$(STATION)" --csv "$(CSV)"
+
+# Writes only the nvs partition (offset and size from partitions.csv); the firmware is untouched.
+flash-config: check-port
+	@test -n "$(STATION)" && test -f "$(HOST_BUILD)/nvs-$(STATION).bin" || { echo "run: make provision STATION=$(STATION)"; exit 1; }
+	@$(IDF) python -m esptool --chip esp32s3 -p "$(PORT)" write_flash 0x9000 "$(HOST_BUILD)/nvs-$(STATION).bin"
 
 fullclean: clean
 	@rm -f sdkconfig sdkconfig.old dependencies.lock
