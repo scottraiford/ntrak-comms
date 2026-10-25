@@ -1,0 +1,14 @@
+menu "ntrak-comms board"
+
+    config NTRAK_LCD_ILI9342E
+        bool "The CoreS3's panel is an ILI9342E (later units), not an ILI9342C"
+        default n
+        help
+            M5GFX reports the CoreS3 family shipped first with an ILI9342C and
+            later with an ILI9342E, which has a different command set and must
+            not be sent the C's init list. The bsp cannot read the panel back to
+            tell them apart (esp_lcd does not do M5GFX's D/C-as-MISO trick), so
+            pick the list here. Symptom of the wrong one: a blank, washed-out or
+            wrongly toned splash with the backlight on.
+
+endmenu

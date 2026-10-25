@@ -9,6 +9,7 @@
 // carries the bring-up checklist that turns each of those into a fact.
 
 #include "bsp/bsp.h"
+#include "sdkconfig.h"
 
 #include "driver/gpio.h"
 #include "driver/i2c_master.h"
@@ -37,7 +38,9 @@ static const char *TAG = "bsp";
 
 // Module Audio on the M-Bus (M5Module_Audio.cpp, ESP32-S3 branch, via the
 // CoreS3 M-Bus table). GPIO0 is a strapping pin; it carries BCK after boot,
-// as M5's own library does.
+// as M5's own library does. The module's PIN SWITCH must be in position B
+// ("CoreS3 only"): it wires the ES8388's SCLK to bus pin 24 (G0) and MCLK to
+// pin 22 (G7). In position A the two are swapped - then swap these two defines.
 #define PIN_I2S_BCK    0
 #define PIN_I2S_MCLK   7
 #define PIN_I2S_WS     6
@@ -103,9 +106,30 @@ static esp_err_t wr16(i2c_master_dev_handle_t d, uint8_t reg, uint16_t val)
 #define AW_P1_LCD_RST  0x02  // P1_1
 #define AW_P1_BOOST_EN 0x80  // P1_7: SY7088 boost, needed before BUS_EN or USB_EN
 
-// M5's library writes no direction registers for CoreS3; the pins it drives
-// work from the chip's power-on state. UNVERIFIED that no direction write is
-// needed - if BUS_EN or LCD_RST have no effect, write CONFIG_PORT0/1 (0x04/0x05).
+#define AW_P0_TOUCH_RST 0x01 // P0_0: FT6336U reset, held high
+#define AW_P1_CAM_RST  0x01  // P1_0: camera reset; nothing on the SE
+#define AW_CONFIG_P0   0x04
+#define AW_CONFIG_P1   0x05
+#define AW_GCR         0x11
+#define AW_LEDMODE_P0  0x12
+#define AW_LEDMODE_P1  0x13
+
+// M5GFX's autodetect (M5GFX.cpp, CoreS3 branch) configures the expander before
+// anything else touches it: P0_3/P0_4 and P1_2/P1_3 (TOUCH_INT, AW_INT) as
+// inputs, the rest outputs, port 0 push-pull, every pin in GPIO (not LED)
+// mode, TOUCH_RST / LCD_RST / CAM_RST / BOOST_EN high. An earlier reading of
+// this file claimed M5 writes no direction registers; it does, here.
+static esp_err_t expander_init(void)
+{
+    esp_err_t err = bit8(aw, AW_P0_OUT, AW_P0_TOUCH_RST, true);
+    if (err != ESP_OK) return err;
+    bit8(aw, AW_P1_OUT, AW_P1_BOOST_EN | AW_P1_LCD_RST | AW_P1_CAM_RST, true);
+    wr8(aw, AW_CONFIG_P0, 0x18);
+    wr8(aw, AW_CONFIG_P1, 0x0C);
+    wr8(aw, AW_GCR, 0x10);
+    wr8(aw, AW_LEDMODE_P0, 0xFF);
+    return wr8(aw, AW_LEDMODE_P1, 0xFF);
+}
 
 // M-Bus 5 V with M5's inrush precharge (_core_s3_bus_precharge): short pulses
 // of increasing width before leaving it on.
@@ -165,6 +189,7 @@ static esp_err_t backlight(uint8_t brightness_0_255)
 #define STM_HP_MODE        0x10  // 0 CTIA, 1 OMTP
 #define STM_HEADSET_MIC    0x11  // TRRS headset mic path: resets to CLOSED at power-up
 #define STM_HP_INSERTED    0x20  // read-only
+#define STM_FW_VERSION     0xFE  // read-only
 
 // es8388.cpp init(), in order, then our sample rate, width and gain.
 static const uint8_t es8388_init[][2] = {
@@ -196,6 +221,14 @@ static esp_err_t module_audio_init(int sample_rate)
     if (err != ESP_OK) { ESP_LOGE(TAG, "Module Audio helper not answering at 0x%02x", ADDR_STM32); return err; }
     wr8(stm, STM_MIC_JACK, 0);
     wr8(stm, STM_HP_MODE, 0);
+    // The published helper firmware source (2025-02) has no 0x11 handler; the
+    // library that added it is newer. A module whose firmware predates it ignores
+    // the write, and the headset mic never reaches the codec: update the module's
+    // firmware (M5Module-Audio-Internal-FW) before chasing the analog path.
+    uint8_t fw = 0, mic = 0;
+    rd8(stm, STM_FW_VERSION, &fw);
+    rd8(stm, STM_HEADSET_MIC, &mic);
+    ESP_LOGI(TAG, "Module Audio helper firmware 0x%02x, headset mic %s", fw, mic == 1 ? "open" : "NOT open - firmware too old?");
 
     for (size_t i = 0; i < sizeof es8388_init / sizeof es8388_init[0]; i++) {
         err = wr8(codec, es8388_init[i][0], es8388_init[i][1]);
@@ -249,7 +282,7 @@ esp_err_t bsp_init(void)
     if ((err = add_dev(ADDR_ES8388, I2C_SLOW_HZ, &codec)) != ESP_OK) return err;
     if ((err = add_dev(ADDR_STM32, I2C_SLOW_HZ, &stm)) != ESP_OK) return err;
 
-    bit8(aw, AW_P1_OUT, AW_P1_BOOST_EN, true);                // M5 does this before touching the PMIC
+    if ((err = expander_init()) != ESP_OK) return err;        // M5GFX does this before touching the PMIC
     if ((err = pmic_init()) != ESP_OK) return err;
     if ((err = bus_5v_enable()) != ESP_OK) return err;        // the module hangs off the M-Bus
     vTaskDelay(pdMS_TO_TICKS(50));                            // let the module's MCU and codec come up
@@ -259,7 +292,7 @@ esp_err_t bsp_init(void)
     return err;
 }
 
-// ---- display: ILI9342C over SPI2, reset through the expander, backlight through the PMIC ----
+// ---- display: ILI9342C (or E) over SPI2, reset through the expander, backlight through the PMIC ----
 
 // Panel_ILI9342.hpp list0, minus SLPOUT/DISPON which esp_lcd sends itself.
 static const ili9341_lcd_init_cmd_t ili9342c_cmds[] = {
@@ -274,6 +307,32 @@ static const ili9341_lcd_init_cmd_t ili9342c_cmds[] = {
     { 0xB6, (uint8_t[]){ 0x08, 0x82, 0x1D, 0x04 }, 4, 0 },
     { 0x38, NULL, 0, 0 },                                     // idle mode off
 };
+
+// Later CoreS3 units ship an ILI9342E: same glass, different command set (EXTC
+// is DDh, power and gamma registers differ) - M5GFX: "the ILI9342C list must not
+// be sent to it". Panel_ILI9342E list0. M5GFX tells them apart by writing DDh=01
+// and CBh=1C and reading them back through D9h; that read needs the D/C-as-MISO
+// trick on G35 that esp_lcd does not do, so the choice is a build option here
+// (CONFIG_NTRAK_LCD_ILI9342E) until a bench says which panel these units carry.
+static const ili9341_lcd_init_cmd_t ili9342e_cmds[] = {
+    { 0xDD, (uint8_t[]){ 0x01 }, 1, 0 },
+    { 0xD5, (uint8_t[]){ 0x00 }, 1, 0 },
+    { 0xB1, (uint8_t[]){ 0x22 }, 1, 0 },
+    { 0xC8, (uint8_t[]){ 0x38 }, 1, 0 },
+    { 0xCB, (uint8_t[]){ 0x1C }, 1, 0 },
+    { 0xC9, (uint8_t[]){ 0x1A }, 1, 0 },
+    { 0xCA, (uint8_t[]){ 0x1A }, 1, 0 },
+    { 0xB7, (uint8_t[]){ 0x5A, 0x41, 0x11, 0x19 }, 4, 0 },
+    { 0xE4, (uint8_t[]){ 0x04,0x08,0x11,0x06,0x12,0x07,0x3A,0x76,0x47,0x07,0x0F,0x0A,0x11,0x19,0x05 }, 15, 0 },
+    { 0xE5, (uint8_t[]){ 0x02,0x03,0x07,0x06,0x12,0x07,0x36,0x5F,0x48,0x06,0x10,0x0C,0x16,0x14,0x09 }, 15, 0 },
+    { 0x38, NULL, 0, 0 },                                     // idle mode off
+};
+
+#ifdef CONFIG_NTRAK_LCD_ILI9342E
+#define LCD_IS_E 1
+#else
+#define LCD_IS_E 0
+#endif
 
 static esp_lcd_panel_handle_t panel;
 static esp_lcd_panel_io_handle_t panel_io;
@@ -299,7 +358,9 @@ esp_err_t bsp_display_init(bsp_display_t *out)
         .lcd_cmd_bits = 8, .lcd_param_bits = 8, .spi_mode = 0, .trans_queue_depth = 10,
     };
     if ((err = esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)SPI2_HOST, &ioc, &panel_io)) != ESP_OK) return err;
-    ili9341_vendor_config_t vendor = { .init_cmds = ili9342c_cmds, .init_cmds_size = sizeof ili9342c_cmds / sizeof ili9342c_cmds[0] };
+    ili9341_vendor_config_t vendor = LCD_IS_E
+        ? (ili9341_vendor_config_t){ .init_cmds = ili9342e_cmds, .init_cmds_size = sizeof ili9342e_cmds / sizeof ili9342e_cmds[0] }
+        : (ili9341_vendor_config_t){ .init_cmds = ili9342c_cmds, .init_cmds_size = sizeof ili9342c_cmds / sizeof ili9342c_cmds[0] };
     esp_lcd_panel_dev_config_t pc = {
         .reset_gpio_num = -1, .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_BGR, .bits_per_pixel = 16, .vendor_config = &vendor,
     };
