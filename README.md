@@ -31,4 +31,5 @@ make flash
 - [docs/hardware.md](docs/hardware.md) - board and module choice, the analog front end, pin
   budget, per-station BOM.
 - [docs/protocol.md](docs/protocol.md) - the Mumble client, Opus settings, resource budget,
-  channel cycling.
+  voice targets.
+- [docs/ui.md](docs/ui.md) - the screens: splash, PTT, configuration tree, keyboard; NVS.

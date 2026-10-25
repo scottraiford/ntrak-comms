@@ -208,13 +208,20 @@ If `main` grows a decision, it belongs in `station`.
 
 ## Open decisions
 
-- **UI toolkit.** LVGL on `esp_lcd` is the standard for a touch UI and is a managed component.
-  M5GFX comes free if M5Unified is used for `bsp`. Picking M5Unified for bring-up does not force
-  M5GFX for the UI, but mixing both means two graphics stacks in flash.
-- **Transmit trigger.** Voice activity detection versus a press-to-talk contact. VAD is nicer on
-  a layout where hands are busy; PTT is more predictable with six open mics. Affects `audio` and
-  the `station` policy, not the architecture.
-- **Where the channel list lives.** NVS config (deterministic, same order on all six stations)
-  versus discovered from `ChannelState`. `docs/protocol.md` argues for NVS.
+Settled by the UI spec on 2026-10-25 (`docs/ui.md` §7):
+
+- **UI toolkit: LVGL on `esp_lcd`.** Lists, keyboard, top bar and palette picker are its core
+  widgets. Not M5GFX.
+- **Transmit trigger: the four PTT squares.** No VAD. Hold-versus-latch is still open.
+- **Channel list: NVS**, four `{label, channel, color}` bindings. Transmit via `VoiceTarget`,
+  hear via channel listeners - see `docs/protocol.md`.
+- **Storage: NVS** for all configuration; the `storage` partition stays unused.
+
+Still open:
+
 - Whether `station` and `ui` genuinely need separate tasks, or whether the UI's blocking SPI
-  transfers can be made asynchronous enough to merge them.
+  transfers can be made asynchronous enough to merge them. The splash animation (a 1-3 row
+  strip at ~48 Hz) argues for keeping them separate: it is continuous rendering during exactly
+  the window when `station` is bringing WiFi up.
+- Where the Mumble server address is configured - the spec has no pane for it.
+- The role of the physical button on Port B, now that channel cycling is gone.

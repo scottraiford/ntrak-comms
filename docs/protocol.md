@@ -63,25 +63,34 @@ client with no crypto code. Add UDP later.
 Expect ~80-150 ms mouth-to-ear on the LAN with 20 ms frames and a 60-120 ms adaptive jitter
 buffer holding *encoded* packets (a few hundred bytes each), not PCM.
 
-## Channel cycling
+## Four channels: voice targets and listeners
 
-The button on Port B (G9) advances through a **configured, ordered list of channel names held in
-NVS** - not through whatever arrives. `ChannelState` messages show up in no guaranteed order, and
-a fixed list is what makes all six stations agree on what "next" means.
+Superseded on 2026-10-25: the original design cycled through channels with a physical button.
+The UI spec (`docs/ui.md`) replaces that with four PTT squares, each bound to a Mumble channel,
+and that changes the protocol work rather than just the UI.
+
+A client is in **one** channel and transmits to it, so "press square N" must not mean "join
+channel N" - that is a `UserState` round trip per press and the station only ever hears the
+channel it last spoke to. Mumble's primitive for this is **`VoiceTarget`**: register up to 30
+targets, each naming channels (and optionally users), and tag each voice packet with a 5-bit
+target id in the header byte (`type<<5 | target`). Register four targets at connect, one per
+square; transmit with target N on press. No join, no latency, no state change.
+
+To **hear** all four channels, use **channel listeners** (`UserState.listening_channel_add`,
+Mumble ≥ 1.4): sit in a home channel, listen to the other three. Needs a 1.4+ server - verify
+against the actual one before building on it. Fallback: hear only the home channel.
+
+The four `{label, channel name, color}` bindings live in NVS (`docs/ui.md` §6); `ChannelState`
+messages resolve names to ids after `ServerSync`. A square whose channel does not exist on the
+server is shown disabled, not hidden.
 
 ```
-build name -> channel_id map from ChannelState
-on press: idx = (idx+1) % list_len
-          send UserState{ session: own_session, channel_id: map[list[idx]] }
-server confirms with UserState, or PermissionDenied -> error tone, skip
+on ServerSync:   resolve 4 channel names -> ids from ChannelState
+                 send VoiceTarget{id: 1..4, targets: [{channel_id}]}
+                 send UserState{listening_channel_add: [the other three]}
+on press N:      transmit with header target = N while held
+on PermissionDenied / missing channel: square N disabled, error shown
 ```
-
-Feedback: CoreS3 has a 320x240 touchscreen, so show the channel name - better than counting
-beeps. A short name clip into the earpiece is still worth it for users not looking at the unit
-(16 kHz ADPCM is ~8 KB per name against 16 MB of flash). Long-press for mute or
-return-to-default.
-
-Debounce ~40 ms in software plus 100 nF across the switch.
 
 ## Open questions
 
@@ -89,4 +98,5 @@ Debounce ~40 ms in software plus 100 nF across the switch.
 - Whether M5Unified (via arduino-esp32 as a managed component) is the right way to get CoreS3
   board bring-up, or whether hand-written AXP2101/AW9523B init is less total weight. M5Unified's
   source is the reference either way.
-- Whether to run voice-activity detection or require a button press to transmit.
+- Press-and-hold versus latch on the PTT squares (`docs/ui.md` §7). VAD is off the table:
+  the squares are the transmit trigger.
