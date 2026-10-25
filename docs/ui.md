@@ -159,8 +159,9 @@ the server, `x` deny the next join). **`make ui-shots` is how the screens are re
 headless scripted tour of every screen and transition writes `build-host/shots/*.png`.
 
 Measured on that tour: **LVGL heap peak 27.6 KB** against the 48 KB device pool, which lives
-in PSRAM. Draw buffers are **10 lines** (2 x 6.4 KB, internal DMA memory) - draw speed is not a
-concern. The grow animation is `flex_grow` 100 → 241 on the joined button and its row (the
+in PSRAM. The draw buffer is a **single 5-line stripe** (3.2 KB, internal DMA memory): single-buffered, a
+full-screen repaint takes ~35 ms, so the grow animation runs nearer 25 fps than 30. Draw
+speed is not a concern; internal RAM is. The grow animation is `flex_grow` 100 → 241 on the joined button and its row (the
 property is a `uint8_t`, so the 2.41 ratio becomes integers). The naive character wrap is
 visible in the tour: a squeezed "Dispatch" renders as "Dispatc / h", as specified.
 

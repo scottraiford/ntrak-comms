@@ -88,8 +88,8 @@ esp_err_t ui_start(const contracts_t *c)
     disp = lv_display_create(320, 240);
     size_t buf_bytes = 320 * UI_DRAW_LINES * sizeof(uint16_t);
     void *b1 = heap_caps_malloc(buf_bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-    void *b2 = heap_caps_malloc(buf_bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-    if (!b1 || !b2) return ESP_ERR_NO_MEM;
+    void *b2 = UI_DRAW_BUFFERS > 1 ? heap_caps_malloc(buf_bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) : NULL;
+    if (!b1 || (UI_DRAW_BUFFERS > 1 && !b2)) return ESP_ERR_NO_MEM;
     lv_display_set_buffers(disp, b1, b2, buf_bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(disp, flush_cb);
     esp_lcd_panel_io_callbacks_t cbs = { .on_color_trans_done = on_color_done };

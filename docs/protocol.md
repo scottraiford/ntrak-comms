@@ -54,7 +54,7 @@ AEC (close-coupled transducers), no Bluetooth.
 | Opus decoder pool, 3 talkers | ~5-10% each | ~54 KB | no - codec hot loop |
 | Task stacks: audio 48, ui 10, mumble 8, station 6, main 4 | - | ~76 KB | no |
 | I2S DMA buffers + tx/rx rings | ~5% | ~20 KB | no - DMA |
-| LVGL draw buffers, 2 x **10** lines RGB565 (**decided**) | - | ~13 KB | no - SPI DMA source |
+| LVGL draw buffer, **1 x 5 lines** RGB565 (**decided**; single-buffered, ~35 ms per full repaint) | - | ~3 KB | no - SPI DMA source |
 | LVGL heap: 48 KB pool, **measured peak 27.6 KB** over every screen | - | 0 (pool in PSRAM) | **yes - done** |
 | Event loops, NVS, logging, slack | - | ~10 KB | - |
 
@@ -67,11 +67,11 @@ What is still to come, in internal RAM, against those 219 KB:
 | Opus encoder + 3-decoder pool (**measured**, fixed-point) | 68.8 KB |
 | Audio frame buffers + decode scratch (internal) | ~10 KB |
 | I2S DMA buffers | ~20 KB |
-| LVGL draw buffers, 2 x 10 lines | ~13 KB |
+| LVGL draw buffer, 1 x 5 lines | ~3 KB |
 | Event loops, logging, slack | ~10 KB |
-| **Total** | **~232 KB against 219 KB** |
+| **Total** | **~222 KB against 219 KB** |
 
-With the codec state measured rather than estimated, the projection **is about 12 KB over**, with the
+With the codec state measured rather than estimated, the projection **is about 3 KB over - at the line, inside the estimates' noise**, with the
 PSRAM policy already applied (TLS session, LVGL pool, the Mumble client, the snapshot, ring
 buffers, the three jitter FIFOs and WiFi/lwIP's eligible buffers all in PSRAM). The levers if
 hardware disagrees: libopus's pseudostack (`NONTHREADSAFE_PSEUDOSTACK`, -20 KB of audio task
