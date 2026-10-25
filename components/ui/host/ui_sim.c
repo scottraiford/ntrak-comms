@@ -187,6 +187,7 @@ static void hotkey_cb(lv_event_t *e)
 {
     uint32_t key = lv_event_get_key(e);
     uint32_t now = now_ms();
+    if (ui_key(key)) return;                        // a text field is open: the key is typing, not a hotkey
     if (key == 'c') ui_two_finger_swipe();
     else if (key == 'd') fs_drop_server(now);
     else if (key == 'x') { fs.deny_next = true; printf("next join will be denied\n"); }
@@ -252,6 +253,7 @@ static void s_wifi_failed(void)
 static void s_scan(void)         { station_cmd_t c = { .kind = STATION_CMD_WIFI_SCAN }; fs_send(NULL, &c); ui_config_debug_goto(2, 0); }
 static void s_scan_shot(void)    { shot("config-wifi-scan"); }
 static void s_keyboard(void)     { ui_config_debug_goto(7, STATION_FIELD_WIFI_PSK); shot("config-keyboard"); }
+static void s_typed(void)        { for (const char *c = "rails!"; *c; c++) ui_key((uint8_t)*c); ui_key(LV_KEY_BACKSPACE); shot("config-keyboard-typed"); ui_key(LV_KEY_ENTER); }
 static void s_channels(void)     { ui_debug_close_config(); ui_open_config(); ui_config_debug_goto(3, 0); shot("config-channels"); }
 static void s_channel(void)      { ui_config_debug_goto(4, 2); shot("config-channel"); }
 static void s_palette(void)      { ui_config_debug_goto(5, 2); shot("config-palette"); }
@@ -279,7 +281,7 @@ static void s_done(void)
 }
 static const step_t tour[] = {
     { 500, s_splash_early }, { 2600, s_splash_mid }, { 5300, s_config_root }, { 5500, s_wifi }, { 5600, s_wifi_failed }, { 5700, s_scan },
-    { 6800, s_scan_shot }, { 7000, s_keyboard }, { 7300, s_channels }, { 7500, s_channel }, { 7700, s_palette },
+    { 6800, s_scan_shot }, { 7000, s_keyboard }, { 7100, s_typed }, { 7300, s_channels }, { 7500, s_channel }, { 7700, s_palette },
     { 7900, s_audio }, { 8000, s_sidetone }, { 8100, s_configure }, { 10800, s_ptt_idle }, { 11000, s_press1 }, { 11200, s_growing },
     { 11900, s_transmitting }, { 12300, s_joined_idle }, { 12500, s_press2 }, { 12700, s_switching }, { 13400, s_switched },
     { 13600, s_chanlist }, { 13750, s_audio_limited }, { 13900, s_deny }, { 14200, s_denied }, { 14600, s_reconnecting }, { 14900, s_done },
@@ -323,7 +325,7 @@ int main(int argc, char **argv)
     lv_obj_add_event_cb(hot, hotkey_cb, LV_EVENT_KEY, NULL);
     lv_indev_set_group(kbd, grp);
 
-    if (!shot_dir) printf("hotkeys: c = two-finger swipe, d = drop server, x = deny next join\n");
+    if (!shot_dir) printf("hotkeys: c = two-finger swipe, d = drop server, x = deny next join; typing goes to an open text field\n");
     size_t step = 0;
     for (;;) {
         uint32_t now = now_ms();

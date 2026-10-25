@@ -79,6 +79,11 @@ static mq_t cmd_q, evt_q, tx_q, rx_q, cap_ring;
 static pthread_mutex_t snap_m = PTHREAD_MUTEX_INITIALIZER;
 static station_snapshot_t snap_shared;
 
+// Keys from the SDL event watch to the UI loop. Written and read on the main thread.
+static uint32_t key_ring[32];
+static _Atomic unsigned key_w, key_r;
+static void key_push(uint32_t k) { if (key_w - key_r < 32) key_ring[key_w++ % 32] = k; }
+
 static _Atomic int a_mic_muted = 1, a_volume = 80, a_sidetone = -12, a_bitrate = 32000, a_swipe, a_wifi_pending, a_scan_pending;
 
 // ---------------------------------------------------------------- paths
@@ -345,7 +350,27 @@ static int event_watch(void *ud, SDL_Event *e)
     (void)ud;
     static float wheel_acc; static uint32_t wheel_t0;
     if (e->type == SDL_MOUSEBUTTONDOWN && e->button.button == SDL_BUTTON_RIGHT) a_swipe = 1;
-    else if (e->type == SDL_KEYDOWN && e->key.keysym.sym == SDLK_c) a_swipe = 1;
+    else if (e->type == SDL_TEXTINPUT) {
+        // UTF-8 from the OS keyboard layout; decode it so accented labels type as one glyph.
+        const unsigned char *p = (const unsigned char *)e->text.text;
+        while (*p) {
+            uint32_t cp; int n;
+            if (*p < 0x80) cp = *p, n = 1;
+            else if ((*p & 0xE0) == 0xC0) cp = *p & 0x1F, n = 2;
+            else if ((*p & 0xF0) == 0xE0) cp = *p & 0x0F, n = 3;
+            else cp = *p & 0x07, n = 4;
+            for (int i = 1; i < n && p[i]; i++) cp = cp << 6 | (p[i] & 0x3F);
+            key_push(cp);
+            p += n;
+        }
+    } else if (e->type == SDL_KEYDOWN) {
+        switch (e->key.keysym.sym) {
+        case SDLK_BACKSPACE: key_push(LV_KEY_BACKSPACE); break;
+        case SDLK_RETURN: case SDLK_KP_ENTER: key_push(LV_KEY_ENTER); break;
+        case SDLK_ESCAPE: key_push(LV_KEY_ESC); break;
+        default: break;
+        }
+    }
     else if (e->type == SDL_MOUSEWHEEL) {
         // A two-finger trackpad swipe arrives as horizontal wheel motion.
         uint32_t t = now_ms();
@@ -452,6 +477,10 @@ int main(int argc, char **argv)
             ui_apply(&ev, &snap);
         }
         if (atomic_exchange(&a_swipe, 0)) ui_two_finger_swipe();
+        while (key_r != key_w) {
+            uint32_t k = key_ring[key_r++ % 32];
+            if (!ui_key(k) && k == 'c') ui_two_finger_swipe();     // the hotkey, when no text field has the keyboard
+        }
         ui_tick(now_ms());
         lv_timer_handler();
         if (exit_after && now_ms() - t0 > (uint32_t)exit_after * 1000) {

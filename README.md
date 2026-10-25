@@ -32,7 +32,8 @@ make mac-run
 
 Builds `build-host/NTrak Comms.app` and opens it: the real screens, the real Mumble client and
 the real codec on the Mac's microphone and speakers (use headphones - sidetone feeds back through
-speakers). Right-click or a two-finger trackpad swipe is the two-finger swipe. Configuration is
+speakers). Right-click or a two-finger trackpad swipe is the two-finger swipe, and the Mac's
+keyboard types into any open text field (Enter = OK, Esc = Back). Configuration is
 a row of `stations.csv` in the repo if present, else `~/.ntrak-comms/stations.csv`; the Audio
 pane's Save writes it. Needs SDL2 and OpenSSL from Homebrew.
 

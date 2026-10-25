@@ -168,7 +168,7 @@ The 2 MB `storage` partition is not needed by this spec and stays unused for now
 `components/ui/` implements §1-6 on **LVGL 9.6** (pinned `^9.2` in `idf_component.yml`; one
 `lv_conf.h` serves the device and the host). The screens include no ESP-IDF header and run on
 the Mac as `make ui-sim` (an SDL window driven by a fake station; `c` two-finger swipe, `d` drop
-the server, `x` deny the next join). **`make ui-shots` is how the screens are reviewed**: a
+the server, `x` deny the next join; with a text field open, keys type into it). **`make ui-shots` is how the screens are reviewed**: a
 headless scripted tour of every screen and transition writes `build-host/shots/*.png`.
 
 Measured on that tour: **LVGL heap peak 27.6 KB** against the 48 KB device pool, which lives
@@ -186,6 +186,13 @@ mismatch", "server stopped answering" or the server's own Reject text. The splas
 becomes "WiFi failed - wrong password" / "Reconnecting - server unreachable", the root pane's
 WiFi line and the WiFi pane's Status line show the WiFi reason, and the root pane's Status
 line shows the server reason once WiFi is up. A successful WiFi or server connection clears it.
+
+**A desktop keyboard works on the host.** `ui_key(code)` feeds a printable code point, Backspace,
+Enter or Esc to the open text field through the same `lv_textarea` the on-screen keys use, so the
+numeric filter and length limit apply unchanged; Enter is OK and Esc is Back. The simulator routes
+its SDL keypad device there before its hotkeys, the Mac app queues SDL text-input and editing keys
+from its event watch. The device has no caller, so the linker drops the function: the firmware
+image is byte-identical with or without it.
 
 **The root pane shows memory**: "Memory: 203 KB + 7.7 MB PSRAM free" - free internal heap and
 free PSRAM, stamped by the device glue at every publish (`heap_caps_get_free_size`) and refreshed

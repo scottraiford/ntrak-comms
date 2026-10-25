@@ -219,7 +219,8 @@ the screen. SDL's audio callback is the audio task, paced by the sound card as I
 device. Four mutex-guarded queues - commands, events, capture packets, received packets -
 stand in for the FreeRTOS ones, and the snapshot is copied under a mutex exactly as on the
 device. Right-click, a two-finger trackpad swipe (which macOS delivers as horizontal wheel
-motion) or `c` is the two-finger swipe. Configuration is a row of `stations.csv`
+motion) or `c` is the two-finger swipe; while an on-screen keyboard is up, the Mac's keyboard
+types into it through `ui_key`. Configuration is a row of `stations.csv`
 (`~/.ntrak-comms/stations.csv` unless `--csv`), written back on Save; WiFi is a mock that is
 always up. **Nothing in shared code changed for it**: the device build is byte-identical
 before and after (DIRAM 135,447, binary 1,543,808).

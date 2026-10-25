@@ -9,6 +9,7 @@ void ui_send(const station_cmd_t *cmd);
 const station_snapshot_t *ui_snapshot(void);
 void ui_open_config(void);
 void ui_close_config(void);
+bool ui_config_key(uint32_t key);
 const char *ui_state_text(station_state_t s);
 
 // splash

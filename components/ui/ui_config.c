@@ -493,6 +493,20 @@ static void render_keyboard(void)
     lv_keyboard_set_mode(kb, field_numeric(fr->field) ? LV_KEYBOARD_MODE_NUMBER : LV_KEYBOARD_MODE_TEXT_LOWER);
 }
 
+// A desktop keyboard, routed by the host: the same edits the on-screen keys make, through the
+// same text area, so accepted characters and the length limit apply unchanged.
+bool ui_config_key(uint32_t key)
+{
+    if (depth == 0 || top()->pane != PANE_KEYBOARD) return false;
+    switch (key) {
+    case LV_KEY_BACKSPACE: lv_textarea_delete_char(ta); break;
+    case LV_KEY_ENTER:     lv_obj_send_event(kb, LV_EVENT_READY, NULL); break;
+    case LV_KEY_ESC:       lv_obj_send_event(kb, LV_EVENT_CANCEL, NULL); break;
+    default:               if (key >= ' ' && key != 127) lv_textarea_add_char(ta, key); break;
+    }
+    return true;
+}
+
 static const char *pane_title(const frame_t *fr)
 {
     static char buf[24];

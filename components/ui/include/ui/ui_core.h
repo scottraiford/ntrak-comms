@@ -37,5 +37,11 @@ void ui_touch_points(const touch_point_t *pts, int count, uint32_t now_ms,
 // What a two-finger swipe does (the simulator calls this from a hotkey).
 void ui_two_finger_swipe(void);
 
+// A key from a desktop keyboard, for hosts that have one: a printable Unicode code point, or
+// LV_KEY_BACKSPACE / LV_KEY_ENTER / LV_KEY_ESC. Goes to the on-screen keyboard's text field when
+// one is open and does what its keys do (Enter = OK, Esc = Back). Returns false when nothing
+// is open, so the host may use the key as a hotkey instead. The device never calls it.
+bool ui_key(uint32_t key);
+
 // Test and simulator hooks.
 void ui_debug_close_config(void);

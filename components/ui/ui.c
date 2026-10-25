@@ -162,6 +162,8 @@ void ui_touch_points(const touch_point_t *pts, int n, uint32_t now, bool *presse
     if (g != GESTURE_NONE) ui_two_finger_swipe();
 }
 
+bool ui_key(uint32_t key) { return in_config && ui_config_key(key); }
+
 void ui_two_finger_swipe(void)
 {
     if (current == SCR_PTT) ui_open_config();
