@@ -193,9 +193,14 @@ by a `STATION_EVT_STATUS` the station task emits every 5 s, so the figure moves 
 it. On the Mac the line is the process's resident size. This is the "real heap number on first
 boot" the budget in `docs/protocol.md` is waiting for, readable without a serial cable.
 
-Not built: the device port is wired (`ui_port_esp.c`: esp_lcd flush, FT6336U polling through
-the gesture filter, the UI task) but `bsp_display_init` is still a stub, so on hardware
-`ui_start` returns `ESP_ERR_NOT_SUPPORTED` until bring-up lands.
+Not yet run on hardware: the device port (`ui_port_esp.c`: esp_lcd flush with the
+transfer-done callback, FT6336U polling through the gesture filter, the UI task) sits on
+`bsp_display_init` and `bsp_touch_read`, which are now real code - the ILI9342C panel on SPI2
+through `esp_lcd_ili9341` with M5GFX's init list, the AW9523B-driven reset, and the FT5x06
+touch driver - but transcribed from M5's sources and never executed. `ui_start` logs and
+returns the bsp's error if the panel fails to come up, and the rest of the station carries on
+without a screen. Panel orientation, color order and the touch read are on the bring-up
+checklist in `docs/hardware.md`.
 
 
 ### Toolkit: LVGL on `esp_lcd`
