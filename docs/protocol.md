@@ -33,56 +33,50 @@ certificates are not.
 
 ## Resource budget
 
-ESP32-S3 at 240 MHz, per core. No AEC (close-coupled transducers), no Bluetooth.
+**Measured 2026-10-25** on the real build: IDF reports **341,760 bytes of DIRAM** for this
+configuration (the rest of the 512 KB is cache and ROM-reserved). The base firmware - IDF, the
+component stubs, no WiFi/TLS/Opus/LVGL linked - uses **57 KB** of it statically, leaving
+**278 KB** for every heap allocation and task stack. `sizeof(mumble_client_t)` on the Xtensa
+target is **12,608 bytes** (8 KB of that is the receive buffer).
 
-| | CPU | RAM |
-|---|---|---|
-| Opus encode, 24 kHz SWB, ~32 kbps, complexity 5-8 | ~20-30% | ~25 KB state + 48 KB task stack |
-| Opus decode, **pool of 3** (output 24 kHz) | ~5-10% each | ~54 KB |
-| TLS + control channel | bursty | ~40 KB |
-| WiFi / lwIP | - | ~50 KB |
-| I2S + jitter buffers | ~5% | ~20 KB |
+Everything below is an estimate except the two rows marked measured. ESP32-S3 at 240 MHz, no
+AEC (close-coupled transducers), no Bluetooth.
 
-**Revised:** this table originally assumed a single decoder. Mumble servers do not mix - each
-talker arrives as a separate stream with its own stateful Opus decoder - so a pool is required
-and codec state is ~79 KB rather than ~45 KB. See "Multi-speaker mixing" in
-`docs/architecture.md`.
+| | CPU | Internal RAM | Could live in PSRAM? |
+|---|---|---|---|
+| IDF base, static (**measured**) | - | 57 KB | no |
+| WiFi + lwIP | - | ~50 KB | partly (`CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP`) |
+| mbedTLS session, 16 KB in/out | bursty | ~40 KB | **yes** (`CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC`) |
+| mumble client (**measured**) | low | 12 KB | **yes** - touched at network rate only |
+| Opus encoder, 24 kHz SWB | ~20-30% | ~25 KB | no - codec hot loop |
+| Opus decoder pool, 3 talkers | ~5-10% each | ~54 KB | no - codec hot loop |
+| Task stacks: audio 48, ui 10, mumble 8, station 6, main 4 | - | ~76 KB | no |
+| I2S DMA buffers + tx/rx rings | ~5% | ~20 KB | no - DMA |
+| LVGL draw buffers, 2 x 40 lines RGB565 | - | ~51 KB | no - SPI DMA source |
+| LVGL heap (widgets, styles) | - | ~40 KB | **yes** |
+| Event loops, NVS, logging, slack | - | ~10 KB | - |
 
-Roughly 230 KB against ~320 KB of usable internal DRAM, with core 1 about half busy. The 8 MB
-PSRAM is headroom, not a requirement - but **keep Opus state and I2S DMA buffers in internal
-SRAM**; PSRAM latency in the codec hot loop costs more than the RAM is worth.
+Everything internal: **~435 KB against 341 KB. It does not fit.** With the four PSRAM-eligible
+rows moved out (TLS, mumble, LVGL heap, half of WiFi): **~300 KB against 341 KB, ~40 KB of
+headroom.** So PSRAM placement is not an optimisation to do later - it is a precondition, and
+the `sdkconfig.defaults` for it belongs in the same change that first links WiFi.
+
+The two fixed costs that dominate are the **codec state (79 KB)** and the **audio task stack
+(48 KB)**. Levers, in order of cheapness: LVGL draw buffers at 20 lines instead of 40 (-25 KB,
+slower full-screen redraws, which only the splash does); a decoder pool of 2 (-18 KB, third
+simultaneous talker dropped); libopus built with the pseudostack (-20 KB of stack, slightly
+more heap). The data cache can be shrunk from 64 KB to 32 KB for +32 KB of DIRAM, but that
+slows every PSRAM access, and the plan now leans on PSRAM - measure before pulling that one.
+
+**Keep Opus state and I2S DMA buffers in internal SRAM** - PSRAM latency in the codec hot loop
+costs more than the RAM is worth. Core 0 carries WiFi and TLS; core 1 carries I2S, the codec
+and the audio pipeline.
 
 Two traps that are cheap to avoid and expensive to debug:
 
 - **Opus stack.** libopus with `VAR_ARRAYS` wants 15-25 KB of *stack* inside the encode call.
   Give the audio task 48 KB or build with the pseudostack.
 - **WiFi modem sleep must be off.** Power save adds 100 ms+ of jitter and ruins the experience.
-
-Core 0 carries WiFi and TLS; core 1 carries I2S, the codec and the audio pipeline.
-
-## What exists
-
-`components/mumble/` (2026-10-25): TLS control channel with hand-rolled protobuf, the legacy
-voice framing over the TCP tunnel, a merged channel/user model, join with confirmation, cert
-pinning, ping and liveness. Verified three ways, all without hardware:
-
-- `make host-test` - unit tests. `test_client.c` drives the state machine through a scripted
-  in-memory transport: handshake in the real server's order, partial-update merging, self
-  resolution after `ServerSync`, join confirmation, voice both ways, an oversized message
-  skipped, a frame split across reads, the ping timer, liveness, `Reject`, pinning.
-- `make host-cli` - `build-host/mumble_cli`, the same client on OpenSSL.
-- `make host-itest` - two CLI instances in one channel on the real server; one sends 25 fake
-  voice packets, the other counts what the server relays. **The server forwards Opus payloads
-  verbatim, so a recognisable fake payload proves the framing end to end with no codec.** It
-  creates two transient users (`ntrak-listen`, `ntrak-send`) for about eight seconds.
-
-**Protobuf is hand-rolled** (`pb.c`, ~130 lines): the message subset uses only varint, bool,
-string and bytes, and a generic wire-format reader with per-message field switches covers it.
-nanopb would add a Python generator to every build, including the host one, for no gain here.
-Unknown fields are skipped, so new server versions adding fields cost nothing.
-
-Not built: UDP with OCB2 (the `CryptSetup` key and nonces are kept for it), `VoiceTarget`,
-text messages out, positional audio.
 
 ## Protocol work
 

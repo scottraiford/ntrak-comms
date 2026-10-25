@@ -146,6 +146,9 @@ This costs more than the earlier single-decoder estimate in `docs/protocol.md`:
 | Decoder pool, 3 concurrent speakers | ~54 KB |
 | **Codec state total** | **~79 KB**, against the ~45 KB first assumed |
 
+The measured budget (`docs/protocol.md`, "Resource budget") shows this only fits with the TLS
+session, the mumble client and the LVGL heap placed in PSRAM; the codec state stays internal.
+
 Three concurrent speakers is a policy choice, not a protocol one - on a layout intercom, more
 than three people talking at once is already unintelligible. The pool is allocated at init and
 leased by session id; a fourth talker is dropped rather than allocated for. Keep decoder state
