@@ -20,7 +20,9 @@ typedef struct {
 // SPLASH_LOGO_H little-endian RGB565 and must stay valid for the program.
 void ui_init(const ui_sink_t *sink, const uint8_t *logo_rgb565, uint32_t now_ms);
 
-// One event plus the snapshot it was published with.
+// One event plus the snapshot it was published with. The UI keeps the pointer:
+// `snap` must stay valid, and change only on this thread before the next call
+// (the port's own copy, in PSRAM on the device). No copy is made here.
 void ui_apply(const station_evt_t *ev, const station_snapshot_t *snap);
 
 // Once per loop iteration, before lv_timer_handler().

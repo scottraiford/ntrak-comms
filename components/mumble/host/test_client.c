@@ -136,6 +136,17 @@ int main(void)
     CHECK(mumble_client_channel(c) == 1);                      // resolved from the earlier UserState
     CHECK(count(MUMBLE_EVT_SELF_CHANNEL) == 1 && last(MUMBLE_EVT_SELF_CHANNEL)->self_channel.channel == 1);
     CHECK(!strcmp(mumble_user_name(c, 7), "Scott"));
+    // channel paths through the tree
+    { char path[64];
+      CHECK(mumble_channel_path(c, 0, path, sizeof path) && !strcmp(path, "/"));
+      CHECK(mumble_channel_path(c, 1, path, sizeof path) && !strcmp(path, "Lobby"));
+      CHECK(mumble_channel_path(c, 2, path, sizeof path) && !strcmp(path, "Lobby/Red team"));
+      CHECK(mumble_find_channel_path(c, "/") == 0);
+      CHECK(mumble_find_channel_path(c, "Lobby/Red team") == 2);
+      CHECK(mumble_find_channel_path(c, "Red team") == 2);          // a bare name matches anywhere
+      CHECK(mumble_find_channel_path(c, "Lobby/Nope") == -1);
+      CHECK(mumble_find_channel_path(c, "") == -1);
+      CHECK(mumble_channel_count(c) == 3); }
     // events arrived in a usable order: sync, then READY, then self channel
     { int i_sync = -1, i_ready = -1, i_self = -1;
       for (int i = 0; i < ev_n; i++) {

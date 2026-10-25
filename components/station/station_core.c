@@ -55,6 +55,7 @@ static void leave_session(station_core_t *s)
     s->joining = -1;
     s->snap.talker_name[0] = 0;
     memset(s->snap.button_available, 0, sizeof s->snap.button_available);
+    if (s->snap.channel_count) { s->snap.channel_count = 0; emit(s, STATION_EVT_CHANNEL_LIST, 0); }
 }
 
 static void start_connecting(station_core_t *s)
@@ -152,6 +153,15 @@ void station_core_on_server_lost(station_core_t *s, int error)
     s->snap.last_error = error;
     if (s->snap.state == STATION_STATE_READY || s->snap.state == STATION_STATE_CONNECTING)
         schedule_retry(s);
+}
+
+void station_core_on_channel_list(station_core_t *s, const station_channel_t *ch, int n)
+{
+    if (n > STATION_CHANNELS_MAX) n = STATION_CHANNELS_MAX;
+    if (n > 0) memcpy(s->snap.channels, ch, (size_t)n * sizeof *ch);
+    s->snap.channel_count = (uint8_t)n;
+    emit(s, STATION_EVT_CHANNEL_LIST, n);
+    if (s->snap.state == STATION_STATE_READY && n > 0) s->ops.resolve_channels(s->ops.ctx, &s->snap.config);
 }
 
 void station_core_on_channels(station_core_t *s, const bool available[STATION_BUTTONS])

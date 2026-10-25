@@ -10,6 +10,7 @@
 #define STATION_BUTTONS   4
 #define STATION_STR_MAX  64
 #define STATION_SCAN_MAX 12
+#define STATION_CHANNELS_MAX 16
 
 // ---------------------------------------------------------------- state
 
@@ -27,7 +28,7 @@ typedef enum {
 
 typedef struct {
     char    label[16];
-    char    channel[32];             // Mumble channel name
+    char    channel[64];             // Mumble channel path: "Lobby/Red team"; "/" is the root; a bare name matches anywhere
     uint8_t color;                   // palette index, docs/ui.md §7
 } station_button_cfg_t;
 
@@ -88,6 +89,7 @@ typedef enum {
     STATION_EVT_TALKER_CHANGED,
     STATION_EVT_SCAN_RESULT,         // snapshot.scan refreshed
     STATION_EVT_CONFIG_CHANGED,      // snapshot.config refreshed (loaded or saved)
+    STATION_EVT_CHANNEL_LIST,        // snapshot.channels refreshed from the server (live)
     STATION_EVT_ERROR,
 } station_evt_kind_t;
 
@@ -105,6 +107,8 @@ typedef struct {
     int8_t rssi;
 } station_scan_entry_t;
 
+typedef struct { char path[64]; } station_channel_t;    // "Lobby/Red team"; the root is "/"
+
 typedef struct {
     station_state_t  state;
     station_config_t config;
@@ -117,5 +121,7 @@ typedef struct {
     bool     headset_present;
     uint8_t  scan_count;
     station_scan_entry_t scan[STATION_SCAN_MAX];
+    uint8_t  channel_count;                       // 0 while not connected
+    station_channel_t channels[STATION_CHANNELS_MAX];
     int32_t  last_error;
 } station_snapshot_t;

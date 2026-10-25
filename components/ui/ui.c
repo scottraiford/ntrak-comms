@@ -13,14 +13,15 @@
 typedef enum { SCR_SPLASH, SCR_PTT, SCR_CONFIG } screen_t;
 
 static ui_sink_t sink;
-static station_snapshot_t snap;
+static const station_snapshot_t empty_snap = { .joined = -1 };
+static const station_snapshot_t *snap = &empty_snap;     // the port's copy; see ui_apply
 static screen_t current = SCR_SPLASH;
 static bool in_config, boot_splash, splash_done;
 static uint32_t splash_deadline;
 static gesture_state_t gest;
 
 void ui_send(const station_cmd_t *cmd) { if (sink.send) sink.send(sink.ctx, cmd); }
-const station_snapshot_t *ui_snapshot(void) { return &snap; }
+const station_snapshot_t *ui_snapshot(void) { return snap; }
 
 const char *ui_state_text(station_state_t s)
 {
@@ -48,7 +49,7 @@ static void show(screen_t s)
 
 static void show_splash_status(void)
 {
-    ui_splash_set_status(ui_state_text(snap.state));
+    ui_splash_set_status(ui_state_text(snap->state));
     ui_splash_show_colored();
     show(SCR_SPLASH);
 }
@@ -65,8 +66,7 @@ static void end_boot_splash(void)
 void ui_init(const ui_sink_t *s, const uint8_t *logo, uint32_t now)
 {
     sink = *s;
-    memset(&snap, 0, sizeof snap);
-    snap.joined = -1;
+    snap = &empty_snap;
     gesture_init(&gest);
     ui_splash_build(logo);
     ui_ptt_build();
@@ -83,7 +83,7 @@ void ui_tick(uint32_t now)
     ui_splash_tick(now);
     if (boot_splash && (int32_t)(now - splash_deadline) >= 0) {
         end_boot_splash();
-        if (!in_config && snap.state == STATION_STATE_READY) show(SCR_PTT);
+        if (!in_config && snap->state == STATION_STATE_READY) show(SCR_PTT);
     }
 }
 
@@ -99,7 +99,7 @@ void ui_open_config(void)
 void ui_close_config(void)
 {
     in_config = false;
-    if (snap.state == STATION_STATE_READY) show(SCR_PTT);
+    if (snap->state == STATION_STATE_READY) show(SCR_PTT);
     else show_splash_status();
 }
 
@@ -107,16 +107,16 @@ void ui_debug_close_config(void) { ui_close_config(); }
 
 void ui_apply(const station_evt_t *ev, const station_snapshot_t *s)
 {
-    snap = *s;
+    snap = s;
     switch (ev->kind) {
     case STATION_EVT_STATE_CHANGED:
         if (in_config) {
             ui_config_update(ev);
-        } else if (snap.state == STATION_STATE_READY) {
+        } else if (snap->state == STATION_STATE_READY) {
             if (splash_done && current != SCR_PTT) show(SCR_PTT);
         } else {
             if (current == SCR_PTT) show_splash_status();
-            else ui_splash_set_status(ui_state_text(snap.state));
+            else ui_splash_set_status(ui_state_text(snap->state));
         }
         break;
     case STATION_EVT_OPEN_CONFIG:
@@ -131,6 +131,7 @@ void ui_apply(const station_evt_t *ev, const station_snapshot_t *s)
         break;
     case STATION_EVT_SCAN_RESULT:
     case STATION_EVT_CONFIG_CHANGED:
+    case STATION_EVT_CHANNEL_LIST:
         if (in_config) ui_config_update(ev);
         else if (current == SCR_PTT) ui_ptt_update();
         break;

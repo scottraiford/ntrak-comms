@@ -189,6 +189,11 @@ on release:           mic closed; send the terminator-bit frame
 
 A button whose channel does not exist on the server is shown disabled, not hidden.
 
+Bindings are **channel paths** (`mumble_channel_path`, `mumble_find_channel_path`): names joined
+by `/` from the root down, `/` for the root itself. Exact path first, then a bare name anywhere
+in the tree. The bridge pushes the server's full list (as paths, up to 16) into the snapshot at
+sync and on every live `ChannelState`/`ChannelRemove`, and availability is re-resolved then.
+
 ## Open questions
 
 - ~~Opus on the device~~ **Decided 2026-10-25: libopus 1.6.1 from source** (`components/opus`, a

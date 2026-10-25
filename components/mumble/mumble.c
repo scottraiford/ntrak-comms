@@ -611,6 +611,57 @@ const char *mumble_channel_name(const mumble_client_t *c, uint32_t id)
     return ch ? ch->name : NULL;
 }
 
+int mumble_channel_count(const mumble_client_t *c)
+{
+    int n = 0;
+    for (int i = 0; i < MAX_CHANNELS; i++) if (c->channels[i].used) n++;
+    return n;
+}
+
+const char *mumble_channel_at(const mumble_client_t *c, int index, uint32_t *id)
+{
+    for (int i = 0; i < MAX_CHANNELS; i++) {
+        if (!c->channels[i].used) continue;
+        if (index-- == 0) { if (id) *id = c->channels[i].id; return c->channels[i].name; }
+    }
+    return NULL;
+}
+
+bool mumble_channel_path(const mumble_client_t *c, uint32_t id, char *buf, size_t cap)
+{
+    if (cap == 0) return false;
+    if (id == 0) { snprintf(buf, cap, "/"); return true; }
+    // Walk up to the root collecting names, then emit them in order.
+    const char *parts[16];
+    int n = 0;
+    uint32_t cur = id;
+    for (int guard = 0; guard < 16 && cur != 0; guard++) {
+        const channel_t *ch = channel_find((mumble_client_t *)c, cur);
+        if (!ch) return false;
+        parts[n++] = ch->name;
+        cur = ch->parent;
+    }
+    size_t o = 0;
+    for (int i = n - 1; i >= 0; i--) {
+        int w = snprintf(buf + o, cap - o, "%s%s", parts[i], i ? "/" : "");
+        if (w < 0 || (size_t)w >= cap - o) return false;
+        o += (size_t)w;
+    }
+    return true;
+}
+
+int mumble_find_channel_path(const mumble_client_t *c, const char *path)
+{
+    if (!path || !path[0]) return -1;
+    if (!strcmp(path, "/")) return 0;
+    char buf[128];
+    for (int i = 0; i < MAX_CHANNELS; i++)
+        if (c->channels[i].used && mumble_channel_path(c, c->channels[i].id, buf, sizeof buf) && !strcmp(buf, path))
+            return (int)c->channels[i].id;
+    if (strchr(path, '/')) return -1;
+    return mumble_find_channel(c, path);              // a bare name, anywhere
+}
+
 const char *mumble_user_name(const mumble_client_t *c, uint32_t session)
 {
     const user_t *u = user_find((mumble_client_t *)c, session);

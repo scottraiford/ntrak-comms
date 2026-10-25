@@ -226,6 +226,16 @@ int main(void)
     CHECK(!strcmp(station_core_snapshot(s)->config.name, "tower"));
     station_core_destroy(s);
 
+    // ---- the server's channel list: held, re-resolves availability while READY, cleared on loss ----
+    s = ready_station();
+    station_channel_t ch[3] = { { "Lobby" }, { "Lobby/Red team" }, { "Tower" } };
+    station_core_on_channel_list(s, ch, 3);
+    CHECK(station_core_snapshot(s)->channel_count == 3 && !strcmp(station_core_snapshot(s)->channels[2].path, "Tower"));
+    CHECK(count(STATION_EVT_CHANNEL_LIST) == 1 && n_resolve == 1);
+    station_core_on_server_lost(s, -2);
+    CHECK(station_core_snapshot(s)->channel_count == 0 && count(STATION_EVT_CHANNEL_LIST) == 2);
+    station_core_destroy(s);
+
     // ---- scan ----
     s = ready_station();
     cmd(s, STATION_CMD_WIFI_SCAN, 0);

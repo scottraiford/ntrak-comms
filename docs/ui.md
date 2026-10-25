@@ -119,7 +119,14 @@ Information: the current **SSID** and the station's **IP address**, at least.
 ### Channel configuration
 
 Options for each of the **four** buttons. Per button: the **color** (chosen from a palette of
-**at least 8**), the **label**, and the **Mumble channel name**.
+**at least 8**), the **label**, and the **Mumble channel**, picked from the list of channels the
+server reports (refreshed live as the server adds or removes them), with "Custom name..." as the
+typed fallback for when the station is not connected.
+
+Channels are stored as **paths through the server's tree**: `Lobby/Red team`, with `/` alone
+for the root channel. Mumble's reference server forbids `/` in channel names, so a path is
+unambiguous; a bare name such as `Red team` still resolves to the first channel of that name
+anywhere in the tree, so a flat server works without paths. Up to 16 channels are listed.
 
 ### Audio configuration
 
@@ -144,7 +151,7 @@ Working data model, to be firmed up when `station` is written:
 | `wifi` | `ssid`, `psk` | str | empty `ssid` = "no configuration set" |
 | `station` | `name` | str | root pane; Mumble username |
 | `station` | `host`, `port`, `cert_fp` | str, u16, str | Audio configuration pane |
-| `ch0`..`ch3` | `label`, `channel`, `color` | str, str, u8 | `color` indexes the palette |
+| `ch0`..`ch3` | `label`, `channel`, `color` | str, str (path, ≤63), u8 | `color` indexes the palette |
 | `audio` | `bitrate`, `volume`, `sidetone_db` | u32, u8, i8 | sidetone: -60 = off, never above 0 |
 
 Provisioning: `make provision STATION=n` builds this layout as an NVS image from a row of

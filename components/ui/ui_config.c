@@ -10,7 +10,7 @@
 #include <string.h>
 
 enum { PANE_ROOT, PANE_WIFI, PANE_WIFI_SCAN, PANE_CHANNELS, PANE_CHANNEL, PANE_PALETTE,
-       PANE_AUDIO, PANE_KEYBOARD, PANE_SIDETONE };
+       PANE_AUDIO, PANE_KEYBOARD, PANE_SIDETONE, PANE_CHANNEL_LIST };
 
 // Sidetone presets: your own voice in the earpiece. -60 dB is off in the pipeline.
 static const struct { const char *name; int db; } sidetone_presets[] = {
@@ -306,8 +306,19 @@ static void channel_cb(lv_event_t *e)
     int id = (int)(intptr_t)lv_event_get_user_data(e);
     int i = top()->index;
     if (id == 0) push(PANE_KEYBOARD, i, STATION_FIELD_BUTTON_LABEL);
-    else if (id == 1) push(PANE_KEYBOARD, i, STATION_FIELD_BUTTON_CHANNEL);
+    else if (id == 1) push(PANE_CHANNEL_LIST, i, 0);
     else push(PANE_PALETTE, i, 0);
+}
+
+static void channel_list_cb(lv_event_t *e)
+{
+    int id = (int)(intptr_t)lv_event_get_user_data(e);
+    int i = top()->index;
+    const station_snapshot_t *s = ui_snapshot();
+    if (id < 0) { push(PANE_KEYBOARD, i, STATION_FIELD_BUTTON_CHANNEL); return; }     // "Custom name..."
+    if (id >= s->channel_count) return;
+    snprintf(edit.buttons[i].channel, sizeof edit.buttons[i].channel, "%s", s->channels[id].path);
+    pop();
 }
 
 static void palette_cb(lv_event_t *e)
@@ -369,6 +380,11 @@ static void render_info(void)
         for (int i = 0; i < STATION_BUTTONS; i++) preview_button(row, i, 64, 48);
         break;
     }
+    case PANE_CHANNEL_LIST:
+        if (s->channel_count) { snprintf(buf, sizeof buf, "%u channels on the server", s->channel_count); info_line("%s", buf); }
+        else info_line("%s", "Not connected: type a name instead");
+        info_line("Current: %s", edit.buttons[fr->index].channel[0] ? edit.buttons[fr->index].channel : "-");
+        break;
     case PANE_CHANNEL:
     case PANE_PALETTE: {
         lv_obj_t *row = ui_plain(info);
@@ -459,6 +475,15 @@ static void render_list(void)
         }
         break;
     }
+    case PANE_CHANNEL_LIST:
+        for (int k = 0; k < s->channel_count; k++) {
+            char text[80];
+            snprintf(text, sizeof text, "%s%s", s->channels[k].path,
+                     !strcmp(s->channels[k].path, edit.buttons[fr->index].channel) ? "   (current)" : "");
+            item(text, channel_list_cb, k);
+        }
+        item("Custom name...", channel_list_cb, -1);
+        break;
     case PANE_SIDETONE:
         for (int k = 0; k < SIDETONE_PRESETS; k++) {
             char text[32];
@@ -493,6 +518,7 @@ static const char *pane_title(const frame_t *fr)
     case PANE_AUDIO: return "Audio";
     case PANE_KEYBOARD: return field_name(fr->field);
     case PANE_SIDETONE: return "Sidetone";
+    case PANE_CHANNEL_LIST: return "Channel";
     }
     return "";
 }
@@ -573,6 +599,7 @@ void ui_config_build(void)
     lv_obj_set_style_text_font(ta, ui_font_body, 0);
 
     kb = lv_keyboard_create(body);
+    lv_obj_set_align(kb, LV_ALIGN_TOP_LEFT);        // LVGL bottom-aligns keyboards; an offset then pushes it off-screen
     lv_obj_set_pos(kb, 0, 44);
     lv_obj_set_size(kb, UI_W, UI_H - UI_TOPBAR_H - 44);
     lv_keyboard_set_textarea(kb, ta);
@@ -599,6 +626,7 @@ void ui_config_update(const station_evt_t *ev)
     frame_t *fr = top();
     if (fr->pane == PANE_KEYBOARD) return;
     if (ev->kind == STATION_EVT_SCAN_RESULT && fr->pane == PANE_WIFI_SCAN) { render_info(); render_list(); return; }
+    if (ev->kind == STATION_EVT_CHANNEL_LIST && fr->pane == PANE_CHANNEL_LIST) { render_info(); render_list(); return; }
     render_info();
 }
 

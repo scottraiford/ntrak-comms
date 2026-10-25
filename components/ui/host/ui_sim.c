@@ -97,7 +97,7 @@ static void fs_send(void *ctx, const station_cmd_t *c)
         case STATION_FIELD_PORT: g->port = (uint16_t)c->arg; break;
         case STATION_FIELD_CERT_FP: snprintf(g->cert_fp, sizeof g->cert_fp, "%s", c->str); break;
         case STATION_FIELD_BUTTON_LABEL: snprintf(g->buttons[c->index].label, 16, "%s", c->str); break;
-        case STATION_FIELD_BUTTON_CHANNEL: snprintf(g->buttons[c->index].channel, 32, "%s", c->str); break;
+        case STATION_FIELD_BUTTON_CHANNEL: snprintf(g->buttons[c->index].channel, sizeof g->buttons[c->index].channel, "%s", c->str); break;
         case STATION_FIELD_BUTTON_COLOR: g->buttons[c->index].color = (uint8_t)c->arg; break;
         case STATION_FIELD_BITRATE: g->bitrate = (uint32_t)c->arg; break;
         case STATION_FIELD_VOLUME: g->volume = (uint8_t)c->arg; break;
@@ -136,7 +136,11 @@ static void fs_tick(uint32_t now)
         case STATION_STATE_CONNECTING:
             for (int i = 0; i < STATION_BUTTONS; i++) fs.snap.button_available[i] = i != 3;
             fs.snap.joined = 0;
-            set_state(STATION_STATE_READY); break;
+            { static const char *paths[] = { "/", "Lobby", "Lobby/Red team", "Lobby/Blue team", "Tower" };
+              fs.snap.channel_count = 5;
+              for (int i = 0; i < 5; i++) snprintf(fs.snap.channels[i].path, sizeof fs.snap.channels[i].path, "%s", paths[i]); }
+            set_state(STATION_STATE_READY);
+            emit(STATION_EVT_CHANNEL_LIST, 5); break;
         case STATION_STATE_BACKOFF:
             fs_start_connecting(now); break;
         default: break;
@@ -181,7 +185,7 @@ static void fs_init(bool configured)
     const char *chans[] = { "Lobby", "Red team", "Blue team", "Nonexistent" };
     for (int i = 0; i < STATION_BUTTONS; i++) {
         snprintf(c->buttons[i].label, 16, "%s", labels[i]);
-        snprintf(c->buttons[i].channel, 32, "%s", chans[i]);
+        snprintf(c->buttons[i].channel, sizeof c->buttons[i].channel, "%s", chans[i]);
         c->buttons[i].color = (uint8_t)(i * 2);
     }
     if (configured) { snprintf(c->wifi_ssid, 33, "NTRAK-Layout"); snprintf(c->wifi_psk, 64, "rails"); }
@@ -261,6 +265,7 @@ static void s_press1(void)       { station_cmd_t c = { .kind = STATION_CMD_BUTTO
 static void s_growing(void)      { shot("ptt-growing"); }
 static void s_transmitting(void) { shot("ptt-joined-transmitting"); station_cmd_t c = { .kind = STATION_CMD_BUTTON_UP, .index = 1 }; fs_send(NULL, &c); }
 static void s_joined_idle(void)  { shot("ptt-joined-idle"); fs.deny_next = true; station_cmd_t c = { .kind = STATION_CMD_BUTTON_DOWN, .index = 2 }; fs_send(NULL, &c); station_cmd_t u = { .kind = STATION_CMD_BUTTON_UP, .index = 2 }; fs_send(NULL, &u); }
+static void s_chanlist(void)     { ui_open_config(); ui_config_debug_goto(3, 0); ui_config_debug_goto(4, 2); ui_config_debug_goto(9, 2); shot("config-channel-list"); ui_debug_close_config(); }
 static void s_denied(void)       { shot("ptt-denied"); fs_drop_server(now_ms()); }
 static void s_reconnecting(void) { shot("splash-reconnecting"); }
 static void s_done(void)
@@ -273,7 +278,7 @@ static const step_t tour[] = {
     { 500, s_splash_early }, { 2600, s_splash_mid }, { 5300, s_config_root }, { 5500, s_wifi }, { 5700, s_scan },
     { 6800, s_scan_shot }, { 7000, s_keyboard }, { 7300, s_channels }, { 7500, s_channel }, { 7700, s_palette },
     { 7900, s_audio }, { 8000, s_sidetone }, { 8100, s_configure }, { 10800, s_ptt_idle }, { 11000, s_press1 }, { 11200, s_growing },
-    { 11900, s_transmitting }, { 12300, s_joined_idle }, { 12800, s_denied }, { 13200, s_reconnecting }, { 13500, s_done },
+    { 11900, s_transmitting }, { 12300, s_joined_idle }, { 12500, s_chanlist }, { 13100, s_denied }, { 13500, s_reconnecting }, { 13800, s_done },
 };
 
 // ---------------------------------------------------------------- main

@@ -11,16 +11,32 @@ struct station_bridge {
     bool                       up;
 };
 
+static void push_channel_list(station_bridge_t *b)
+{
+    station_channel_t ch[STATION_CHANNELS_MAX];
+    int n = 0;
+    uint32_t id;
+    for (int i = 0; n < STATION_CHANNELS_MAX && mumble_channel_at(b->client, i, &id) != NULL; i++) {
+        if (!mumble_channel_path(b->client, id, ch[n].path, sizeof ch[n].path)) continue;   // a name not yet arrived
+        n++;
+    }
+    station_core_on_channel_list(b->core, ch, n);
+}
+
 static void on_event(void *user, const mumble_event_t *ev)
 {
     station_bridge_t *b = user;
     switch (ev->kind) {
     case MUMBLE_EVT_STATE:
-        if (ev->state.state == MUMBLE_READY) station_core_on_server_connected(b->core);
+        if (ev->state.state == MUMBLE_READY) { station_core_on_server_connected(b->core); push_channel_list(b); }
         else if (ev->state.state == MUMBLE_DISCONNECTED) { b->up = false; station_core_on_server_lost(b->core, ev->state.error); }
         break;
     case MUMBLE_EVT_SELF_CHANNEL:
         station_core_on_self_channel(b->core, mumble_channel_name(b->client, ev->self_channel.channel));
+        break;
+    case MUMBLE_EVT_CHANNEL:
+    case MUMBLE_EVT_CHANNEL_REMOVED:
+        if (mumble_client_state(b->client) == MUMBLE_READY) push_channel_list(b);   // channels change live
         break;
     case MUMBLE_EVT_PERMISSION_DENIED:
         station_core_on_join_denied(b->core);
@@ -85,7 +101,7 @@ void station_bridge_server_disconnect(void *ctx)
 void station_bridge_server_join(void *ctx, const char *channel)
 {
     station_bridge_t *b = ctx;
-    int id = b->client ? mumble_find_channel(b->client, channel) : -1;
+    int id = b->client ? mumble_find_channel_path(b->client, channel) : -1;
     if (id < 0 || mumble_join_channel(b->client, (uint32_t)id) != MUMBLE_OK) station_core_on_join_denied(b->core);
 }
 
@@ -94,7 +110,7 @@ void station_bridge_resolve_channels(void *ctx, const station_config_t *cfg)
     station_bridge_t *b = ctx;
     bool avail[STATION_BUTTONS];
     for (int i = 0; i < STATION_BUTTONS; i++)
-        avail[i] = b->client && cfg->buttons[i].channel[0] && mumble_find_channel(b->client, cfg->buttons[i].channel) >= 0;
+        avail[i] = b->client && cfg->buttons[i].channel[0] && mumble_find_channel_path(b->client, cfg->buttons[i].channel) >= 0;
     station_core_on_channels(b->core, avail);
 }
 

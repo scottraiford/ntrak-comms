@@ -120,6 +120,13 @@ bool           mumble_client_opus(const mumble_client_t *c);
 bool           mumble_client_udp(const mumble_client_t *c);        // voice currently goes over UDP
 int            mumble_find_channel(const mumble_client_t *c, const char *name);   // id or -1
 const char    *mumble_channel_name(const mumble_client_t *c, uint32_t id);        // NULL if unknown
+int            mumble_channel_count(const mumble_client_t *c);
+const char    *mumble_channel_at(const mumble_client_t *c, int index, uint32_t *id);  // NULL past the end
+// Channel paths: names joined by '/' from the root down, the root itself being
+// "/". Mumble's reference server forbids '/' in names, so paths are unambiguous.
+bool           mumble_channel_path(const mumble_client_t *c, uint32_t id, char *buf, size_t cap);
+// Exact path first ("/" is the root); then a bare name anywhere in the tree. -1 if none.
+int            mumble_find_channel_path(const mumble_client_t *c, const char *path);
 const char    *mumble_user_name(const mumble_client_t *c, uint32_t session);
 
 // Asks to move; the server confirms with MUMBLE_EVT_SELF_CHANNEL or refuses
