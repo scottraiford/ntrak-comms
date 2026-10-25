@@ -34,11 +34,12 @@ certificates are not.
 ## Resource budget
 
 **Measured 2026-10-25** on the real build. IDF reports **341,760 bytes of DIRAM** for this
-configuration (the rest of the 512 KB is cache and ROM-reserved). With **everything except
-Opus and I2S linked** - WiFi, lwIP, esp-tls/mbedTLS, NVS, LVGL 9.6, the Mumble client, the
-station - the firmware uses **122 KB of it statically, leaving 219 KB** for every heap
-allocation and task stack. (The bare scaffold used 57 KB; WiFi, mbedTLS and LVGL's statics are
-the other 65 KB.) The app binary is 1.25 MB, 60% of a 3 MB OTA slot free.
+configuration (the rest of the 512 KB is cache and ROM-reserved). With **everything linked** -
+WiFi, lwIP, esp-tls/mbedTLS, NVS, LVGL 9.6, the Mumble client with UDP, the station, libopus,
+and `bsp` with the esp_lcd panel, touch, SPI, I2C and I2S drivers - the firmware uses **135 KB
+of it statically, leaving 206 KB** for every heap allocation and task stack. (The bare scaffold
+used 57 KB; WiFi, mbedTLS and LVGL's statics were 65 KB; the display and bus drivers 13 KB.)
+The app binary is 1.41 MB, 53% of a 3 MB OTA slot free.
 `sizeof(mumble_client_t)` on the Xtensa target is **12,608 bytes** and lands in PSRAM.
 
 Everything below is an estimate except the two rows marked measured. ESP32-S3 at 240 MHz, no
@@ -69,9 +70,9 @@ What is still to come, in internal RAM, against those 219 KB:
 | I2S DMA buffers | ~20 KB |
 | LVGL draw buffer, 1 x 5 lines | ~3 KB |
 | Event loops, logging, slack | ~10 KB |
-| **Total** | **~206 KB against 219 KB** |
+| **Total** | **~206 KB against 206 KB** |
 
-With the codec state measured rather than estimated, the projection **fits with ~13 KB of headroom**, with the
+With the codec state measured rather than estimated, the projection **is at the line - 206 against 206**, with the
 PSRAM policy already applied (TLS session, LVGL pool, the Mumble client, the snapshot, ring
 buffers, the three jitter FIFOs and WiFi/lwIP's eligible buffers all in PSRAM). The levers if hardware disagrees, in order:
 
