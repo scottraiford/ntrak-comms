@@ -1,0 +1,6 @@
+## Panel and touch drivers from the registry. The ILI9342C is command-compatible
+## with the ILI9341 driver for everything esp_lcd needs; its own init list is
+## passed as vendor commands. The FT6336U answers the FT5x06 register map.
+dependencies:
+  espressif/esp_lcd_ili9341: "^1"
+  espressif/esp_lcd_touch_ft5x06: "^1"

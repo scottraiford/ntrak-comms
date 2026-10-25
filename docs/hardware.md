@@ -35,22 +35,55 @@ a wall-powered intercom needs.
   recommends an external touch IC where interference matters). A real momentary button also
   survives being hit by someone walking past.
 
-## The I2S conflict
+## Bring-up, as transcribed from M5's sources
 
-CoreS3 carries its own audio: an **ES7210** dual-mic ADC (I2C 0x40) and an **AW88298** speaker
-amp (0x36), on I2S over G0/G13/G14 plus G33/G34. The Module Audio's ES8388 is at 0x10, so **I2C
-is clean** - the clash is on I2S.
+`components/bsp/bsp_cores3.c` is a transcription of M5Unified (`Power_Class.inl`,
+`M5Unified.inl`), M5GFX (`M5GFX.cpp`, `Panel_ILI9342.hpp`) and M5Module-Audio (`es8388.cpp`,
+`M5Module_Audio.cpp`), fetched 2026-10-25. **It has never run.** What the sources establish:
 
-- **DIN is the problem.** The ES7210 and the ES8388's ADC would both drive that line. Two
-  outputs, one net. The ES7210 must be disabled over I2C or held in reset (AW9523B) so only the
-  ES8388 talks.
-- **DOUT is harmless.** The AW88298 only listens; it would play far-end audio out the built-in
-  speaker. Mute it over I2C, or keep it deliberately as an alert channel.
-- The Module Audio ships **A/B I2S pin configurations** precisely to dodge host codecs; B is
-  documented as matching CoreS3.
+| | |
+|---|---|
+| Internal I2C | SDA G12, SCL G11, port 1. PMIC/expander at 100 kHz, touch at 400 kHz. |
+| AXP2101 (0x34) | id register 0x03 = 0x4A. ALDO1 1.8 V (AW88298), ALDO2 3.3 V (ES7210), ALDO3 (camera), ALDO4 (TF). **Backlight is DLDO1** (0x90 bit 7, 0x99 = 20..28). |
+| AW9523B (0x58) | P0_1 M-Bus 5 V, P0_2 speaker amp enable, P0_5 USB OTG, P1_1 **LCD reset**, P1_7 boost enable (first). TOUCH_INT on P1_2 → G21. M5 writes no direction registers. |
+| LCD | ILI9342C on SPI2: SCLK G36, MOSI G37, CS G3, DC G35 (M5GFX multiplexes it with MISO; we never read), 40 MHz, BGR, inverted. Init list in the file. |
+| Touch | FT6336U at 0x38, FT5x06 register map, 320x240. No reset line anywhere. |
+| Onboard audio | ES7210 (0x40) and AW88298 (0x36) on I2S1: MCLK G0, BCK G34, WS G33, DIN G14, DOUT G13. |
+| **Module Audio I2S** | **One mapping, no A/B register exists in M5's library:** BCK **G0**, MCLK **G7**, WS **G6**, DOUT **G13**, DIN **G14**. |
+| ES8388 (0x10) | Full init list transcribed; ratio code 0x04 at 24 kHz with MCLK = 256 x fs; 16-bit I2S. |
+| Module helper STM32 (0x33) | 0x00 TRS mic jack, **0x11 headset mic - resets to CLOSED at power-up**, 0x10 CTIA/OMTP (manual only), 0x20 jack inserted (RO). |
+
+**The I2S conflict, resolved on paper:** the ES7210 has its own rail, ALDO2. `bsp_init` leaves
+ALDO2 off (writes 0x90 = 0xBD where M5 writes 0xBF), so the onboard ADC is unpowered and cannot
+drive G14 while the module's ES8388 does. The AW88298 only listens on G13 and is held with
+I2SEN = 0. G0 carrying BCK is a strapping pin; M5's own library does the same.
 
 **Do not turn the built-in speaker into a speakerphone.** Open-air speaker plus mic brings AEC
 straight back - the thing this whole design exists to avoid.
+
+## Bring-up checklist
+
+In this order; each step resolves an `UNVERIFIED` in `bsp_cores3.c`. Stop at the first failure.
+
+1. **Console.** `make flash`, `make log`. Boot banner visible? If silent, switch
+   `CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG` to `CONFIG_ESP_CONSOLE_USB_CDC` in `sdkconfig.defaults`.
+2. **Heap.** The `internal heap free` line after all four starts is the real memory budget;
+   compare with `docs/protocol.md`. Also `uxTaskGetStackHighWaterMark` on `audio` after a few
+   minutes of two-way audio (32 KB stack, 23.5 KB measured scratch).
+3. **PMIC.** `bsp` logs the AXP2101 id; "expected 0x4A" means I2C pins or pull-ups.
+4. **M-Bus 5 V.** Measure M-Bus pin 28 after boot. 0 V means the AW9523B needs its direction
+   registers (0x04/0x05) written, which M5's library never does.
+5. **Module helper.** "Module Audio helper not answering" means no 5 V, or the module is not
+   seated. Answering means the STM32's headset-mic switch (0x11) is open.
+6. **Display.** Splash visible? Blank: backlight DLDO1 (measure), LCD_RST on P1_1. Mirrored or
+   rotated: `esp_lcd_panel_mirror`/`swap_xy` in `bsp_display_init`. Wrong colours: BGR / invert.
+7. **Touch.** A tap on the splash opens configuration. Nothing: the FT5x06 read at 400 kHz.
+8. **Sidetone, before any network.** Speak into the headset; hear yourself. This proves both
+   I2S directions, the ES8388 and the jack routing at once. Silent: 0x11, mic gain
+   (`MIC_GAIN_STEPS`), or the input - try LIN2/RIN2 (0x0A = 0x10, 0x0B = 0x80). Noise or
+   garbage: the ES7210 is still driving G14 - confirm ALDO2 is off, or write ES7210 0x00 = 0xFF.
+9. **Network.** With `make flash-config`, the log shows WiFi, TLS, sync, "voice over UDP".
+10. **Two-way.** A desktop Mumble client in the channel: hear it; press a button; be heard.
 
 ## Analog front end
 

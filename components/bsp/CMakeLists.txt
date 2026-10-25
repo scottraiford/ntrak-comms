@@ -3,5 +3,6 @@
 idf_component_register(
     SRCS "bsp_cores3.c"
     INCLUDE_DIRS "include"
-    REQUIRES driver contracts
+    REQUIRES contracts esp_lcd
+    PRIV_REQUIRES esp_driver_i2c esp_driver_spi esp_driver_i2s esp_driver_gpio
 )

@@ -3,14 +3,13 @@
 // Ordering only. If this file grows a decision, it belongs in `station`.
 // See docs/architecture.md.
 //
-// Every subsystem below is an unimplemented stub returning
-// ESP_ERR_NOT_SUPPORTED: no hardware has been on the bench, and CoreS3
-// bring-up is not something to write blind. Nothing starts a task, so the
-// firmware idles. The wiring is here so the component dependency graph is
-// exercised by the compiler rather than trusted.
+// bsp_init is a transcription of M5's bring-up sequences that has never run;
+// everything above it is host-tested. On hardware, the first boot's job is
+// the checklist in docs/hardware.md, starting with the heap line below.
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 
 #include "bsp/bsp.h"
@@ -33,7 +32,10 @@ void app_main(void)
     TRY(ui_start(&c));
     TRY(station_start());
 
-    ESP_LOGI(TAG, "scaffold: nothing started, idling");
+    ESP_LOGI(TAG, "internal heap free %u (largest %u), psram free %u",
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(1000));

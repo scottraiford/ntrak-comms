@@ -31,6 +31,9 @@ typedef struct {
 } bsp_audio_t;
 esp_err_t bsp_audio_init(bsp_audio_t *out, int sample_rate);
 
+// The Module Audio's STM32 reports TRRS insertion over I2C; polled.
+bool bsp_headset_present(void);
+
 // Onboard AW88298 speaker. Alert tones only - an open-air speaker beside the
 // mic brings AEC back, which this design exists to avoid.
 esp_err_t bsp_speaker_set_muted(bool muted);

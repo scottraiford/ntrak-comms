@@ -1,38 +1,370 @@
+// M5Stack CoreS3 / CoreS3 SE with the Module Audio on the M-Bus.
+//
+// *** NEVER RUN ON HARDWARE. ***  Every sequence below is transcribed from
+// M5's published sources (M5Unified src/utility/Power_Class.inl and
+// M5Unified.inl, M5GFX src/M5GFX.cpp and lgfx/v1/panel/Panel_ILI9342.hpp,
+// M5Module-Audio src/es8388.cpp and M5Module_Audio.cpp), not from a bench.
+// Where this file departs from those sources, or where the sources were
+// silent, the line is marked UNVERIFIED with the reason. docs/hardware.md
+// carries the bring-up checklist that turns each of those into a fact.
+
 #include "bsp/bsp.h"
+
+#include "driver/gpio.h"
+#include "driver/i2c_master.h"
+#include "driver/i2s_std.h"
+#include "driver/spi_master.h"
+#include "esp_lcd_ili9341.h"
+#include "esp_lcd_panel_io.h"
+#include "esp_lcd_panel_ops.h"
+#include "esp_lcd_touch_ft5x06.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "rom/ets_sys.h"
 
 static const char *TAG = "bsp";
 
-// Not written: the AXP2101/AW9523B register sequences are not something to
-// guess at, and no hardware has been on the bench..
+// ---------------------------------------------------------------- pins and addresses (M5Unified pin tables)
+
+#define PIN_I2C_SDA   12     // internal bus; shared with Port A's peers? No - Port A is G1/G2
+#define PIN_I2C_SCL   11
+#define PIN_LCD_SCLK  36
+#define PIN_LCD_MOSI  37
+#define PIN_LCD_DC    35     // M5GFX multiplexes this pin as MISO when CS is high; we never read the panel
+#define PIN_LCD_CS     3
+#define PIN_TOUCH_INT 21     // AW9523B INTN, driven by the FT6336U's INT on P1_2; we poll instead
+
+// Module Audio on the M-Bus (M5Module_Audio.cpp, ESP32-S3 branch, via the
+// CoreS3 M-Bus table). GPIO0 is a strapping pin; it carries BCK after boot,
+// as M5's own library does.
+#define PIN_I2S_BCK    0
+#define PIN_I2S_MCLK   7
+#define PIN_I2S_WS     6
+#define PIN_I2S_DOUT  13     // shared with the onboard AW88298's input: harmless, it only listens
+#define PIN_I2S_DIN   14     // shared with the onboard ES7210's output: see ALDO2 below
+
+#define ADDR_AXP2101  0x34
+#define ADDR_AW9523B  0x58
+#define ADDR_AW88298  0x36
+#define ADDR_ES8388   0x10
+#define ADDR_STM32    0x33   // Module Audio helper MCU
+#define ADDR_TOUCH    0x38
+
+#define I2C_SLOW_HZ   100000
+#define I2C_FAST_HZ   400000
+#define I2C_TIMEOUT   50
+
+// ---------------------------------------------------------------- I2C helpers
+
+static i2c_master_bus_handle_t bus;
+static i2c_master_dev_handle_t axp, aw, amp, codec, stm;
+
+static esp_err_t add_dev(uint16_t addr, uint32_t hz, i2c_master_dev_handle_t *out)
+{
+    i2c_device_config_t cfg = { .dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = addr, .scl_speed_hz = hz };
+    return i2c_master_bus_add_device(bus, &cfg, out);
+}
+
+static esp_err_t wr8(i2c_master_dev_handle_t d, uint8_t reg, uint8_t val)
+{
+    uint8_t b[2] = { reg, val };
+    return i2c_master_transmit(d, b, 2, I2C_TIMEOUT);
+}
+
+static esp_err_t rd8(i2c_master_dev_handle_t d, uint8_t reg, uint8_t *val)
+{
+    return i2c_master_transmit_receive(d, &reg, 1, val, 1, I2C_TIMEOUT);
+}
+
+static esp_err_t bit8(i2c_master_dev_handle_t d, uint8_t reg, uint8_t mask, bool on)
+{
+    uint8_t v;
+    esp_err_t err = rd8(d, reg, &v);
+    if (err != ESP_OK) return err;
+    v = on ? (v | mask) : (v & ~mask);
+    return wr8(d, reg, v);
+}
+
+// AW88298 registers are 16-bit big-endian (M5Unified _speaker_enabled_cb_cores3).
+static esp_err_t wr16(i2c_master_dev_handle_t d, uint8_t reg, uint16_t val)
+{
+    uint8_t b[3] = { reg, (uint8_t)(val >> 8), (uint8_t)val };
+    return i2c_master_transmit(d, b, 3, I2C_TIMEOUT);
+}
+
+// ---------------------------------------------------------------- AW9523B expander (Power_Class.inl, M5GFX.cpp)
+
+#define AW_P0_OUT      0x02
+#define AW_P1_OUT      0x03
+#define AW_P0_BUS_EN   0x02  // P0_1: M-Bus 5 V
+#define AW_P0_AMP_EN   0x04  // P0_2: AW88298 enable
+#define AW_P0_USB_EN   0x20  // P0_5: USB OTG 5 V
+#define AW_P1_LCD_RST  0x02  // P1_1
+#define AW_P1_BOOST_EN 0x80  // P1_7: SY7088 boost, needed before BUS_EN or USB_EN
+
+// M5's library writes no direction registers for CoreS3; the pins it drives
+// work from the chip's power-on state. UNVERIFIED that no direction write is
+// needed - if BUS_EN or LCD_RST have no effect, write CONFIG_PORT0/1 (0x04/0x05).
+
+// M-Bus 5 V with M5's inrush precharge (_core_s3_bus_precharge): short pulses
+// of increasing width before leaving it on.
+static esp_err_t bus_5v_enable(void)
+{
+    esp_err_t err = bit8(aw, AW_P1_OUT, AW_P1_BOOST_EN, true);
+    if (err != ESP_OK) return err;
+    for (int i = 1; i <= 8; i++) {
+        bit8(aw, AW_P0_OUT, AW_P0_BUS_EN, true);
+        ets_delay_us(i * 16);
+        bit8(aw, AW_P0_OUT, AW_P0_BUS_EN, false);
+        ets_delay_us(100);
+    }
+    return bit8(aw, AW_P0_OUT, AW_P0_BUS_EN, true);
+}
+
+// ---------------------------------------------------------------- AXP2101 PMIC (Power_Class::begin, CoreS3 branch)
+
+static esp_err_t pmic_init(void)
+{
+    uint8_t id = 0;
+    esp_err_t err = rd8(axp, 0x03, &id);
+    if (err != ESP_OK) return err;
+    if (id != 0x4A) { ESP_LOGE(TAG, "AXP2101 id 0x%02x, expected 0x4A", id); return ESP_ERR_NOT_FOUND; }
+
+    bit8(axp, 0x23, 0x1F, false);                 // DCDC1-5 under-voltage power-off disabled
+    // LDO enables. M5 writes 0xBF: ALDO1-4, BLDO1-2, DLDO1. We leave ALDO2
+    // (bit 1, the ES7210's 3.3 V) OFF so the onboard mic ADC stays unpowered
+    // and cannot drive the I2S DIN the Module Audio's ES8388 uses.
+    // UNVERIFIED: that an unpowered ES7210 leaves DIN floating rather than
+    // clamped, and that ALDO2 feeds nothing else.
+    wr8(axp, 0x90, 0xBD);
+    wr8(axp, 0x92, 18 - 5);                       // ALDO1 1.8 V  (AW88298)
+    wr8(axp, 0x93, 33 - 5);                       // ALDO2 3.3 V  (ES7210) - value set, enable left off
+    wr8(axp, 0x94, 33 - 5);                       // ALDO3 3.3 V  (camera; harmless on the SE)
+    wr8(axp, 0x95, 33 - 5);                       // ALDO4 3.3 V  (TF card)
+    wr8(axp, 0x27, 0x00);                         // power key: 1 s on, 4 s off
+    wr8(axp, 0x69, 0x11);                         // charge LED
+    wr8(axp, 0x10, 0x30);                         // PMU common config
+    wr8(axp, 0x30, 0x0F);                         // ADC enables
+    wr8(axp, 0x64, 0x03);                         // charge voltage 4.2 V
+    bit8(axp, 0x50, 0x10, true);                  // TS pin as external input
+    return ESP_OK;
+}
+
+// Backlight is DLDO1 (M5GFX Light_M5StackCoreS3): raw 20..28 = 2.5..3.3 V.
+static esp_err_t backlight(uint8_t brightness_0_255)
+{
+    esp_err_t err = bit8(axp, 0x90, 0x80, true);
+    if (err != ESP_OK) return err;
+    return wr8(axp, 0x99, (uint8_t)((brightness_0_255 + 641) >> 5));
+}
+
+// ---------------------------------------------------------------- Module Audio: STM32 helper and ES8388
+
+#define STM_MIC_JACK       0x00  // TRS mic-only jack path: 0 closed, 1 open
+#define STM_HP_MODE        0x10  // 0 CTIA, 1 OMTP
+#define STM_HEADSET_MIC    0x11  // TRRS headset mic path: resets to CLOSED at power-up
+#define STM_HP_INSERTED    0x20  // read-only
+
+// es8388.cpp init(), in order, then our sample rate, width and gain.
+static const uint8_t es8388_init[][2] = {
+    { 0x08, 0x00 }, { 0x02, 0xFF }, { 0x2B, 0x80 }, { 0x00, 0x05 }, { 0x01, 0x40 },
+    { 0x03, 0x00 }, { 0x0A, 0x00 }, { 0x0B, 0x00 }, { 0x09, 0x88 },
+    { 0x0C, 0x2C }, { 0x0D, 0x02 }, { 0x0F, 0x28 }, { 0x10, 0x00 }, { 0x11, 0x00 },
+    { 0x12, 0xEA }, { 0x13, 0xC0 }, { 0x14, 0x12 }, { 0x15, 0x06 }, { 0x16, 0xC3 },
+    { 0x04, 0x3F }, { 0x17, 0x18 }, { 0x18, 0x02 },
+    { 0x19, 0x00 }, { 0x1A, 0x05 }, { 0x1B, 0x05 }, { 0x26, 0x00 }, { 0x27, 0x90 }, { 0x28, 0x38 }, { 0x29, 0x38 }, { 0x2A, 0x90 }, { 0x2B, 0x80 },
+    { 0x2E, 0x12 }, { 0x2F, 0x12 }, { 0x30, 0x00 }, { 0x31, 0x00 }, { 0x02, 0x00 },
+};
+
+// ADCCONTROL5 / DACCONTROL2 MCLK:LRCK ratio codes from es8388.cpp setSampleRate.
+static uint8_t es8388_ratio(int rate)
+{
+    switch (rate) {
+    case 8000: return 0x0A; case 16000: return 0x06; case 24000: return 0x04;
+    case 32000: return 0x03; case 48000: return 0x02; default: return 0x02;
+    }
+}
+
+#define MIC_GAIN_STEPS 6     // 3 dB per step: 18 dB. UNVERIFIED: a headset electret into LIN1 may want 12-24 dB
+
+static esp_err_t module_audio_init(int sample_rate)
+{
+    // The helper MCU: route the TRRS headset mic in, the TRS mic jack out,
+    // CTIA wiring. 0x11 is CLOSED after every power-up (library README).
+    esp_err_t err = wr8(stm, STM_HEADSET_MIC, 1);
+    if (err != ESP_OK) { ESP_LOGE(TAG, "Module Audio helper not answering at 0x%02x", ADDR_STM32); return err; }
+    wr8(stm, STM_MIC_JACK, 0);
+    wr8(stm, STM_HP_MODE, 0);
+
+    for (size_t i = 0; i < sizeof es8388_init / sizeof es8388_init[0]; i++) {
+        err = wr8(codec, es8388_init[i][0], es8388_init[i][1]);
+        if (err != ESP_OK) { ESP_LOGE(TAG, "ES8388 write %02x failed", es8388_init[i][0]); return err; }
+    }
+    wr8(codec, 0x08, 0x00);                                   // slave; MCLK = 256 x fs from the ESP
+    wr8(codec, 0x0D, es8388_ratio(sample_rate));
+    wr8(codec, 0x18, es8388_ratio(sample_rate));
+    wr8(codec, 0x09, (uint8_t)((MIC_GAIN_STEPS << 4) | MIC_GAIN_STEPS));
+    // UNVERIFIED: which ES8388 input the helper's headset-mic switch lands on.
+    // The library leaves ADCCONTROL2/3 at LIN1/RIN1 (0x0A=0x00, 0x0B=0x00); so do we.
+    return ESP_OK;
+}
+
+bool bsp_headset_present(void)
+{
+    uint8_t v = 0;
+    return stm && rd8(stm, STM_HP_INSERTED, &v) == ESP_OK && v == 1;
+}
+
+// ---------------------------------------------------------------- onboard speaker (AW88298)
+
+esp_err_t bsp_speaker_set_muted(bool muted)
+{
+    if (!amp) return ESP_ERR_INVALID_STATE;
+    if (muted) {
+        wr16(amp, 0x04, 0x4000);                              // I2SEN=0
+        return bit8(aw, AW_P0_OUT, AW_P0_AMP_EN, false);
+    }
+    bit8(aw, AW_P0_OUT, AW_P0_AMP_EN, true);
+    wr16(amp, 0x61, 0x0673);                                  // boost mode disabled
+    wr16(amp, 0x04, 0x4040);                                  // I2SEN=1 AMPPD=0 PWDN=0
+    wr16(amp, 0x05, 0x0008);
+    wr16(amp, 0x06, 0x14C0 | 6);                              // rate table index for 24 kHz (rate_tbl[6] = 15 >= 11)
+    return wr16(amp, 0x0C, 0x0064);                           // full volume; alert tones only
+}
+
+// ---------------------------------------------------------------- entry points
 
 esp_err_t bsp_init(void)
 {
-    ESP_LOGW(TAG, "bsp_init: not implemented");
-    return ESP_ERR_NOT_SUPPORTED;
+    i2c_master_bus_config_t bc = {
+        .i2c_port = I2C_NUM_1, .sda_io_num = PIN_I2C_SDA, .scl_io_num = PIN_I2C_SCL,
+        .clk_source = I2C_CLK_SRC_DEFAULT, .glitch_ignore_cnt = 7, .flags.enable_internal_pullup = true,
+    };
+    esp_err_t err = i2c_new_master_bus(&bc, &bus);
+    if (err != ESP_OK) return err;
+    if ((err = add_dev(ADDR_AXP2101, I2C_SLOW_HZ, &axp)) != ESP_OK) return err;
+    if ((err = add_dev(ADDR_AW9523B, I2C_SLOW_HZ, &aw)) != ESP_OK) return err;
+    if ((err = add_dev(ADDR_AW88298, I2C_FAST_HZ, &amp)) != ESP_OK) return err;
+    if ((err = add_dev(ADDR_ES8388, I2C_SLOW_HZ, &codec)) != ESP_OK) return err;
+    if ((err = add_dev(ADDR_STM32, I2C_SLOW_HZ, &stm)) != ESP_OK) return err;
+
+    bit8(aw, AW_P1_OUT, AW_P1_BOOST_EN, true);                // M5 does this before touching the PMIC
+    if ((err = pmic_init()) != ESP_OK) return err;
+    if ((err = bus_5v_enable()) != ESP_OK) return err;        // the module hangs off the M-Bus
+    vTaskDelay(pdMS_TO_TICKS(50));                            // let the module's MCU and codec come up
+    bsp_speaker_set_muted(true);                              // the onboard amp stays silent
+    err = module_audio_init(24000);
+    if (err != ESP_OK) ESP_LOGW(TAG, "Module Audio not initialised: %s", esp_err_to_name(err));
+    return err;
 }
+
+// ---- display: ILI9342C over SPI2, reset through the expander, backlight through the PMIC ----
+
+// Panel_ILI9342.hpp list0, minus SLPOUT/DISPON which esp_lcd sends itself.
+static const ili9341_lcd_init_cmd_t ili9342c_cmds[] = {
+    { 0xC8, (uint8_t[]){ 0xFF, 0x93, 0x42 }, 3, 0 },
+    { 0xC0, (uint8_t[]){ 0x12, 0x12 }, 2, 0 },
+    { 0xC1, (uint8_t[]){ 0x03 }, 1, 0 },
+    { 0xC5, (uint8_t[]){ 0xF2 }, 1, 0 },
+    { 0xB0, (uint8_t[]){ 0xE0 }, 1, 0 },
+    { 0xF6, (uint8_t[]){ 0x01, 0x00, 0x00 }, 3, 0 },
+    { 0xE0, (uint8_t[]){ 0x00,0x0C,0x11,0x04,0x11,0x08,0x37,0x89,0x4C,0x06,0x0C,0x0A,0x2E,0x34,0x0F }, 15, 0 },
+    { 0xE1, (uint8_t[]){ 0x00,0x0B,0x11,0x05,0x13,0x09,0x33,0x67,0x48,0x07,0x0E,0x0B,0x2E,0x33,0x0F }, 15, 0 },
+    { 0xB6, (uint8_t[]){ 0x08, 0x82, 0x1D, 0x04 }, 4, 0 },
+    { 0x38, NULL, 0, 0 },                                     // idle mode off
+};
+
+static esp_lcd_panel_handle_t panel;
+static esp_lcd_panel_io_handle_t panel_io;
+static esp_lcd_touch_handle_t touch;
 
 esp_err_t bsp_display_init(bsp_display_t *out)
 {
-    (void)out;
-    return ESP_ERR_NOT_SUPPORTED;
+    if (!bus) return ESP_ERR_INVALID_STATE;
+    // Reset through AW9523B P1_1, as M5GFX does.
+    bit8(aw, AW_P1_OUT, AW_P1_LCD_RST, false);
+    vTaskDelay(pdMS_TO_TICKS(10));
+    bit8(aw, AW_P1_OUT, AW_P1_LCD_RST, true);
+    vTaskDelay(pdMS_TO_TICKS(120));
+
+    spi_bus_config_t sc = {
+        .sclk_io_num = PIN_LCD_SCLK, .mosi_io_num = PIN_LCD_MOSI, .miso_io_num = -1,
+        .quadwp_io_num = -1, .quadhd_io_num = -1, .max_transfer_sz = 320 * 40 * 2,
+    };
+    esp_err_t err = spi_bus_initialize(SPI2_HOST, &sc, SPI_DMA_CH_AUTO);
+    if (err != ESP_OK) return err;
+    esp_lcd_panel_io_spi_config_t ioc = {
+        .dc_gpio_num = PIN_LCD_DC, .cs_gpio_num = PIN_LCD_CS, .pclk_hz = 40 * 1000 * 1000,
+        .lcd_cmd_bits = 8, .lcd_param_bits = 8, .spi_mode = 0, .trans_queue_depth = 10,
+    };
+    if ((err = esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)SPI2_HOST, &ioc, &panel_io)) != ESP_OK) return err;
+    ili9341_vendor_config_t vendor = { .init_cmds = ili9342c_cmds, .init_cmds_size = sizeof ili9342c_cmds / sizeof ili9342c_cmds[0] };
+    esp_lcd_panel_dev_config_t pc = {
+        .reset_gpio_num = -1, .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_BGR, .bits_per_pixel = 16, .vendor_config = &vendor,
+    };
+    if ((err = esp_lcd_new_panel_ili9341(panel_io, &pc, &panel)) != ESP_OK) return err;
+    esp_lcd_panel_reset(panel);
+    esp_lcd_panel_init(panel);
+    esp_lcd_panel_invert_color(panel, true);                  // Panel_M5StackCoreS3: invert = true
+    // UNVERIFIED: orientation. M5GFX uses offset_rotation 3 + rotation 1 on a
+    // 320x240-native controller; if the image is mirrored or upside down,
+    // adjust esp_lcd_panel_mirror / swap_xy here.
+    esp_lcd_panel_disp_on_off(panel, true);
+    backlight(160);
+
+    // Touch: FT6336U on the internal bus, FT5x06 register map, polled.
+    esp_lcd_panel_io_i2c_config_t tio = ESP_LCD_TOUCH_IO_I2C_FT5x06_CONFIG();
+    tio.scl_speed_hz = I2C_FAST_HZ;
+    esp_lcd_panel_io_handle_t touch_io;
+    if ((err = esp_lcd_new_panel_io_i2c(bus, &tio, &touch_io)) != ESP_OK) return err;
+    esp_lcd_touch_config_t tc = {
+        .x_max = 320, .y_max = 240, .rst_gpio_num = -1, .int_gpio_num = -1, .levels = { 0 }, .flags = { 0 },
+    };
+    if ((err = esp_lcd_touch_new_i2c_ft5x06(touch_io, &tc, &touch)) != ESP_OK) return err;
+
+    out->panel = panel;
+    out->io = panel_io;
+    return ESP_OK;
 }
 
 esp_err_t bsp_touch_read(touch_point_t *pts, int max, int *count)
 {
-    (void)pts; (void)max;
     *count = 0;
-    return ESP_ERR_NOT_SUPPORTED;
+    if (!touch) return ESP_ERR_INVALID_STATE;
+    esp_lcd_touch_read_data(touch);
+    uint16_t x[TOUCH_MAX_POINTS], y[TOUCH_MAX_POINTS];
+    uint8_t n = 0;
+    if (max > TOUCH_MAX_POINTS) max = TOUCH_MAX_POINTS;
+    if (esp_lcd_touch_get_coordinates(touch, x, y, NULL, &n, (uint8_t)max)) {
+        for (int i = 0; i < n; i++) { pts[i].x = (int16_t)x[i]; pts[i].y = (int16_t)y[i]; }
+        *count = n;
+    }
+    return ESP_OK;
 }
+
+// ---- audio: full-duplex I2S to the Module Audio's ES8388 ----
 
 esp_err_t bsp_audio_init(bsp_audio_t *out, int sample_rate)
 {
-    (void)out; (void)sample_rate;
-    return ESP_ERR_NOT_SUPPORTED;
-}
-
-esp_err_t bsp_speaker_set_muted(bool muted)
-{
-    (void)muted;
-    return ESP_ERR_NOT_SUPPORTED;
+    if (!bus) return ESP_ERR_INVALID_STATE;
+    i2s_chan_handle_t tx, rx;
+    i2s_chan_config_t cc = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
+    cc.dma_desc_num = 4;
+    cc.dma_frame_num = 480;                                   // one 20 ms frame per descriptor
+    esp_err_t err = i2s_new_channel(&cc, &tx, &rx);
+    if (err != ESP_OK) return err;
+    i2s_std_config_t sc = {
+        .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(sample_rate),
+        .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
+        .gpio_cfg = { .mclk = PIN_I2S_MCLK, .bclk = PIN_I2S_BCK, .ws = PIN_I2S_WS, .dout = PIN_I2S_DOUT, .din = PIN_I2S_DIN },
+    };
+    sc.clk_cfg.mclk_multiple = I2S_MCLK_MULTIPLE_256;        // the ES8388 ratio codes assume 256 x fs
+    if ((err = i2s_channel_init_std_mode(tx, &sc)) != ESP_OK) return err;
+    if ((err = i2s_channel_init_std_mode(rx, &sc)) != ESP_OK) return err;
+    if ((err = i2s_channel_enable(tx)) != ESP_OK) return err;
+    if ((err = i2s_channel_enable(rx)) != ESP_OK) return err;
+    out->tx = tx;
+    out->rx = rx;
+    return ESP_OK;
 }
