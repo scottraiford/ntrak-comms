@@ -1,0 +1,326 @@
+// Host simulator: the real UI on an SDL window, driven by a fake station so
+// every screen and transition can be exercised on the Mac. With --shots it
+// runs a scripted tour headlessly and writes a BMP of each screen
+// (`make ui-shots`), which is how the screens are reviewed without hardware.
+//
+// Interactive hotkeys:  c  two-finger swipe   d  drop the server   x  deny the next join
+
+#include "ui/ui_core.h"
+#include "ui_internal.h"
+#include "lvgl/lvgl.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "splash_logo.h"
+
+static uint32_t now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint32_t)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+}
+
+// ---------------------------------------------------------------- fake station
+
+typedef struct {
+    station_snapshot_t snap;
+    station_config_t   staged;
+    bool     splash_done, deny_next, held[STATION_BUTTONS], grown[STATION_BUTTONS];
+    uint32_t t_next;                 // when the next state transition fires
+    int      pending_join;           // button being joined, -1 none
+    uint32_t t_join, t_scan;
+} fake_t;
+static fake_t fs;
+
+static void emit(station_evt_kind_t kind, int32_t arg)
+{
+    station_evt_t ev = { .kind = kind, .state = fs.snap.state, .arg = arg };
+    ui_apply(&ev, &fs.snap);
+}
+
+static void set_state(station_state_t s)
+{
+    fs.snap.state = s;
+    emit(STATION_EVT_STATE_CHANGED, 0);
+}
+
+static void fs_decide_after_splash(uint32_t now)
+{
+    if (!fs.snap.config.wifi_ssid[0]) { set_state(STATION_STATE_UNCONFIGURED); emit(STATION_EVT_OPEN_CONFIG, 0); return; }
+    if (fs.snap.state == STATION_STATE_WIFI_FAILED) { emit(STATION_EVT_OPEN_CONFIG, 0); return; }
+}
+
+static void fs_start_connecting(uint32_t now)
+{
+    set_state(STATION_STATE_WIFI_CONNECTING);
+    fs.t_next = now + 1200;
+}
+
+static void fs_send(void *ctx, const station_cmd_t *c)
+{
+    (void)ctx;
+    uint32_t now = now_ms();
+    switch (c->kind) {
+    case STATION_CMD_SPLASH_DONE:
+        fs.splash_done = true;
+        fs_decide_after_splash(now);
+        break;
+    case STATION_CMD_BUTTON_DOWN:
+        fs.held[c->index] = true;
+        if (fs.snap.joined == c->index) { fs.snap.transmitting = true; emit(STATION_EVT_TRANSMITTING, 1); break; }
+        if (!fs.snap.button_available[c->index]) break;
+        fs.pending_join = c->index; fs.t_join = now + 300;
+        memset(fs.grown, 0, sizeof fs.grown);
+        emit(STATION_EVT_JOINING, c->index);
+        break;
+    case STATION_CMD_BUTTON_UP:
+        fs.held[c->index] = false;
+        if (fs.snap.transmitting) { fs.snap.transmitting = false; emit(STATION_EVT_TRANSMITTING, 0); }
+        break;
+    case STATION_CMD_GROW_DONE:
+        fs.grown[c->index] = true;
+        if (fs.snap.joined == c->index && fs.held[c->index] && !fs.snap.transmitting) {
+            fs.snap.transmitting = true; emit(STATION_EVT_TRANSMITTING, 1);
+        }
+        break;
+    case STATION_CMD_SET_FIELD: {
+        station_config_t *g = &fs.staged;
+        switch (c->field) {
+        case STATION_FIELD_WIFI_SSID: snprintf(g->wifi_ssid, sizeof g->wifi_ssid, "%s", c->str); break;
+        case STATION_FIELD_WIFI_PSK: snprintf(g->wifi_psk, sizeof g->wifi_psk, "%s", c->str); break;
+        case STATION_FIELD_NAME: snprintf(g->name, sizeof g->name, "%s", c->str); break;
+        case STATION_FIELD_HOST: snprintf(g->host, sizeof g->host, "%s", c->str); break;
+        case STATION_FIELD_PORT: g->port = (uint16_t)c->arg; break;
+        case STATION_FIELD_CERT_FP: snprintf(g->cert_fp, sizeof g->cert_fp, "%s", c->str); break;
+        case STATION_FIELD_BUTTON_LABEL: snprintf(g->buttons[c->index].label, 16, "%s", c->str); break;
+        case STATION_FIELD_BUTTON_CHANNEL: snprintf(g->buttons[c->index].channel, 32, "%s", c->str); break;
+        case STATION_FIELD_BUTTON_COLOR: g->buttons[c->index].color = (uint8_t)c->arg; break;
+        case STATION_FIELD_BITRATE: g->bitrate = (uint32_t)c->arg; break;
+        case STATION_FIELD_VOLUME: g->volume = (uint8_t)c->arg; break;
+        case STATION_FIELD_SIDETONE: g->sidetone_db = (int8_t)c->arg; break;
+        }
+        break;
+    }
+    case STATION_CMD_SAVE_CONFIG: {
+        bool wifi_changed = strcmp(fs.staged.wifi_ssid, fs.snap.config.wifi_ssid) || strcmp(fs.staged.wifi_psk, fs.snap.config.wifi_psk);
+        fs.snap.config = fs.staged;
+        emit(STATION_EVT_CONFIG_CHANGED, 0);
+        if (wifi_changed && fs.snap.config.wifi_ssid[0]) fs_start_connecting(now);
+        break;
+    }
+    case STATION_CMD_DISCARD_CONFIG:
+        fs.staged = fs.snap.config;
+        break;
+    case STATION_CMD_WIFI_SCAN:
+        fs.snap.scan_count = 0;
+        fs.t_scan = now + 800;
+        break;
+    case STATION_CMD_RECONNECT:
+        fs_start_connecting(now);
+        break;
+    }
+}
+
+static void fs_tick(uint32_t now)
+{
+    if (fs.t_next && (int32_t)(now - fs.t_next) >= 0) {
+        fs.t_next = 0;
+        switch (fs.snap.state) {
+        case STATION_STATE_WIFI_CONNECTING:
+            fs.snap.wifi_connected = true; snprintf(fs.snap.ip, sizeof fs.snap.ip, "192.168.1.57");
+            set_state(STATION_STATE_CONNECTING); fs.t_next = now + 900; break;
+        case STATION_STATE_CONNECTING:
+            for (int i = 0; i < STATION_BUTTONS; i++) fs.snap.button_available[i] = i != 3;
+            fs.snap.joined = 0;
+            set_state(STATION_STATE_READY); break;
+        case STATION_STATE_BACKOFF:
+            fs_start_connecting(now); break;
+        default: break;
+        }
+    }
+    if (fs.pending_join >= 0 && (int32_t)(now - fs.t_join) >= 0) {
+        int b = fs.pending_join; fs.pending_join = -1;
+        if (fs.deny_next) { fs.deny_next = false; emit(STATION_EVT_JOIN_DENIED, b); }
+        else {
+            fs.snap.joined = (int8_t)b;
+            emit(STATION_EVT_JOINED, b);
+            if (fs.held[b] && fs.grown[b]) { fs.snap.transmitting = true; emit(STATION_EVT_TRANSMITTING, 1); }
+        }
+    }
+    if (fs.t_scan && (int32_t)(now - fs.t_scan) >= 0) {
+        fs.t_scan = 0;
+        static const char *names[] = { "Clubhouse", "NTRAK-Layout", "xfinitywifi", "Guest", "Workshop-5G" };
+        static const bool sec[] = { true, true, false, false, true };
+        fs.snap.scan_count = 5;
+        for (int i = 0; i < 5; i++) { snprintf(fs.snap.scan[i].ssid, 33, "%s", names[i]); fs.snap.scan[i].secure = sec[i]; fs.snap.scan[i].rssi = (int8_t)(-40 - 8 * i); }
+        emit(STATION_EVT_SCAN_RESULT, 0);
+    }
+}
+
+static void fs_drop_server(uint32_t now)
+{
+    fs.snap.joined = -1; fs.snap.transmitting = false;
+    set_state(STATION_STATE_BACKOFF);
+    fs.t_next = now + 3000;
+}
+
+static void fs_init(bool configured)
+{
+    memset(&fs, 0, sizeof fs);
+    fs.pending_join = -1;
+    fs.snap.joined = -1;
+    station_config_t *c = &fs.snap.config;
+    snprintf(c->name, sizeof c->name, "Yard tower");
+    snprintf(c->host, sizeof c->host, "192.168.1.1");
+    c->port = 64738; c->bitrate = 32000; c->volume = 80; c->sidetone_db = -15;
+    const char *labels[] = { "Dispatch", "Yard", "Mainline East", "Helpers" };
+    const char *chans[] = { "Lobby", "Red team", "Blue team", "Nonexistent" };
+    for (int i = 0; i < STATION_BUTTONS; i++) {
+        snprintf(c->buttons[i].label, 16, "%s", labels[i]);
+        snprintf(c->buttons[i].channel, 32, "%s", chans[i]);
+        c->buttons[i].color = (uint8_t)(i * 2);
+    }
+    if (configured) { snprintf(c->wifi_ssid, 33, "NTRAK-Layout"); snprintf(c->wifi_psk, 64, "rails"); }
+    fs.staged = *c;
+}
+
+// ---------------------------------------------------------------- hotkeys (via LVGL's keypad device)
+
+static void hotkey_cb(lv_event_t *e)
+{
+    uint32_t key = lv_event_get_key(e);
+    uint32_t now = now_ms();
+    if (key == 'c') ui_two_finger_swipe();
+    else if (key == 'd') fs_drop_server(now);
+    else if (key == 'x') { fs.deny_next = true; printf("next join will be denied\n"); }
+}
+
+// ---------------------------------------------------------------- screenshots
+
+static const char *shot_dir;
+static int shot_n;
+static size_t lv_peak_used;      // LVGL heap in use, max over the tour, measured before each snapshot
+
+static void note_lv_heap(void)
+{
+    lv_mem_monitor_t m;
+    lv_mem_monitor(&m);
+    size_t used = m.total_size - m.free_size;
+    if (used > lv_peak_used) lv_peak_used = used;
+}
+
+static void shot(const char *name)
+{
+    if (!shot_dir) return;
+    lv_refr_now(NULL);
+    note_lv_heap();
+    lv_draw_buf_t *b = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_XRGB8888);
+    if (!b) { fprintf(stderr, "snapshot failed: %s\n", name); return; }
+    char path[256];
+    snprintf(path, sizeof path, "%s/%02d-%s.bmp", shot_dir, ++shot_n, name);
+    FILE *f = fopen(path, "wb");
+    if (!f) { perror(path); lv_draw_buf_destroy(b); return; }
+    uint32_t w = b->header.w, h = b->header.h, row = ((w * 3 + 3) / 4) * 4, size = 54 + row * h;
+    uint8_t hdr[54] = { 'B', 'M', size, size >> 8, size >> 16, size >> 24, 0, 0, 0, 0, 54, 0, 0, 0,
+                        40, 0, 0, 0, w, w >> 8, w >> 16, w >> 24, h, h >> 8, h >> 16, h >> 24, 1, 0, 24, 0 };
+    fwrite(hdr, 1, 54, f);
+    uint8_t *line = calloc(row, 1);
+    for (int y = (int)h - 1; y >= 0; y--) {
+        const uint8_t *src = b->data + (size_t)y * b->header.stride;
+        for (uint32_t x = 0; x < w; x++) { line[x * 3] = src[x * 4]; line[x * 3 + 1] = src[x * 4 + 1]; line[x * 3 + 2] = src[x * 4 + 2]; }
+        fwrite(line, 1, row, f);
+    }
+    free(line);
+    fclose(f);
+    lv_draw_buf_destroy(b);
+    printf("shot %s\n", path);
+}
+
+// The scripted tour. Each step runs when its time arrives; times are relative
+// to start and spaced so animations and the fake station's timers settle.
+typedef struct { uint32_t at; void (*fn)(void); } step_t;
+static void s_splash_early(void) { shot("splash-wipe-early"); }
+static void s_splash_mid(void)   { shot("splash-wipe-mid"); }
+static void s_config_root(void)  { shot("config-root"); }
+static void s_wifi(void)         { ui_config_debug_goto(1, 0); shot("config-wifi"); }
+static void s_scan(void)         { station_cmd_t c = { .kind = STATION_CMD_WIFI_SCAN }; fs_send(NULL, &c); ui_config_debug_goto(2, 0); }
+static void s_scan_shot(void)    { shot("config-wifi-scan"); }
+static void s_keyboard(void)     { ui_config_debug_goto(7, STATION_FIELD_WIFI_PSK); shot("config-keyboard"); }
+static void s_channels(void)     { ui_debug_close_config(); ui_open_config(); ui_config_debug_goto(3, 0); shot("config-channels"); }
+static void s_channel(void)      { ui_config_debug_goto(4, 2); shot("config-channel"); }
+static void s_palette(void)      { ui_config_debug_goto(5, 2); shot("config-palette"); }
+static void s_audio(void)        { ui_debug_close_config(); ui_open_config(); ui_config_debug_goto(6, 0); shot("config-audio"); }
+static void s_configure(void)    { snprintf(fs.staged.wifi_ssid, 33, "NTRAK-Layout"); station_cmd_t c = { .kind = STATION_CMD_SAVE_CONFIG }; fs_send(NULL, &c); ui_debug_close_config(); shot("splash-connecting"); }
+static void s_ptt_idle(void)     { shot("ptt-idle"); }
+static void s_press1(void)       { station_cmd_t c = { .kind = STATION_CMD_BUTTON_DOWN, .index = 1 }; fs_send(NULL, &c); }
+static void s_growing(void)      { shot("ptt-growing"); }
+static void s_transmitting(void) { shot("ptt-joined-transmitting"); station_cmd_t c = { .kind = STATION_CMD_BUTTON_UP, .index = 1 }; fs_send(NULL, &c); }
+static void s_joined_idle(void)  { shot("ptt-joined-idle"); fs.deny_next = true; station_cmd_t c = { .kind = STATION_CMD_BUTTON_DOWN, .index = 2 }; fs_send(NULL, &c); station_cmd_t u = { .kind = STATION_CMD_BUTTON_UP, .index = 2 }; fs_send(NULL, &u); }
+static void s_denied(void)       { shot("ptt-denied"); fs_drop_server(now_ms()); }
+static void s_reconnecting(void) { shot("splash-reconnecting"); }
+static void s_done(void)
+{
+    note_lv_heap();
+    printf("lvgl heap peak over the tour: %zu bytes (device pool is %d)\n", lv_peak_used, 48 * 1024);
+    exit(0);
+}
+static const step_t tour[] = {
+    { 500, s_splash_early }, { 2600, s_splash_mid }, { 5300, s_config_root }, { 5500, s_wifi }, { 5700, s_scan },
+    { 6800, s_scan_shot }, { 7000, s_keyboard }, { 7300, s_channels }, { 7500, s_channel }, { 7700, s_palette },
+    { 7900, s_audio }, { 8100, s_configure }, { 10800, s_ptt_idle }, { 11000, s_press1 }, { 11200, s_growing },
+    { 11900, s_transmitting }, { 12300, s_joined_idle }, { 12800, s_denied }, { 13200, s_reconnecting }, { 13500, s_done },
+};
+
+// ---------------------------------------------------------------- main
+
+int main(int argc, char **argv)
+{
+    const char *logo_path = "components/ui/splash_logo.bin";
+    bool configured = false;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--logo") && i + 1 < argc) logo_path = argv[++i];
+        else if (!strcmp(argv[i], "--shots") && i + 1 < argc) shot_dir = argv[++i];
+        else if (!strcmp(argv[i], "--configured")) configured = true;
+        else { fprintf(stderr, "usage: ui_sim [--logo FILE] [--shots DIR] [--configured]\n"); return 2; }
+    }
+    static uint8_t logo[SPLASH_LOGO_BYTES];
+    FILE *f = fopen(logo_path, "rb");
+    if (!f || fread(logo, 1, sizeof logo, f) != sizeof logo) { fprintf(stderr, "cannot read %s (make logo)\n", logo_path); return 1; }
+    fclose(f);
+
+    lv_init();
+    lv_tick_set_cb(now_ms);
+    lv_sdl_window_create(320, 240);
+    lv_sdl_mouse_create();
+    lv_indev_t *kbd = lv_sdl_keyboard_create();
+
+    fs_init(configured);
+    ui_sink_t sink = { .send = fs_send };
+    uint32_t t0 = now_ms();
+    ui_init(&sink, logo, t0);
+    fs.snap.state = STATION_STATE_BOOT;
+
+    // Hotkeys: an invisible focused object receives the keypad device's keys.
+    lv_group_t *grp = lv_group_create();
+    lv_obj_t *hot = lv_obj_create(lv_layer_top());
+    lv_obj_set_size(hot, 1, 1);
+    lv_obj_set_style_opa(hot, LV_OPA_TRANSP, 0);
+    lv_group_add_obj(grp, hot);
+    lv_obj_add_event_cb(hot, hotkey_cb, LV_EVENT_KEY, NULL);
+    lv_indev_set_group(kbd, grp);
+
+    if (!shot_dir) printf("hotkeys: c = two-finger swipe, d = drop server, x = deny next join\n");
+    size_t step = 0;
+    for (;;) {
+        uint32_t now = now_ms();
+        ui_tick(now);
+        fs_tick(now);
+        if (shot_dir && step < sizeof tour / sizeof tour[0] && now - t0 >= tour[step].at) tour[step++].fn();
+        lv_timer_handler();
+        usleep(4000);
+    }
+}

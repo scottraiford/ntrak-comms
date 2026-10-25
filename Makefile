@@ -38,6 +38,9 @@ help:
 	@echo "  make host-test   build and run the mumble unit tests on this Mac"
 	@echo "  make host-cli    build build-host/mumble_cli (OpenSSL stands in for esp-tls)"
 	@echo "  make host-itest  relay 25 voice packets through MUMBLE_SERVER=$(MUMBLE_SERVER)"
+	@echo "  make ui-sim      run the UI in an SDL window (c: two-finger swipe, d: drop server, x: deny join)"
+	@echo "  make ui-shots    headless tour of every screen -> build-host/shots/*.png"
+	@echo "  make logo        regenerate the splash logo asset from assets/"
 	@echo ""
 	@echo "  PORT=$(if $(PORT),$(PORT),<none detected>)   IDF_PATH=$(IDF_PATH)"
 
@@ -101,31 +104,49 @@ fullclean: clean
 	@rm -f sdkconfig sdkconfig.old dependencies.lock
 
 # ---------------------------------------------------------------- host builds
-# `mumble` depends on nothing from ESP-IDF, so its unit tests and a CLI build
-# and run on the Mac with plain cc. OpenSSL stands in for esp-tls behind the
-# same injected transport interface.
+# `mumble` and the UI screens include no ESP-IDF header, so their unit tests
+# and tools build and run on the Mac with plain cc. OpenSSL stands in for
+# esp-tls; SDL stands in for the panel.
 
 HOST_BUILD     := build-host
 HOST_CC        ?= cc
 OPENSSL_DIR    ?= $(shell brew --prefix openssl@3 2>/dev/null)
 HOST_CFLAGS    := -std=gnu17 -g -O1 -Wall -Wextra -Wno-unused-parameter \
-                  -Icomponents/mumble -Icomponents/mumble/include -Icomponents/mumble/host
+                  -Icomponents/contracts/include -Icomponents/contracts/host
+MUMBLE_CFLAGS  := -Icomponents/mumble -Icomponents/mumble/include -Icomponents/mumble/host
 MUMBLE_SRCS    := $(wildcard components/mumble/*.c)
 MUMBLE_TESTS   := $(patsubst components/mumble/host/test_%.c,$(HOST_BUILD)/test_%,$(wildcard components/mumble/host/test_*.c))
+UI_TESTS       := $(HOST_BUILD)/test_gesture
+STATION_TESTS  := $(HOST_BUILD)/test_station
 MUMBLE_SERVER  ?= 192.168.26.1
 MUMBLE_CHANNEL ?= Red team
 
-.PHONY: host-test host-cli host-itest
+LVGL_DIR       := managed_components/lvgl__lvgl
+LVGL_SRCS      := $(shell find $(LVGL_DIR)/src -name '*.c' 2>/dev/null)
+LVGL_OBJS      := $(patsubst $(LVGL_DIR)/src/%.c,$(HOST_BUILD)/lvgl/%.o,$(LVGL_SRCS))
+LVGL_CFLAGS    := -I$(LVGL_DIR)/include -I$(LVGL_DIR) -I$(LVGL_DIR)/src \
+                  -DLV_CONF_PATH='"$(CURDIR)/components/ui/lv_conf.h"' $(shell sdl2-config --cflags 2>/dev/null)
+UI_SRCS        := components/ui/ui.c components/ui/ui_theme.c components/ui/ui_splash.c \
+                  components/ui/ui_ptt.c components/ui/ui_config.c components/ui/gesture.c
+UI_CFLAGS      := -Icomponents/ui -Icomponents/ui/include
 
-host-test: $(MUMBLE_TESTS)
+.PHONY: host-test host-cli host-itest ui-sim ui-shots logo
+
+host-test: $(MUMBLE_TESTS) $(UI_TESTS) $(STATION_TESTS)
 	@for t in $^; do printf '%-26s ' "$$t"; $$t || exit 1; done
 
-$(HOST_BUILD)/test_%: components/mumble/host/test_%.c $(MUMBLE_SRCS) components/mumble/host/check.h | $(HOST_BUILD)
-	@$(HOST_CC) $(HOST_CFLAGS) -o $@ $(filter %.c,$^)
+$(HOST_BUILD)/test_%: components/mumble/host/test_%.c $(MUMBLE_SRCS) | $(HOST_BUILD)
+	@$(HOST_CC) $(HOST_CFLAGS) $(MUMBLE_CFLAGS) -o $@ $(filter %.c,$^)
+
+$(HOST_BUILD)/test_gesture: components/ui/host/test_gesture.c components/ui/gesture.c | $(HOST_BUILD)
+	@$(HOST_CC) $(HOST_CFLAGS) $(UI_CFLAGS) -o $@ $(filter %.c,$^)
+
+$(HOST_BUILD)/test_station: components/station/host/test_station.c components/station/station_core.c | $(HOST_BUILD)
+	@$(HOST_CC) $(HOST_CFLAGS) -Icomponents/station/include -o $@ $(filter %.c,$^)
 
 $(HOST_BUILD)/mumble_cli: components/mumble/host/mumble_cli.c components/mumble/host/transport_openssl.c $(MUMBLE_SRCS) | $(HOST_BUILD)
 	@test -n "$(OPENSSL_DIR)" || { echo "openssl@3 not found: brew install openssl@3"; exit 1; }
-	@$(HOST_CC) $(HOST_CFLAGS) -I$(OPENSSL_DIR)/include -o $@ $^ -L$(OPENSSL_DIR)/lib -lssl -lcrypto
+	@$(HOST_CC) $(HOST_CFLAGS) $(MUMBLE_CFLAGS) -I$(OPENSSL_DIR)/include -o $@ $^ -L$(OPENSSL_DIR)/lib -lssl -lcrypto
 
 host-cli: $(HOST_BUILD)/mumble_cli
 
@@ -140,6 +161,28 @@ host-itest: $(HOST_BUILD)/mumble_cli
 	 if grep -q "voice packets received: 25 " $(HOST_BUILD)/itest-listen.log; then \
 	   echo "host-itest: 25/25 voice packets relayed through $(MUMBLE_SERVER) (\"$(MUMBLE_CHANNEL)\")"; \
 	 else echo "host-itest FAILED:"; cat $(HOST_BUILD)/itest-listen.log; exit 1; fi
+
+# ---- the UI simulator: the real screens on SDL, driven by a fake station ----
+$(HOST_BUILD)/lvgl/%.o: $(LVGL_DIR)/src/%.c components/ui/lv_conf.h
+	@mkdir -p $(dir $@)
+	@$(HOST_CC) -std=gnu17 -O1 -w $(LVGL_CFLAGS) -c -o $@ $<
+
+$(HOST_BUILD)/ui_sim: components/ui/host/ui_sim.c $(UI_SRCS) $(LVGL_OBJS) components/ui/lv_conf.h | $(HOST_BUILD)
+	@test -n "$(LVGL_SRCS)" || { echo "LVGL not fetched yet: make build (or idf.py reconfigure) first"; exit 1; }
+	@$(HOST_CC) $(HOST_CFLAGS) $(UI_CFLAGS) $(LVGL_CFLAGS) -o $@ $(filter %.c,$^) $(LVGL_OBJS) $(shell sdl2-config --libs)
+
+ui-sim: $(HOST_BUILD)/ui_sim
+	@$(HOST_BUILD)/ui_sim --logo components/ui/splash_logo.bin
+
+# Headless tour of every screen -> build-host/shots/*.png
+ui-shots: $(HOST_BUILD)/ui_sim
+	@rm -rf $(HOST_BUILD)/shots && mkdir -p $(HOST_BUILD)/shots
+	@SDL_VIDEODRIVER=dummy $(HOST_BUILD)/ui_sim --logo components/ui/splash_logo.bin --shots $(HOST_BUILD)/shots
+	@for f in $(HOST_BUILD)/shots/*.bmp; do sips -s format png "$$f" --out "$${f%.bmp}.png" >/dev/null && rm "$$f"; done
+	@ls $(HOST_BUILD)/shots
+
+logo:
+	@.venv/bin/python tools/logo2bin.py
 
 $(HOST_BUILD):
 	@mkdir -p $@

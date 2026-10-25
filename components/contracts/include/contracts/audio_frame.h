@@ -16,7 +16,8 @@
 // Ring buffers carry *encoded* packets, never PCM.
 typedef struct {
     uint32_t session;                          // Mumble session id; 0 = local capture
-    uint16_t sequence;
+    uint16_t sequence;                         // 10 ms units; a 20 ms frame advances it by 2
     uint16_t len;
+    uint8_t  last;                             // end of a transmission
     uint8_t  data[AUDIO_MAX_ENCODED_BYTES];
 } audio_packet_t;

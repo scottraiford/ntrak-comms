@@ -1,45 +1,93 @@
 #pragma once
 
 // Control-plane types. Commands travel toward `station`; events travel out
-// from it. Nothing here allocates and nothing here blocks.
+// from it; the snapshot is what `ui` renders. Nothing here allocates and
+// nothing here blocks. Host-safe: stdint/stdbool only.
 
 #include <stdbool.h>
 #include <stdint.h>
 
+#define STATION_BUTTONS   4
+#define STATION_STR_MAX  64
+#define STATION_SCAN_MAX 12
+
+// ---------------------------------------------------------------- state
+
 typedef enum {
     STATION_STATE_BOOT = 0,
+    STATION_STATE_UNCONFIGURED,      // no WiFi SSID in NVS
     STATION_STATE_WIFI_CONNECTING,
-    STATION_STATE_TLS_HANDSHAKE,
-    STATION_STATE_AUTHENTICATING,
-    STATION_STATE_SYNCING,
-    STATION_STATE_READY,          // the only state in which the mic may be live
-    STATION_STATE_BACKOFF,
+    STATION_STATE_WIFI_FAILED,       // association failed
+    STATION_STATE_CONNECTING,        // TLS, Authenticate, ServerSync
+    STATION_STATE_READY,             // the only state in which the mic may be live
+    STATION_STATE_BACKOFF,           // lost the server or WiFi; retrying
 } station_state_t;
 
-// From `ui`. Button indices are 0..3 (docs/ui.md §4).
+// ---------------------------------------------------------------- config (NVS, docs/ui.md §6)
+
+typedef struct {
+    char    label[16];
+    char    channel[32];             // Mumble channel name
+    uint8_t color;                   // palette index, docs/ui.md §7
+} station_button_cfg_t;
+
+typedef struct {
+    char     wifi_ssid[33];
+    char     wifi_psk[64];
+    char     name[32];               // station name = Mumble username
+    char     host[64];
+    uint16_t port;
+    char     cert_fp[65];            // SHA-256 hex, empty = accept any
+    station_button_cfg_t buttons[STATION_BUTTONS];
+    uint32_t bitrate;
+    uint8_t  volume;                 // 0..100
+    int8_t   sidetone_db;
+} station_config_t;
+
 typedef enum {
-    STATION_CMD_BUTTON_DOWN = 0,   // arg = button; join if not joined, else PTT start
-    STATION_CMD_BUTTON_UP,         // arg = button; PTT stop
-    STATION_CMD_GROW_DONE,         // arg = button; the join animation finished
-    STATION_CMD_SET_VOLUME,
-    STATION_CMD_SAVE_CONFIG,
+    STATION_FIELD_WIFI_SSID = 0, STATION_FIELD_WIFI_PSK,
+    STATION_FIELD_NAME, STATION_FIELD_HOST, STATION_FIELD_PORT, STATION_FIELD_CERT_FP,
+    STATION_FIELD_BUTTON_LABEL, STATION_FIELD_BUTTON_CHANNEL, STATION_FIELD_BUTTON_COLOR,
+    STATION_FIELD_BITRATE, STATION_FIELD_VOLUME, STATION_FIELD_SIDETONE,
+} station_field_t;
+
+// ---------------------------------------------------------------- commands (ui -> station)
+
+typedef enum {
+    STATION_CMD_BUTTON_DOWN = 0,     // index = button; join if not joined, else PTT start
+    STATION_CMD_BUTTON_UP,           // index = button; PTT stop
+    STATION_CMD_GROW_DONE,           // index = button; the join animation finished
+    STATION_CMD_SPLASH_DONE,         // the 5 s splash elapsed; station decides what is next
+    STATION_CMD_SET_FIELD,           // field (+ index) with str or arg; staged until SAVE
+    STATION_CMD_SAVE_CONFIG,         // persist the staged fields and apply them
+    STATION_CMD_DISCARD_CONFIG,      // drop staged fields
+    STATION_CMD_WIFI_SCAN,
     STATION_CMD_RECONNECT,
 } station_cmd_kind_t;
 
 typedef struct {
     station_cmd_kind_t kind;
-    int32_t            arg;
+    uint8_t  field;                  // station_field_t
+    uint8_t  index;                  // button index for the BUTTON_* fields and commands
+    int32_t  arg;
+    char     str[STATION_STR_MAX];
 } station_cmd_t;
 
-// To `ui`. The mic opens only on JOINED (server confirmed), never on GROW_DONE
-// alone - audio sent before the confirmation lands in the previous channel.
+// ---------------------------------------------------------------- events (station -> ui)
+
+// The mic opens only on JOINED (server confirmed) AND after GROW_DONE - never
+// on the animation alone. Audio sent before confirmation lands in the
+// previous channel.
 typedef enum {
     STATION_EVT_STATE_CHANGED = 0,
-    STATION_EVT_JOINING,           // arg = button; ui starts the grow animation
-    STATION_EVT_JOINED,            // arg = button; server confirmed
-    STATION_EVT_JOIN_DENIED,       // arg = button; ui shrinks it back, shows error
-    STATION_EVT_TRANSMITTING,      // arg = 1 mic open, 0 closed
+    STATION_EVT_OPEN_CONFIG,         // boot flow: unconfigured or WiFi failed after the splash
+    STATION_EVT_JOINING,             // arg = button; ui starts the grow animation
+    STATION_EVT_JOINED,              // arg = button; server confirmed
+    STATION_EVT_JOIN_DENIED,         // arg = button; ui shrinks it back, shows error
+    STATION_EVT_TRANSMITTING,        // arg = 1 mic open, 0 closed
     STATION_EVT_TALKER_CHANGED,
+    STATION_EVT_SCAN_RESULT,         // snapshot.scan refreshed
+    STATION_EVT_CONFIG_CHANGED,      // snapshot.config refreshed (loaded or saved)
     STATION_EVT_ERROR,
 } station_evt_kind_t;
 
@@ -49,25 +97,25 @@ typedef struct {
     int32_t            arg;
 } station_evt_t;
 
-// What `ui` renders. Published by `station`; never read from `mumble`'s live
-// server model, which is mutated on the network task.
-#define STATION_BUTTONS 4
+// ---------------------------------------------------------------- snapshot (what `ui` renders)
 
 typedef struct {
-    char    label[16];
-    char    channel[32];
-    uint8_t color;                 // palette index, docs/ui.md §7
-    bool    available;             // channel exists on the server
-} station_button_t;
+    char   ssid[33];
+    bool   secure;
+    int8_t rssi;
+} station_scan_entry_t;
 
 typedef struct {
     station_state_t  state;
-    station_button_t buttons[STATION_BUTTONS];
-    int8_t           joined;       // button index, or -1
-    bool             transmitting;
-    char             talker_name[32];
-    char             station_name[32];
-    char             ip[16];
-    uint8_t          volume;
-    bool             headset_present;
+    station_config_t config;
+    bool     button_available[STATION_BUTTONS];   // channel exists on the server
+    int8_t   joined;                              // button index, or -1
+    bool     transmitting;
+    char     talker_name[32];
+    bool     wifi_connected;
+    char     ip[16];
+    bool     headset_present;
+    uint8_t  scan_count;
+    station_scan_entry_t scan[STATION_SCAN_MAX];
+    int32_t  last_error;
 } station_snapshot_t;

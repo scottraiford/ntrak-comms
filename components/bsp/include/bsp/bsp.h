@@ -6,10 +6,21 @@
 
 #include <stdbool.h>
 #include "esp_err.h"
+#include "contracts/touch.h"
 
 // Brings up, in order: I2C, AXP2101 rails, AW9523B expander, the onboard
 // ES7210 taken OFF the shared I2S bus, the module's ES8388, LCD, touch.
 esp_err_t bsp_init(void);
+
+// The ILI9342 panel, for the UI's LVGL flush. Both are esp_lcd handles.
+typedef struct {
+    void *panel;      // esp_lcd_panel_handle_t
+    void *io;         // esp_lcd_panel_io_handle_t
+} bsp_display_t;
+esp_err_t bsp_display_init(bsp_display_t *out);
+
+// FT6336U contacts, up to `max`; polled, not interrupt-driven (docs/hardware.md).
+esp_err_t bsp_touch_read(touch_point_t *pts, int max, int *count);
 
 // Onboard AW88298 speaker. Alert tones only - an open-air speaker beside the
 // mic brings AEC back, which this design exists to avoid.

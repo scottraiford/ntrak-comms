@@ -1,0 +1,5 @@
+## LVGL is the UI toolkit (docs/ui.md §7). One copy, fetched here by the
+## component manager, serves both the device build and the host simulator
+## (components/ui/host/), which compiles it from managed_components/.
+dependencies:
+  lvgl/lvgl: "^9.2"

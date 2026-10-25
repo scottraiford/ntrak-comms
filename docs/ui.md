@@ -150,6 +150,25 @@ The 2 MB `storage` partition is not needed by this spec and stays unused for now
 
 ## 7. Implementation notes
 
+### What exists (2026-10-25)
+
+`components/ui/` implements §1-6 on **LVGL 9.6** (pinned `^9.2` in `idf_component.yml`; one
+`lv_conf.h` serves the device and the host). The screens include no ESP-IDF header and run on
+the Mac as `make ui-sim` (an SDL window driven by a fake station; `c` two-finger swipe, `d` drop
+the server, `x` deny the next join). **`make ui-shots` is how the screens are reviewed**: a
+headless scripted tour of every screen and transition writes `build-host/shots/*.png`.
+
+Measured on that tour: **LVGL heap peak 27.6 KB** against the 48 KB device pool, which lives
+in PSRAM. Draw buffers are **10 lines** (2 x 6.4 KB, internal DMA memory) - draw speed is not a
+concern. The grow animation is `flex_grow` 100 → 241 on the joined button and its row (the
+property is a `uint8_t`, so the 2.41 ratio becomes integers). The naive character wrap is
+visible in the tour: a squeezed "Dispatch" renders as "Dispatc / h", as specified.
+
+Not built: the device port is wired (`ui_port_esp.c`: esp_lcd flush, FT6336U polling through
+the gesture filter, the UI task) but `bsp_display_init` is still a stub, so on hardware
+`ui_start` returns `ESP_ERR_NOT_SUPPORTED` until bring-up lands.
+
+
 ### Toolkit: LVGL on `esp_lcd`
 
 Scrollable lists, a consistent keyboard, a three-button top bar and a palette picker are
