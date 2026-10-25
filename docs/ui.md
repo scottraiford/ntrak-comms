@@ -123,8 +123,9 @@ Options for each of the **four** buttons. Per button: the **color** (chosen from
 
 ### Audio configuration
 
-The **station name**; the Mumble **server address, port and certificate**; **bitrate** and any
-other parameter the Mumble client exposes.
+The **station name**; the Mumble **server address, port and certificate**; **bitrate**; **volume**;
+**sidetone** (Off / Low -18 dB / Medium -12 dB / High -6 dB, chosen from a list); and any other
+parameter the Mumble client exposes.
 
 ### Keyboard
 
@@ -144,7 +145,7 @@ Working data model, to be firmed up when `station` is written:
 | `station` | `name` | str | root pane; Mumble username |
 | `station` | `host`, `port`, `cert_fp` | str, u16, str | Audio configuration pane |
 | `ch0`..`ch3` | `label`, `channel`, `color` | str, str, u8 | `color` indexes the palette |
-| `audio` | `bitrate`, `complexity`, `sidetone_db`, `volume` | u32, u8, i8, u8 | |
+| `audio` | `bitrate`, `volume`, `sidetone_db` | u32, u8, i8 | sidetone: -60 = off, never above 0 |
 
 The 2 MB `storage` partition is not needed by this spec and stays unused for now.
 

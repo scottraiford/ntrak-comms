@@ -10,7 +10,21 @@
 #include <string.h>
 
 enum { PANE_ROOT, PANE_WIFI, PANE_WIFI_SCAN, PANE_CHANNELS, PANE_CHANNEL, PANE_PALETTE,
-       PANE_AUDIO, PANE_KEYBOARD };
+       PANE_AUDIO, PANE_KEYBOARD, PANE_SIDETONE };
+
+// Sidetone presets: your own voice in the earpiece. -60 dB is off in the pipeline.
+static const struct { const char *name; int db; } sidetone_presets[] = {
+    { "Off", -60 }, { "Low", -18 }, { "Medium", -12 }, { "High", -6 },
+};
+#define SIDETONE_PRESETS 4
+
+static const char *sidetone_name(int db)
+{
+    for (int k = 0; k < SIDETONE_PRESETS; k++) if (sidetone_presets[k].db == db) return sidetone_presets[k].name;
+    static char buf[12];
+    snprintf(buf, sizeof buf, "%d dB", db);
+    return buf;
+}
 
 typedef struct {
     int pane;
@@ -306,7 +320,15 @@ static void audio_cb(lv_event_t *e)
 {
     static const int fields[] = { STATION_FIELD_NAME, STATION_FIELD_HOST, STATION_FIELD_PORT, STATION_FIELD_CERT_FP,
                                   STATION_FIELD_BITRATE, STATION_FIELD_VOLUME, STATION_FIELD_SIDETONE };
-    push(PANE_KEYBOARD, 0, fields[(int)(intptr_t)lv_event_get_user_data(e)]);
+    int field = fields[(int)(intptr_t)lv_event_get_user_data(e)];
+    if (field == STATION_FIELD_SIDETONE) push(PANE_SIDETONE, 0, 0);
+    else push(PANE_KEYBOARD, 0, field);
+}
+
+static void sidetone_cb(lv_event_t *e)
+{
+    edit.sidetone_db = (int8_t)sidetone_presets[(int)(intptr_t)lv_event_get_user_data(e)].db;
+    pop();
 }
 
 static void kb_cb(lv_event_t *e)
@@ -356,6 +378,11 @@ static void render_info(void)
         preview_button(row, fr->index, 96, 64);
         break;
     }
+    case PANE_SIDETONE:
+        info_line("Sidetone: %s", sidetone_name(edit.sidetone_db));
+        info_line("%s", "Your own voice in the earpiece.");
+        info_line("%s", "A handset feels dead without it.");
+        break;
     case PANE_AUDIO:
         snprintf(buf, sizeof buf, "%s:%u", edit.host[0] ? edit.host : "-", edit.port);
         info_line("Server: %s", buf);
@@ -426,11 +453,20 @@ static void render_list(void)
         static const int fields[] = { STATION_FIELD_NAME, STATION_FIELD_HOST, STATION_FIELD_PORT, STATION_FIELD_CERT_FP,
                                       STATION_FIELD_BITRATE, STATION_FIELD_VOLUME, STATION_FIELD_SIDETONE };
         for (int k = 0; k < 7; k++) {
+            if (fields[k] == STATION_FIELD_SIDETONE) { item_kv("Sidetone", sidetone_name(edit.sidetone_db), audio_cb, k); continue; }
             field_get(&edit, fields[k], 0, v, sizeof v);
             item_kv(field_name(fields[k]), v, audio_cb, k);
         }
         break;
     }
+    case PANE_SIDETONE:
+        for (int k = 0; k < SIDETONE_PRESETS; k++) {
+            char text[32];
+            snprintf(text, sizeof text, "%s%s", sidetone_presets[k].name,
+                     sidetone_presets[k].db == edit.sidetone_db ? "   (current)" : "");
+            item(text, sidetone_cb, k);
+        }
+        break;
     }
 }
 
@@ -456,6 +492,7 @@ static const char *pane_title(const frame_t *fr)
     case PANE_PALETTE: return "Color";
     case PANE_AUDIO: return "Audio";
     case PANE_KEYBOARD: return field_name(fr->field);
+    case PANE_SIDETONE: return "Sidetone";
     }
     return "";
 }

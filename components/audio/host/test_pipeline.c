@@ -118,6 +118,9 @@ int main(void)
     audio_pipeline_set_sidetone_db(p, -60);
     audio_pipeline_render(p, tone, out, 0);
     CHECK(rms(out, F) == 0);
+    audio_pipeline_set_sidetone_db(p, +12);                        // clamped to unity, never a gain
+    audio_pipeline_render(p, tone, out, 0);
+    CHECK(fabs(rms(out, F) - TONE_RMS) < TONE_RMS * 0.05);
     audio_pipeline_set_sidetone_db(p, 0);
     audio_pipeline_set_volume(p, 0);
     audio_pipeline_render(p, tone, out, 0);

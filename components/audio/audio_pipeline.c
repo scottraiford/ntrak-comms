@@ -26,7 +26,8 @@ struct audio_pipeline {
     int      fifo_samples, prefill_samples, max_decode, units_per_frame, samples_per_unit;
 };
 
-static int32_t db_to_q8(int db) { return db <= -60 ? 0 : (int32_t)(256.0f * powf(10.0f, db / 20.0f)); }
+// -60 and below is off; 0 is unity; above 0 is clamped - sidetone never amplifies.
+static int32_t db_to_q8(int db) { if (db > 0) db = 0; return db <= -60 ? 0 : (int32_t)(256.0f * powf(10.0f, db / 20.0f)); }
 
 audio_pipeline_t *audio_pipeline_create(const audio_codec_ops_t *codec, const audio_pipeline_cfg_t *cfg,
                                         void *(*alloc_fast)(size_t), void *(*alloc_slow)(size_t))

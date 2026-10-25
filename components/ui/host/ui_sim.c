@@ -176,7 +176,7 @@ static void fs_init(bool configured)
     station_config_t *c = &fs.snap.config;
     snprintf(c->name, sizeof c->name, "Yard tower");
     snprintf(c->host, sizeof c->host, "192.168.1.1");
-    c->port = 64738; c->bitrate = 32000; c->volume = 80; c->sidetone_db = -15;
+    c->port = 64738; c->bitrate = 32000; c->volume = 80; c->sidetone_db = -12;
     const char *labels[] = { "Dispatch", "Yard", "Mainline East", "Helpers" };
     const char *chans[] = { "Lobby", "Red team", "Blue team", "Nonexistent" };
     for (int i = 0; i < STATION_BUTTONS; i++) {
@@ -254,6 +254,7 @@ static void s_channels(void)     { ui_debug_close_config(); ui_open_config(); ui
 static void s_channel(void)      { ui_config_debug_goto(4, 2); shot("config-channel"); }
 static void s_palette(void)      { ui_config_debug_goto(5, 2); shot("config-palette"); }
 static void s_audio(void)        { ui_debug_close_config(); ui_open_config(); ui_config_debug_goto(6, 0); shot("config-audio"); }
+static void s_sidetone(void)     { ui_config_debug_goto(8, 0); shot("config-sidetone"); }
 static void s_configure(void)    { snprintf(fs.staged.wifi_ssid, 33, "NTRAK-Layout"); station_cmd_t c = { .kind = STATION_CMD_SAVE_CONFIG }; fs_send(NULL, &c); ui_debug_close_config(); shot("splash-connecting"); }
 static void s_ptt_idle(void)     { shot("ptt-idle"); }
 static void s_press1(void)       { station_cmd_t c = { .kind = STATION_CMD_BUTTON_DOWN, .index = 1 }; fs_send(NULL, &c); }
@@ -271,7 +272,7 @@ static void s_done(void)
 static const step_t tour[] = {
     { 500, s_splash_early }, { 2600, s_splash_mid }, { 5300, s_config_root }, { 5500, s_wifi }, { 5700, s_scan },
     { 6800, s_scan_shot }, { 7000, s_keyboard }, { 7300, s_channels }, { 7500, s_channel }, { 7700, s_palette },
-    { 7900, s_audio }, { 8100, s_configure }, { 10800, s_ptt_idle }, { 11000, s_press1 }, { 11200, s_growing },
+    { 7900, s_audio }, { 8000, s_sidetone }, { 8100, s_configure }, { 10800, s_ptt_idle }, { 11000, s_press1 }, { 11200, s_growing },
     { 11900, s_transmitting }, { 12300, s_joined_idle }, { 12800, s_denied }, { 13200, s_reconnecting }, { 13500, s_done },
 };
 

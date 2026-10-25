@@ -29,7 +29,7 @@ void station_nvs_defaults(station_config_t *cfg)
     cfg->port = 64738;
     cfg->bitrate = 32000;
     cfg->volume = 80;
-    cfg->sidetone_db = -15;
+    cfg->sidetone_db = -12;            // "Medium" in the UI presets
     for (int i = 0; i < STATION_BUTTONS; i++) {
         snprintf(cfg->buttons[i].label, sizeof cfg->buttons[i].label, "Button %d", i + 1);
         cfg->buttons[i].color = (uint8_t)(i * 2);
