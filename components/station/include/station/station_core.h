@@ -45,7 +45,7 @@ void station_core_on_server_connected(station_core_t *s);
 void station_core_on_server_lost(station_core_t *s, int error);
 void station_core_on_channels(station_core_t *s, const bool available[STATION_BUTTONS]);
 void station_core_on_channel_list(station_core_t *s, const station_channel_t *ch, int n);   // the server's channels, live
-void station_core_on_self_channel(station_core_t *s, const char *channel);   // NULL = unknown
+void station_core_on_self_channel(station_core_t *s, const char *path);      // the channel's path; NULL = unknown
 void station_core_on_join_denied(station_core_t *s);
 void station_core_on_talker(station_core_t *s, const char *name);           // NULL = nobody
 

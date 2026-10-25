@@ -13,7 +13,9 @@
 #define GROW_MS     400
 
 static lv_obj_t *scr, *rows[2], *btns[STATION_BUTTONS], *labels[STATION_BUTTONS];
-static int joined = -1;
+static int joined = -1;          // what the station says we are in
+static int joining = -1;         // a join the server has not confirmed yet
+static int grown = -1;           // the button the layout currently targets (animating or settled)
 static bool transmitting;
 static lv_timer_t *denied_timer;
 
@@ -75,6 +77,7 @@ static void animate_grow(lv_obj_t *o, int to, int notify_idx)
 
 static void layout_for(int idx, bool animate)
 {
+    grown = idx;
     for (int i = 0; i < STATION_BUTTONS; i++) {
         int g = i == idx ? GROW_JOINED : GROW_BASE;
         if (animate) animate_grow(btns[i], g, i == idx ? i : -1);
@@ -147,21 +150,26 @@ void ui_ptt_update(void)
         lv_obj_set_style_opa(btns[i], s->button_available[i] ? LV_OPA_COVER : LV_OPA_40, 0);
         rewrap(i);
     }
-    layout_for(joined, false);
+    // A refresh must not fight a join in progress: the layout follows the
+    // join until the server answers, and is only touched if it is wrong.
+    int target = joining >= 0 ? joining : joined;
+    if (target != grown) layout_for(target, false);
     refresh_borders();
 }
 
 void ui_ptt_joining(int idx)
 {
-    joined = idx;
+    joining = idx;
     transmitting = false;
     refresh_borders();
-    layout_for(idx, true);
+    layout_for(idx, true);                        // the old button shrinks as this one grows
 }
 
 void ui_ptt_joined(int idx)
 {
+    joining = -1;
     joined = idx;
+    if (grown != idx) layout_for(idx, true);      // only if something reset it meanwhile
     refresh_borders();
 }
 
@@ -175,8 +183,9 @@ static void denied_end(lv_timer_t *t)
 void ui_ptt_denied(int idx)
 {
     const station_snapshot_t *s = ui_snapshot();
+    joining = -1;
     joined = s->joined;                           // whatever the station says we are in
-    layout_for(joined, true);
+    layout_for(joined, true);                     // back to where we were
     set_border(idx, lv_color_hex(UI_COLOR_RED), 5);
     if (denied_timer) lv_timer_delete(denied_timer);
     denied_timer = lv_timer_create(denied_end, 1200, NULL);

@@ -226,6 +226,24 @@ int main(void)
     CHECK(!strcmp(station_core_snapshot(s)->config.name, "tower"));
     station_core_destroy(s);
 
+    // ---- the confirmed channel arrives as a path; a bare-name binding matches its last component ----
+    s = ready_station();
+    cmd(s, STATION_CMD_BUTTON_DOWN, 2);
+    station_core_on_self_channel(s, "Lobby/Blue team");        // binding is the bare "Blue team"
+    CHECK(station_core_snapshot(s)->joined == 2 && count(STATION_EVT_JOIN_DENIED) == 0);
+    cmd(s, STATION_CMD_BUTTON_UP, 2);
+    station_core_destroy(s);
+    s = ready_station();
+    station_cmd_t pf = { .kind = STATION_CMD_SET_FIELD, .field = STATION_FIELD_BUTTON_CHANNEL, .index = 1 };
+    strcpy(pf.str, "Lobby/Red team");                          // a path binding matches exactly, not a same-named cousin
+    station_core_command(s, &pf);
+    cmd(s, STATION_CMD_SAVE_CONFIG, 0);
+    station_core_on_self_channel(s, "Yard/Red team");
+    CHECK(station_core_snapshot(s)->joined == -1);
+    station_core_on_self_channel(s, "Lobby/Red team");
+    CHECK(station_core_snapshot(s)->joined == 1);
+    station_core_destroy(s);
+
     // ---- the server's channel list: held, re-resolves availability while READY, cleared on loss ----
     s = ready_station();
     station_channel_t ch[3] = { { "Lobby" }, { "Lobby/Red team" }, { "Tower" } };

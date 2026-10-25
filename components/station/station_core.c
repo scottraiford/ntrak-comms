@@ -40,11 +40,19 @@ static void mic(station_core_t *s, bool on)
     emit(s, STATION_EVT_TRANSMITTING, on);
 }
 
-static int button_for(const station_core_t *s, const char *channel)
+// A binding is a path ("Lobby/Red team", "/" for the root) or a bare name,
+// which matches the path's last component wherever it sits in the tree.
+static int button_for(const station_core_t *s, const char *path)
 {
-    if (!channel) return -1;
-    for (int i = 0; i < STATION_BUTTONS; i++)
-        if (s->snap.config.buttons[i].channel[0] && !strcmp(s->snap.config.buttons[i].channel, channel)) return i;
+    if (!path) return -1;
+    const char *base = strrchr(path, '/');
+    base = base ? base + 1 : path;
+    for (int i = 0; i < STATION_BUTTONS; i++) {
+        const char *b = s->snap.config.buttons[i].channel;
+        if (!b[0]) continue;
+        if (!strcmp(b, path)) return i;
+        if (!strchr(b, '/') && base[0] && !strcmp(b, base)) return i;
+    }
     return -1;
 }
 
