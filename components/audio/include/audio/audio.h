@@ -32,4 +32,4 @@ esp_err_t audio_start(const contracts_t *c);
 void audio_set_mic_muted(bool muted);          // the station's PTT gate
 void audio_set_volume(uint8_t volume);         // 0..100
 void audio_set_sidetone_db(int db);            // -60 = off. A handset with none feels dead.
-void audio_set_bitrate(uint32_t bitrate);      // takes effect at the next audio_start
+void audio_set_bitrate(uint32_t bitrate);      // applies at the next frame; the server needs nothing

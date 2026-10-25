@@ -48,6 +48,7 @@ static void audio_task(void *arg)
     bool muted = true;
     uint8_t volume = want_volume;
     int sidetone = want_sidetone;
+    uint32_t bitrate = want_bitrate;
     audio_pipeline_set_mic_muted(pipe_, true);
 
     memset(out, 0, stereo_bytes);
@@ -62,6 +63,7 @@ static void audio_task(void *arg)
         if (muted != want_muted) { muted = want_muted; audio_pipeline_set_mic_muted(pipe_, muted); }
         if (volume != want_volume) { volume = want_volume; audio_pipeline_set_volume(pipe_, volume); }
         if (sidetone != want_sidetone) { sidetone = want_sidetone; audio_pipeline_set_sidetone_db(pipe_, sidetone); }
+        if (bitrate != want_bitrate) { bitrate = want_bitrate; audio_pipeline_set_bitrate(pipe_, (int)bitrate); }
 
         audio_packet_t pkt;
         if (audio_pipeline_capture(pipe_, mic, &pkt) &&

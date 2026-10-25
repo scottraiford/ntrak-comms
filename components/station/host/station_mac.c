@@ -77,7 +77,7 @@ static mq_t cmd_q, evt_q, tx_q, rx_q, cap_ring;
 static pthread_mutex_t snap_m = PTHREAD_MUTEX_INITIALIZER;
 static station_snapshot_t snap_shared;
 
-static _Atomic int a_mic_muted = 1, a_volume = 80, a_sidetone = -12, a_swipe, a_wifi_pending, a_scan_pending;
+static _Atomic int a_mic_muted = 1, a_volume = 80, a_sidetone = -12, a_bitrate = 32000, a_swipe, a_wifi_pending, a_scan_pending;
 
 // ---------------------------------------------------------------- paths
 
@@ -231,7 +231,7 @@ static void op_save(void *c, const station_config_t *cfg)
 {
     (void)c;
     csv_save(csv_path, station_id, cfg);
-    a_volume = cfg->volume; a_sidetone = cfg->sidetone_db;
+    a_volume = cfg->volume; a_sidetone = cfg->sidetone_db; a_bitrate = (int)cfg->bitrate;
 }
 static void op_publish(void *c, const station_evt_t *ev, const station_snapshot_t *snap)
 {
@@ -279,13 +279,14 @@ static void play_cb(void *ud, Uint8 *stream, int len)
 {
     (void)ud;
     static int16_t mic[F];
-    static int muted = -1, volume = -1, sidetone = -1000;
+    static int muted = -1, volume = -1, sidetone = -1000, bitrate = -1;
     if (len != F * 2) { memset(stream, 0, (size_t)len); return; }
     if (!mq_pop(&cap_ring, mic)) memset(mic, 0, sizeof mic);
-    int m = a_mic_muted, v = a_volume, s = a_sidetone;
+    int m = a_mic_muted, v = a_volume, s = a_sidetone, br = a_bitrate;
     if (m != muted) { muted = m; audio_pipeline_set_mic_muted(pipe_, muted); }
     if (v != volume) { volume = v; audio_pipeline_set_volume(pipe_, (uint8_t)volume); }
     if (s != sidetone) { sidetone = s; audio_pipeline_set_sidetone_db(pipe_, sidetone); }
+    if (br != bitrate) { bitrate = br; audio_pipeline_set_bitrate(pipe_, bitrate); }
     uint32_t t = now_ms();
     audio_packet_t pkt;
     if (audio_pipeline_capture(pipe_, mic, &pkt)) mq_push(&tx_q, &pkt);
@@ -362,7 +363,7 @@ int main(int argc, char **argv)
     if (server) snprintf(cfg.host, sizeof cfg.host, "%s", server);
     snprintf(cfg.wifi_ssid, sizeof cfg.wifi_ssid, "mac");     // the Mac has a network; the core proceeds to the server
     find_local_ip();
-    a_volume = cfg.volume; a_sidetone = cfg.sidetone_db;
+    a_volume = cfg.volume; a_sidetone = cfg.sidetone_db; a_bitrate = (int)cfg.bitrate;
 
     static uint8_t logo[SPLASH_LOGO_BYTES];
     char logo_path[1100];

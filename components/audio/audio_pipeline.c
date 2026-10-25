@@ -77,6 +77,13 @@ void audio_pipeline_set_mic_muted(audio_pipeline_t *p, bool muted)
 }
 void audio_pipeline_set_volume(audio_pipeline_t *p, uint8_t volume) { p->vol_q8 = (volume > 100 ? 100 : volume) * 256 / 100; }
 void audio_pipeline_set_sidetone_db(audio_pipeline_t *p, int db) { p->side_q8 = db_to_q8(db); }
+void audio_pipeline_set_bitrate(audio_pipeline_t *p, int bitrate)
+{
+    if (bitrate < 6000) bitrate = 6000;
+    if (bitrate > 128000) bitrate = 128000;
+    p->cfg.bitrate = bitrate;
+    if (p->ops.enc_set_bitrate) p->ops.enc_set_bitrate(p->enc, bitrate);
+}
 
 // ---------------------------------------------------------------- capture
 

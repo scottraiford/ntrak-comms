@@ -129,6 +129,19 @@ int main(void)
     audio_pipeline_render(p, tone, out, 0);
     CHECK(fabs(rms(out, F) - TONE_RMS * 0.5) < TONE_RMS * 0.05);
 
+    // ---- bitrate changes apply between frames: packets shrink and grow ----
+    make_tone(440, 8000);
+    audio_pipeline_destroy(enc); enc = make(-60, 100);
+    double avg[3]; int rates[3] = { 32000, 8000, 64000 };
+    for (int r = 0; r < 3; r++) {
+        audio_pipeline_set_bitrate(enc, rates[r]);
+        long total = 0; int got = 0;
+        for (int i = 0; i < 25; i++) { audio_packet_t q; if (audio_pipeline_capture(enc, tone + (size_t)(i % 60) * F, &q)) { if (i >= 5) { total += q.len; got++; } } }
+        avg[r] = (double)total / got;
+    }
+    CHECK(avg[1] < avg[0] * 0.6);                   // 8 kbps packets are much smaller than 32 kbps
+    CHECK(avg[2] > avg[0] * 1.3);                   // 64 kbps packets are larger
+
     audio_pipeline_destroy(p);
     audio_pipeline_destroy(enc);
     DONE();

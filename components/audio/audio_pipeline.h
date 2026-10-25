@@ -43,6 +43,7 @@ void audio_pipeline_destroy(audio_pipeline_t *p);
 void audio_pipeline_set_mic_muted(audio_pipeline_t *p, bool muted);   // the station's PTT gate
 void audio_pipeline_set_volume(audio_pipeline_t *p, uint8_t volume);
 void audio_pipeline_set_sidetone_db(audio_pipeline_t *p, int db);
+void audio_pipeline_set_bitrate(audio_pipeline_t *p, int bitrate);      // applies at the next frame; no reconnect
 
 // Encodes one frame of mic PCM. Returns true if `out` holds a packet to
 // send. Muting produces one final packet with `last` set, then nothing.

@@ -17,6 +17,7 @@ static void *enc_create(int rate, int bitrate, int complexity, void *(*alloc)(si
     return e;
 }
 static int  enc_encode(void *e, const int16_t *pcm, int n, uint8_t *out, int cap) { return opus_encode(e, pcm, n, out, cap); }
+static void enc_set_bitrate(void *e, int bitrate) { opus_encoder_ctl((OpusEncoder *)e, OPUS_SET_BITRATE(bitrate)); }
 static void enc_destroy(void *e) { free(e); }
 
 static void *dec_create(int rate, void *(*alloc)(size_t))
@@ -31,7 +32,7 @@ static int  dec_decode(void *d, const uint8_t *data, int len, int16_t *pcm, int 
 static void dec_destroy(void *d) { free(d); }
 
 const audio_codec_ops_t audio_codec_libopus = {
-    .enc_create = enc_create, .enc_encode = enc_encode, .enc_destroy = enc_destroy,
+    .enc_create = enc_create, .enc_encode = enc_encode, .enc_set_bitrate = enc_set_bitrate, .enc_destroy = enc_destroy,
     .dec_create = dec_create, .dec_reset = dec_reset, .dec_nb_samples = dec_nb_samples,
     .dec_decode = dec_decode, .dec_destroy = dec_destroy,
 };

@@ -9,6 +9,7 @@
 typedef struct {
     void *(*enc_create)(int sample_rate, int bitrate, int complexity, void *(*alloc)(size_t));
     int   (*enc_encode)(void *enc, const int16_t *pcm, int frame_samples, uint8_t *out, int cap);  // bytes, <0 error
+    void  (*enc_set_bitrate)(void *enc, int bitrate);                                           // between frames
     void  (*enc_destroy)(void *enc);
     void *(*dec_create)(int sample_rate, void *(*alloc)(size_t));
     void  (*dec_reset)(void *dec);                                                            // new talker in this slot
