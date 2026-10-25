@@ -63,34 +63,36 @@ client with no crypto code. Add UDP later.
 Expect ~80-150 ms mouth-to-ear on the LAN with 20 ms frames and a 60-120 ms adaptive jitter
 buffer holding *encoded* packets (a few hundred bytes each), not PCM.
 
-## Four channels: voice targets and listeners
+## Four buttons: join on first press, then transmit
 
-Superseded on 2026-10-25: the original design cycled through channels with a physical button.
-The UI spec (`docs/ui.md`) replaces that with four PTT squares, each bound to a Mumble channel,
-and that changes the protocol work rather than just the UI.
+Decided 2026-10-25 (`docs/ui.md` §4). A station **hears only the channel it has joined**, and
+pressing a button whose channel is not joined **joins it**; pressing the joined button (or
+holding through the join) **transmits**. Join is the primitive, deliberately.
 
-A client is in **one** channel and transmits to it, so "press square N" must not mean "join
-channel N" - that is a `UserState` round trip per press and the station only ever hears the
-channel it last spoke to. Mumble's primitive for this is **`VoiceTarget`**: register up to 30
-targets, each naming channels (and optionally users), and tag each voice packet with a 5-bit
-target id in the header byte (`type<<5 | target`). Register four targets at connect, one per
-square; transmit with target N on press. No join, no latency, no state change.
+`VoiceTarget` was considered and rejected: it lets a client transmit to channels it is not in,
+which is exactly wrong here - the station must hear the channel it speaks to, and "hear only the
+joined channel" makes a join the correct operation. Channel listeners were likewise not needed.
+The join costs a round trip once per channel change, and the UI's grown button means the user
+usually reuses the last channel, so that cost is paid rarely.
 
-To **hear** all four channels, use **channel listeners** (`UserState.listening_channel_add`,
-Mumble ≥ 1.4): sit in a home channel, listen to the other three. Needs a 1.4+ server - verify
-against the actual one before building on it. Fallback: hear only the home channel.
-
-The four `{label, channel name, color}` bindings live in NVS (`docs/ui.md` §6); `ChannelState`
-messages resolve names to ids after `ServerSync`. A square whose channel does not exist on the
-server is shown disabled, not hidden.
+**The join gates the transmit.** The station is not in the new channel until the server's
+`UserState` confirms it; audio sent before then lands in the *previous* channel. Transmission
+starts at the later of the UI's grow animation completing and the confirmation arriving.
 
 ```
-on ServerSync:   resolve 4 channel names -> ids from ChannelState
-                 send VoiceTarget{id: 1..4, targets: [{channel_id}]}
-                 send UserState{listening_channel_add: [the other three]}
-on press N:      transmit with header target = N while held
-on PermissionDenied / missing channel: square N disabled, error shown
+on ServerSync:        resolve 4 channel names -> ids from ChannelState
+on press N (not joined):
+                      send UserState{ session: own, channel_id: id[N] }
+                      state: JOINING(N); mic stays closed
+on UserState(own, channel_id == id[N]):
+                      state: JOINED(N); if finger still down and animation
+                      complete -> mic open, packets flow
+on PermissionDenied:  state unchanged; event to ui (button shrinks, error)
+on press N (joined):  mic open while held
+on release:           mic closed; send the terminator-bit frame
 ```
+
+A button whose channel does not exist on the server is shown disabled, not hidden.
 
 ## Open questions
 
@@ -98,5 +100,5 @@ on PermissionDenied / missing channel: square N disabled, error shown
 - Whether M5Unified (via arduino-esp32 as a managed component) is the right way to get CoreS3
   board bring-up, or whether hand-written AXP2101/AW9523B init is less total weight. M5Unified's
   source is the reference either way.
-- Press-and-hold versus latch on the PTT squares (`docs/ui.md` §7). VAD is off the table:
-  the squares are the transmit trigger.
+- Grow-animation duration versus typical join latency on the target server - the animation
+  should normally outlast the round trip so the gate is invisible.

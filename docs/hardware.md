@@ -9,7 +9,7 @@ Design record for one station. Nothing here has been verified against physical h
 | Controller | M5Stack **CoreS3 SE** (or CoreS3) - ESP32-S3, 16 MB flash, 8 MB quad PSRAM |
 | Audio | M5Stack **Module Audio** (ES8388 codec, TRRS jack with auto CTIA/OMTP switching) |
 | Transducer | Wired TRRS headset, **or** a POTS handset rewired to CTIA |
-| Button | Panel-mount momentary on Port B (G9) - cycles Mumble channel |
+| Controls | Touchscreen only - no physical button (decided 2026-10-25) |
 | Network | WiFi, 2.4 GHz |
 
 **CoreS3 SE over CoreS3:** same S3, same flash/PSRAM, same AXP2101, same onboard audio, same
@@ -57,9 +57,11 @@ straight back - the thing this whole design exists to avoid.
 Every endpoint presents as **CTIA**: electret mic on the sleeve, stereo headphone on tip/ring1,
 ground on ring2. Handsets are rewired to match, so there is exactly one electrical profile.
 
-**Mic-line DC sense.** A TRRS plug has four conductors and all four are spoken for, so shorting
-the mic line is the *only* channel a handset has to report hook state. The information is already
-sitting on the mic node as a DC level:
+**Mic-line DC sense - now optional.** With press-and-hold PTT on the touchscreen the mic is
+only live while a button is held, so the hook-switch-as-mute rationale is gone. What remains is
+a "no headset plugged in" indicator for the UI. If built, it is the same tap: a TRRS plug has
+four conductors and all four are spoken for, so the mic line's DC level is the only signal a
+handset has:
 
 ```
 mic node ──[100k]──┬── CoreS3 Port B, G8 (ADC1)
@@ -103,14 +105,13 @@ hook-switch-vs-button signature.
 |---|---|
 | M5Stack CoreS3 SE | 40 |
 | M5Stack Module Audio | 18 |
-| Panel-mount momentary button (RGB-illuminated ~$4) | 3 |
-| Grove/HY2.0 cable, passives for the DC tap | 2 |
+| Grove/HY2.0 cable, passives for the optional DC tap | 2 |
 | USB-C supply | 3 |
 | Printed wall cradle | 2 |
-| **Total** | **~68** |
+| **Total** | **~65** |
 
 Headset or handset is separate: $8-25 for a stock TRRS headset, $5-20 for a handset depending on
-whether it is surplus or new. Six stations land near $410 plus transducers.
+whether it is surplus or new. Six stations land near $390 plus transducers.
 
 ## References
 

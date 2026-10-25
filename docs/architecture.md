@@ -208,20 +208,19 @@ If `main` grows a decision, it belongs in `station`.
 
 ## Open decisions
 
-Settled by the UI spec on 2026-10-25 (`docs/ui.md` §7):
+Settled by the UI spec on 2026-10-25 (`docs/ui.md`):
 
-- **UI toolkit: LVGL on `esp_lcd`.** Lists, keyboard, top bar and palette picker are its core
-  widgets. Not M5GFX.
-- **Transmit trigger: the four PTT squares.** No VAD. Hold-versus-latch is still open.
-- **Channel list: NVS**, four `{label, channel, color}` bindings. Transmit via `VoiceTarget`,
-  hear via channel listeners - see `docs/protocol.md`.
-- **Storage: NVS** for all configuration; the `storage` partition stays unused.
+- **UI toolkit: LVGL on `esp_lcd`.** Not M5GFX.
+- **All control is the touchscreen.** The physical button is dropped. Press-and-hold PTT on four
+  buttons; no VAD.
+- **Channel model: join on first press, transmit on hold or re-press.** The station hears only
+  the joined channel. `VoiceTarget` rejected - see `docs/protocol.md`.
+- **The join gates the transmit**: `station` opens the mic only after the server confirms the
+  new channel, never on the animation alone.
+- **Storage: NVS** for all configuration, including the server address under the Audio pane.
 
 Still open:
 
-- Whether `station` and `ui` genuinely need separate tasks, or whether the UI's blocking SPI
-  transfers can be made asynchronous enough to merge them. The splash animation (a 1-3 row
-  strip at ~48 Hz) argues for keeping them separate: it is continuous rendering during exactly
-  the window when `station` is bringing WiFi up.
-- Where the Mumble server address is configured - the spec has no pane for it.
-- The role of the physical button on Port B, now that channel cycling is gone.
+- Whether `station` and `ui` genuinely need separate tasks. The splash animation (a 1-3 row
+  strip at ~48 Hz) and the grow animation argue for keeping them separate: continuous rendering
+  during exactly the windows when `station` is doing network work.
