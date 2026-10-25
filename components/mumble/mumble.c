@@ -408,6 +408,7 @@ static void udp_poll(mumble_client_t *c, uint32_t now)
                 LOGW(c, "udp decrypt failures; requesting resync");
                 size_t k = proto_encode_cryptsetup(c->tx + 6, TX_CAP - 6, NULL);
                 if (k) send_tx(c, MT_CRYPTSETUP, k);
+                if (c->state == MUMBLE_DISCONNECTED) return;      // the write failed and tore the session down
                 c->last_resync_ms = now;
                 c->udp_bad = 0;
             }
@@ -419,6 +420,7 @@ static void udp_poll(mumble_client_t *c, uint32_t now)
         if ((plain[0] >> 5) == VOICE_PING) continue;              // our ping, echoed
         handle_voice(c, plain, (size_t)n - 4, true);
     }
+    if (!c->udp_open) return;                                // closed by a failure inside the loop
     if ((uint32_t)(now - c->last_udp_ping_ms) >= c->cfg.ping_interval_ms) udp_ping(c);
     if (c->udp_up && (uint32_t)(now - c->last_udp_rx_ms) > UDP_TIMEOUT_MS) udp_set_up(c, false);
 }

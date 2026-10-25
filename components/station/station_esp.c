@@ -19,6 +19,7 @@
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
 #include "freertos/queue.h"
 #include "freertos/ringbuf.h"
 #include "freertos/semphr.h"
@@ -50,8 +51,10 @@ static station_scan_entry_t *scan_buf;
 static int                 scan_n;
 static int                 wifi_attempts;
 static bool                wifi_had_ip;
+static volatile bool       wifi_expect_disconnect;   // we asked for it, to switch networks
 
 static uint32_t now_ms(void *ctx) { (void)ctx; return (uint32_t)(esp_timer_get_time() / 1000); }
+static void *psram_zalloc(size_t n) { return heap_caps_calloc(1, n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); }
 
 // ---------------------------------------------------------------- WiFi
 
@@ -64,6 +67,11 @@ static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *da
 {
     (void)arg; (void)base;
     if (id == WIFI_EVENT_STA_DISCONNECTED) {
+        if (wifi_expect_disconnect) {                 // our own disconnect: now connect with the new config
+            wifi_expect_disconnect = false;
+            esp_wifi_connect();
+            return;
+        }
         if (!wifi_had_ip && wifi_attempts < WIFI_ASSOC_ATTEMPTS) {
             wifi_attempts++;
             esp_wifi_connect();
@@ -152,9 +160,24 @@ static void op_wifi_connect(void *ctx, const char *ssid, const char *psk)
     wc.sta.threshold.authmode = psk[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
     wifi_attempts = 0;
     wifi_had_ip = false;
-    esp_wifi_disconnect();
-    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wc));
-    esp_wifi_connect();
+    // A rejected configuration (a WPA2 password under 8 characters, for one)
+    // is a WiFi failure for the core to show, never a reason to abort.
+    esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &wc);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "WiFi configuration rejected: %s", esp_err_to_name(err));
+        plat_evt_t ev = { .kind = PLAT_WIFI_DOWN, .failed = true };
+        post_plat(&ev);
+        return;
+    }
+    wifi_ap_record_t ap;
+    if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {   // associated: the connect follows our disconnect event
+        wifi_expect_disconnect = true;
+        esp_wifi_disconnect();
+    } else if ((err = esp_wifi_connect()) != ESP_OK) {
+        ESP_LOGW(TAG, "WiFi connect: %s", esp_err_to_name(err));
+        plat_evt_t ev = { .kind = PLAT_WIFI_DOWN, .failed = true };
+        post_plat(&ev);
+    }
 }
 
 static void op_wifi_scan(void *ctx) { (void)ctx; esp_wifi_scan_start(NULL, false); }
@@ -184,6 +207,7 @@ static station_ops_t ops = {
     .server_connect = station_bridge_server_connect, .server_disconnect = station_bridge_server_disconnect,
     .server_join = station_bridge_server_join, .resolve_channels = station_bridge_resolve_channels,
     .mic_enable = op_mic_enable, .set_bitrate = op_set_bitrate, .config_save = op_config_save, .publish = op_publish,
+    .alloc = psram_zalloc,
 };
 
 // ---------------------------------------------------------------- the task
@@ -224,8 +248,10 @@ static void station_task(void *arg)
 esp_err_t station_init(contracts_t *c)
 {
     contracts = c;
-    c->cmd_q = xQueueCreate(8, sizeof(station_cmd_t));
-    c->evt_q = xQueueCreate(16, sizeof(station_evt_t));
+    // 32 deep: a pane's Save is up to eight commands in one burst, on top of
+    // whatever is already queued. Storage in PSRAM; these are task-level only.
+    c->cmd_q = xQueueCreateWithCaps(32, sizeof(station_cmd_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    c->evt_q = xQueueCreateWithCaps(32, sizeof(station_evt_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     c->tx_ring = xRingbufferCreateWithCaps(TX_RING_PACKETS * (sizeof(audio_packet_t) + 8), RINGBUF_TYPE_NOSPLIT, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     c->rx_ring = xRingbufferCreateWithCaps(RX_RING_PACKETS * (sizeof(audio_packet_t) + 8), RINGBUF_TYPE_NOSPLIT, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     c->snapshot = heap_caps_calloc(1, sizeof *c->snapshot, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -249,7 +275,7 @@ esp_err_t station_init(contracts_t *c)
 
     // The core is created first (it calls no server op until WiFi is up), then the
     // bridge that the server ops reach through ops.ctx.
-    station_bridge_io_t io = { .voice_rx = voice_rx, .now_ms = bridge_now_ms, .log = on_mumble_log, .log_level = 2 };
+    station_bridge_io_t io = { .voice_rx = voice_rx, .now_ms = bridge_now_ms, .log = on_mumble_log, .log_level = 2, .alloc = psram_zalloc };
     bridge = station_bridge_create(NULL, transport, udp, &io);
     if (!bridge) return ESP_ERR_NO_MEM;
     ops.ctx = bridge;

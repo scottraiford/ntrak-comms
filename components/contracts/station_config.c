@@ -1,0 +1,46 @@
+#include "contracts/station_config.h"
+#include <stdio.h>
+#include <string.h>
+
+static void put(char *dst, size_t cap, const char *src) { snprintf(dst, cap, "%s", src ? src : ""); }
+
+bool station_config_set_field(station_config_t *c, int field, int index, const char *str, int32_t arg)
+{
+    int i = index >= 0 && index < STATION_BUTTONS ? index : 0;
+    switch (field) {
+    case STATION_FIELD_WIFI_SSID:      put(c->wifi_ssid, sizeof c->wifi_ssid, str); return true;
+    case STATION_FIELD_WIFI_PSK:       put(c->wifi_psk, sizeof c->wifi_psk, str); return true;
+    case STATION_FIELD_NAME:           put(c->name, sizeof c->name, str); return true;
+    case STATION_FIELD_HOST:           put(c->host, sizeof c->host, str); return true;
+    case STATION_FIELD_PORT:           c->port = (uint16_t)arg; return true;
+    case STATION_FIELD_CERT_FP:        put(c->cert_fp, sizeof c->cert_fp, str); return true;
+    case STATION_FIELD_BUTTON_LABEL:   put(c->buttons[i].label, sizeof c->buttons[i].label, str); return true;
+    case STATION_FIELD_BUTTON_CHANNEL: put(c->buttons[i].channel, sizeof c->buttons[i].channel, str); return true;
+    case STATION_FIELD_BUTTON_COLOR:   c->buttons[i].color = (uint8_t)arg; return true;
+    case STATION_FIELD_BITRATE:        c->bitrate = (uint32_t)arg; return true;
+    case STATION_FIELD_VOLUME:         c->volume = (uint8_t)(arg < 0 ? 0 : arg > 100 ? 100 : arg); return true;
+    case STATION_FIELD_SIDETONE:       c->sidetone_db = (int8_t)(arg < -60 ? -60 : arg > 0 ? 0 : arg); return true;
+    }
+    return false;
+}
+
+bool station_config_get_field(const station_config_t *c, int field, int index, char *out, size_t cap)
+{
+    int i = index >= 0 && index < STATION_BUTTONS ? index : 0;
+    switch (field) {
+    case STATION_FIELD_WIFI_SSID:      snprintf(out, cap, "%s", c->wifi_ssid); return true;
+    case STATION_FIELD_WIFI_PSK:       snprintf(out, cap, "%s", c->wifi_psk); return true;
+    case STATION_FIELD_NAME:           snprintf(out, cap, "%s", c->name); return true;
+    case STATION_FIELD_HOST:           snprintf(out, cap, "%s", c->host); return true;
+    case STATION_FIELD_PORT:           snprintf(out, cap, "%u", c->port); return true;
+    case STATION_FIELD_CERT_FP:        snprintf(out, cap, "%s", c->cert_fp); return true;
+    case STATION_FIELD_BUTTON_LABEL:   snprintf(out, cap, "%s", c->buttons[i].label); return true;
+    case STATION_FIELD_BUTTON_CHANNEL: snprintf(out, cap, "%s", c->buttons[i].channel); return true;
+    case STATION_FIELD_BUTTON_COLOR:   snprintf(out, cap, "%u", c->buttons[i].color); return true;
+    case STATION_FIELD_BITRATE:        snprintf(out, cap, "%u", (unsigned)c->bitrate); return true;
+    case STATION_FIELD_VOLUME:         snprintf(out, cap, "%u", c->volume); return true;
+    case STATION_FIELD_SIDETONE:       snprintf(out, cap, "%d", c->sidetone_db); return true;
+    }
+    if (cap) out[0] = 0;
+    return false;
+}

@@ -60,14 +60,40 @@ lv_obj_t *ui_button(lv_obj_t *parent, const char *text, lv_color_t bg, lv_color_
     return b;
 }
 
+// One UTF-8 sequence -> code point; advances *p past it.
+static uint32_t utf8_next(const char **p)
+{
+    const unsigned char *s = (const unsigned char *)*p;
+    uint32_t cp; int n;
+    if (s[0] < 0x80)              { cp = s[0];        n = 1; }
+    else if ((s[0] & 0xE0) == 0xC0) { cp = s[0] & 0x1F; n = 2; }
+    else if ((s[0] & 0xF0) == 0xE0) { cp = s[0] & 0x0F; n = 3; }
+    else                          { cp = s[0] & 0x07; n = 4; }
+    for (int i = 1; i < n; i++) {
+        if ((s[i] & 0xC0) != 0x80) { n = i; break; }           // truncated sequence: stop at it
+        cp = (cp << 6) | (s[i] & 0x3F);
+    }
+    *p += n;
+    return cp;
+}
+
+// Wraps by character - code point, not byte - so a multi-byte sequence is
+// measured once and never split by a break.
 void ui_charwrap(char *dst, size_t cap, const char *src, const lv_font_t *font, int32_t max_w)
 {
     size_t o = 0;
     int32_t w = 0;
-    for (const char *p = src; *p && o + 2 < cap; p++) {
-        int32_t cw = lv_font_get_glyph_width(font, (uint8_t)*p, (uint8_t)p[1]);
+    const char *p = src;
+    while (*p && o + 5 < cap) {
+        const char *start = p;
+        uint32_t cp = utf8_next(&p);
+        const char *peek = p;
+        uint32_t next = *peek ? utf8_next(&peek) : 0;
+        int32_t cw = lv_font_get_glyph_width(font, cp, next);
         if (w + cw > max_w && w > 0) { dst[o++] = '\n'; w = 0; }
-        dst[o++] = *p;
+        size_t len = (size_t)(p - start);
+        memcpy(dst + o, start, len);
+        o += len;
         w += cw;
     }
     dst[o] = 0;

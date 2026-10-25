@@ -14,6 +14,7 @@
 #include "ui/ui_core.h"
 #include "station/station_core.h"
 #include "station/station_bridge.h"
+#include "contracts/station_config.h"
 #include "audio_pipeline.h"
 #include "transport_openssl.h"
 #include "udp_posix.h"
@@ -127,32 +128,45 @@ static int split(char *line, char **f, int max)
     return n;
 }
 
-static void cfg_set(station_config_t *c, const char *col, const char *v)
+// CSV column -> field; the button columns are b<N>_<field>.
+static bool column_field(const char *col, int *field, int *index)
 {
-    if (!strcmp(col, "name")) snprintf(c->name, sizeof c->name, "%s", v);
-    else if (!strcmp(col, "wifi_ssid")) snprintf(c->wifi_ssid, sizeof c->wifi_ssid, "%s", v);
-    else if (!strcmp(col, "wifi_psk")) snprintf(c->wifi_psk, sizeof c->wifi_psk, "%s", v);
-    else if (!strcmp(col, "host")) snprintf(c->host, sizeof c->host, "%s", v);
-    else if (!strcmp(col, "port")) c->port = (uint16_t)atoi(v);
-    else if (!strcmp(col, "cert_fp")) snprintf(c->cert_fp, sizeof c->cert_fp, "%s", v);
-    else if (!strcmp(col, "bitrate")) c->bitrate = (uint32_t)atoi(v);
-    else if (!strcmp(col, "volume")) c->volume = (uint8_t)atoi(v);
-    else if (!strcmp(col, "sidetone_db")) c->sidetone_db = (int8_t)atoi(v);
-    else if (col[0] == 'b' && col[1] >= '1' && col[1] <= '4' && col[2] == '_') {
-        station_button_cfg_t *b = &c->buttons[col[1] - '1'];
-        if (!strcmp(col + 3, "label")) snprintf(b->label, sizeof b->label, "%s", v);
-        else if (!strcmp(col + 3, "channel")) snprintf(b->channel, sizeof b->channel, "%s", v);
-        else if (!strcmp(col + 3, "color")) b->color = (uint8_t)atoi(v);
+    static const struct { const char *col; int field; } plain[] = {
+        { "name", STATION_FIELD_NAME }, { "wifi_ssid", STATION_FIELD_WIFI_SSID }, { "wifi_psk", STATION_FIELD_WIFI_PSK },
+        { "host", STATION_FIELD_HOST }, { "port", STATION_FIELD_PORT }, { "cert_fp", STATION_FIELD_CERT_FP },
+        { "bitrate", STATION_FIELD_BITRATE }, { "volume", STATION_FIELD_VOLUME }, { "sidetone_db", STATION_FIELD_SIDETONE },
+    };
+    *index = 0;
+    for (size_t k = 0; k < sizeof plain / sizeof plain[0]; k++) if (!strcmp(col, plain[k].col)) { *field = plain[k].field; return true; }
+    if (col[0] == 'b' && col[1] >= '1' && col[1] <= '4' && col[2] == '_') {
+        *index = col[1] - '1';
+        if (!strcmp(col + 3, "label")) { *field = STATION_FIELD_BUTTON_LABEL; return true; }
+        if (!strcmp(col + 3, "channel")) { *field = STATION_FIELD_BUTTON_CHANNEL; return true; }
+        if (!strcmp(col + 3, "color")) { *field = STATION_FIELD_BUTTON_COLOR; return true; }
     }
+    return false;
 }
 
+static void cfg_set(station_config_t *c, const char *col, const char *v)
+{
+    int field, index;
+    if (column_field(col, &field, &index)) station_config_set_field(c, field, index, v, atoi(v));
+}
+
+// The row in CSV_HEADER's column order, from the shared getter.
 static void cfg_row(const station_config_t *c, const char *station, char *out, size_t cap)
 {
-    size_t n = (size_t)snprintf(out, cap, "%s,%s,%s,%s,%s,%u,%s", station, c->name, c->wifi_ssid, c->wifi_psk, c->host, c->port, c->cert_fp);
-    for (int i = 0; i < STATION_BUTTONS && n < cap; i++)
-        n += (size_t)snprintf(out + n, cap - n, ",%s,%s,%u", c->buttons[i].label, c->buttons[i].channel, c->buttons[i].color);
-    if (n < cap) snprintf(out + n, cap - n, ",%u,%u,%d", (unsigned)c->bitrate, c->volume, c->sidetone_db);
-    for (char *p = out; *p; p++) if (*p == '\n' || *p == '\r') *p = ' ';
+    static const char *cols[] = { "name", "wifi_ssid", "wifi_psk", "host", "port", "cert_fp",
+        "b1_label", "b1_channel", "b1_color", "b2_label", "b2_channel", "b2_color",
+        "b3_label", "b3_channel", "b3_color", "b4_label", "b4_channel", "b4_color", "bitrate", "volume", "sidetone_db" };
+    size_t n = (size_t)snprintf(out, cap, "%s", station);
+    for (size_t k = 0; k < sizeof cols / sizeof cols[0] && n < cap; k++) {
+        char v[80] = "";
+        int field, index;
+        if (column_field(cols[k], &field, &index)) station_config_get_field(c, field, index, v, sizeof v);
+        for (char *p = v; *p; p++) if (*p == ',' || *p == '\n' || *p == '\r') *p = ' ';
+        n += (size_t)snprintf(out + n, cap - n, ",%s", v);
+    }
 }
 
 static bool csv_load(const char *path, const char *station, station_config_t *cfg)

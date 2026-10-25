@@ -1,4 +1,5 @@
 #include "station/station_core.h"
+#include "contracts/station_config.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -109,7 +110,7 @@ static void schedule_retry(station_core_t *s)
 
 station_core_t *station_core_create(const station_ops_t *ops, const station_config_t *cfg)
 {
-    station_core_t *s = calloc(1, sizeof *s);
+    station_core_t *s = ops->alloc ? ops->alloc(sizeof *s) : calloc(1, sizeof *s);
     if (!s) return NULL;
     s->ops = *ops;
     s->snap.config = *cfg;
@@ -240,25 +241,6 @@ void station_core_on_talker(station_core_t *s, const char *name)
 
 // ---------------------------------------------------------------- commands
 
-static void set_field(station_config_t *c, const station_cmd_t *cmd)
-{
-    int i = cmd->index < STATION_BUTTONS ? cmd->index : 0;
-    switch (cmd->field) {
-    case STATION_FIELD_WIFI_SSID: strncpy(c->wifi_ssid, cmd->str, sizeof c->wifi_ssid - 1); break;
-    case STATION_FIELD_WIFI_PSK: strncpy(c->wifi_psk, cmd->str, sizeof c->wifi_psk - 1); break;
-    case STATION_FIELD_NAME: strncpy(c->name, cmd->str, sizeof c->name - 1); break;
-    case STATION_FIELD_HOST: strncpy(c->host, cmd->str, sizeof c->host - 1); break;
-    case STATION_FIELD_PORT: c->port = (uint16_t)cmd->arg; break;
-    case STATION_FIELD_CERT_FP: strncpy(c->cert_fp, cmd->str, sizeof c->cert_fp - 1); break;
-    case STATION_FIELD_BUTTON_LABEL: strncpy(c->buttons[i].label, cmd->str, sizeof c->buttons[i].label - 1); break;
-    case STATION_FIELD_BUTTON_CHANNEL: strncpy(c->buttons[i].channel, cmd->str, sizeof c->buttons[i].channel - 1); break;
-    case STATION_FIELD_BUTTON_COLOR: c->buttons[i].color = (uint8_t)cmd->arg; break;
-    case STATION_FIELD_BITRATE: c->bitrate = (uint32_t)cmd->arg; break;
-    case STATION_FIELD_VOLUME: c->volume = (uint8_t)cmd->arg; break;
-    case STATION_FIELD_SIDETONE: c->sidetone_db = (int8_t)cmd->arg; break;
-    }
-}
-
 static void save_config(station_core_t *s)
 {
     const station_config_t *old = &s->snap.config, *new = &s->staged;
@@ -325,7 +307,7 @@ void station_core_command(station_core_t *s, const station_cmd_t *cmd)
         break;
 
     case STATION_CMD_SET_FIELD:
-        set_field(&s->staged, cmd);
+        station_config_set_field(&s->staged, cmd->field, cmd->index, cmd->str, cmd->arg);
         break;
     case STATION_CMD_SAVE_CONFIG:
         save_config(s);

@@ -157,7 +157,8 @@ LVGL_OBJS      := $(patsubst $(LVGL_DIR)/src/%.c,$(HOST_BUILD)/lvgl/%.o,$(LVGL_S
 LVGL_CFLAGS    := -I$(LVGL_DIR)/include -I$(LVGL_DIR) -I$(LVGL_DIR)/src \
                   -DLV_CONF_PATH='"$(CURDIR)/components/ui/lv_conf.h"' $(shell sdl2-config --cflags 2>/dev/null)
 UI_SRCS        := components/ui/ui.c components/ui/ui_theme.c components/ui/ui_splash.c \
-                  components/ui/ui_ptt.c components/ui/ui_config.c components/ui/gesture.c
+                  components/ui/ui_ptt.c components/ui/ui_config.c components/ui/gesture.c \
+                  components/contracts/station_config.c
 UI_CFLAGS      := -Icomponents/ui -Icomponents/ui/include
 
 .PHONY: host-test host-cli host-itest host-voice ui-sim ui-shots logo mac mac-app mac-run
@@ -171,7 +172,7 @@ $(HOST_BUILD)/test_%: components/mumble/host/test_%.c $(MUMBLE_SRCS) | $(HOST_BU
 $(HOST_BUILD)/test_gesture: components/ui/host/test_gesture.c components/ui/gesture.c | $(HOST_BUILD)
 	@$(HOST_CC) $(HOST_CFLAGS) $(UI_CFLAGS) -o $@ $(filter %.c,$^)
 
-$(HOST_BUILD)/test_station: components/station/host/test_station.c components/station/station_core.c | $(HOST_BUILD)
+$(HOST_BUILD)/test_station: components/station/host/test_station.c components/station/station_core.c components/contracts/station_config.c | $(HOST_BUILD)
 	@$(HOST_CC) $(HOST_CFLAGS) -Icomponents/station/include -o $@ $(filter %.c,$^)
 
 $(HOST_BUILD)/opus/%.o: $(OPUS_SRC_DIR)/%.c
@@ -190,7 +191,7 @@ host-cli: $(HOST_BUILD)/mumble_cli
 
 # The whole station minus hardware: core + bridge + real Mumble client (TLS, UDP)
 # + audio pipeline with the vendored libopus, as talker and listener.
-STATION_CLI_SRCS := components/station/host/station_cli.c components/station/station_core.c \
+STATION_CLI_SRCS := components/station/host/station_cli.c components/station/station_core.c components/contracts/station_config.c \
                     components/station/station_bridge.c components/audio/audio_pipeline.c \
                     components/audio/codec_libopus.c components/mumble/host/transport_openssl.c \
                     components/mumble/host/udp_posix.c $(MUMBLE_SRCS)

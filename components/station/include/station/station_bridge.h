@@ -6,6 +6,7 @@
 // the host harness (host/station_cli.c) against a real server.
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include "contracts/audio_frame.h"
 #include "contracts/station_msg.h"
@@ -18,6 +19,7 @@ typedef struct {
     uint32_t (*now_ms)(void);
     mumble_log_fn log;                                        // may be NULL
     int log_level;
+    void *(*alloc)(size_t);                                   // zeroed memory for the bridge itself; NULL = calloc (device: PSRAM)
 } station_bridge_io_t;
 
 typedef struct station_bridge station_bridge_t;

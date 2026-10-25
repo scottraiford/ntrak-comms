@@ -2,7 +2,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+_Static_assert(MUMBLE_VOICE_MAX <= AUDIO_MAX_ENCODED_BYTES, "a packet the client accepts must fit an audio_packet_t");
+
 struct station_bridge {
+    audio_packet_t             rx_pkt;          // scratch for received voice; not on the station task's stack
     station_core_t            *core;
     const mumble_transport_t  *tr;
     const mumble_udp_t        *udp;
@@ -47,11 +50,14 @@ static void on_event(void *user, const mumble_event_t *ev)
         station_core_on_join_denied(b->core);
         break;
     case MUMBLE_EVT_VOICE: {
-        audio_packet_t pkt = { .session = ev->voice.session, .sequence = (uint16_t)ev->voice.sequence,
-                               .len = (uint16_t)(ev->voice.len < AUDIO_MAX_ENCODED_BYTES ? ev->voice.len : AUDIO_MAX_ENCODED_BYTES),
-                               .last = ev->voice.last };
-        memcpy(pkt.data, ev->voice.data, pkt.len);
-        if (b->io.voice_rx) b->io.voice_rx(b->io.ctx, &pkt);
+        if (ev->voice.len > AUDIO_MAX_ENCODED_BYTES) break;     // cannot happen (static assert); never truncate
+        audio_packet_t *pkt = &b->rx_pkt;
+        pkt->session = ev->voice.session;
+        pkt->sequence = (uint16_t)ev->voice.sequence;
+        pkt->len = (uint16_t)ev->voice.len;
+        pkt->last = ev->voice.last;
+        memcpy(pkt->data, ev->voice.data, pkt->len);
+        if (b->io.voice_rx) b->io.voice_rx(b->io.ctx, pkt);
         station_core_on_talker(b->core, ev->voice.last ? NULL : mumble_user_name(b->client, ev->voice.session));
         break;
     }
@@ -63,7 +69,7 @@ static void on_event(void *user, const mumble_event_t *ev)
 station_bridge_t *station_bridge_create(station_core_t *core, const mumble_transport_t *tr,
                                         const mumble_udp_t *udp, const station_bridge_io_t *io)
 {
-    station_bridge_t *b = calloc(1, sizeof *b);
+    station_bridge_t *b = io->alloc ? io->alloc(sizeof *b) : calloc(1, sizeof *b);
     if (!b) return NULL;
     b->core = core; b->tr = tr; b->udp = udp; b->io = *io;
     return b;

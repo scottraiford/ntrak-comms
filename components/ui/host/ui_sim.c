@@ -7,6 +7,7 @@
 
 #include "ui/ui_core.h"
 #include "ui_internal.h"
+#include "contracts/station_config.h"
 #include "lvgl/lvgl.h"
 
 #include <stdio.h>
@@ -87,24 +88,9 @@ static void fs_send(void *ctx, const station_cmd_t *c)
             fs.snap.transmitting = true; emit(STATION_EVT_TRANSMITTING, 1);
         }
         break;
-    case STATION_CMD_SET_FIELD: {
-        station_config_t *g = &fs.staged;
-        switch (c->field) {
-        case STATION_FIELD_WIFI_SSID: snprintf(g->wifi_ssid, sizeof g->wifi_ssid, "%s", c->str); break;
-        case STATION_FIELD_WIFI_PSK: snprintf(g->wifi_psk, sizeof g->wifi_psk, "%s", c->str); break;
-        case STATION_FIELD_NAME: snprintf(g->name, sizeof g->name, "%s", c->str); break;
-        case STATION_FIELD_HOST: snprintf(g->host, sizeof g->host, "%s", c->str); break;
-        case STATION_FIELD_PORT: g->port = (uint16_t)c->arg; break;
-        case STATION_FIELD_CERT_FP: snprintf(g->cert_fp, sizeof g->cert_fp, "%s", c->str); break;
-        case STATION_FIELD_BUTTON_LABEL: snprintf(g->buttons[c->index].label, 16, "%s", c->str); break;
-        case STATION_FIELD_BUTTON_CHANNEL: snprintf(g->buttons[c->index].channel, sizeof g->buttons[c->index].channel, "%s", c->str); break;
-        case STATION_FIELD_BUTTON_COLOR: g->buttons[c->index].color = (uint8_t)c->arg; break;
-        case STATION_FIELD_BITRATE: g->bitrate = (uint32_t)c->arg; break;
-        case STATION_FIELD_VOLUME: g->volume = (uint8_t)c->arg; break;
-        case STATION_FIELD_SIDETONE: g->sidetone_db = (int8_t)c->arg; break;
-        }
+    case STATION_CMD_SET_FIELD:
+        station_config_set_field(&fs.staged, c->field, c->index, c->str, c->arg);
         break;
-    }
     case STATION_CMD_SAVE_CONFIG: {
         bool wifi_changed = strcmp(fs.staged.wifi_ssid, fs.snap.config.wifi_ssid) || strcmp(fs.staged.wifi_psk, fs.snap.config.wifi_psk);
         fs.snap.config = fs.staged;

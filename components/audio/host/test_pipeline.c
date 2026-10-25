@@ -129,6 +129,24 @@ int main(void)
     audio_pipeline_render(p, tone, out, 0);
     CHECK(fabs(rms(out, F) - TONE_RMS * 0.5) < TONE_RMS * 0.05);
 
+    // ---- a long, high-bitrate packet from a desktop peer (60 ms at 128 kbps, ~960 bytes) decodes ----
+    {
+        OpusEncoder *big = opus_encoder_create(RATE, 1, OPUS_APPLICATION_VOIP, NULL);
+        opus_encoder_ctl(big, OPUS_SET_BITRATE(128000));
+        opus_encoder_ctl(big, OPUS_SET_VBR(0));
+        audio_packet_t q = { .session = 21, .sequence = 0 };
+        make_tone(440, 8000);
+        int len = opus_encode(big, tone, 3 * F, q.data, AUDIO_MAX_ENCODED_BYTES);
+        CHECK(len > 512 && len <= AUDIO_MAX_ENCODED_BYTES);        // would have been truncated at 256
+        q.len = (uint16_t)len; q.last = true;
+        audio_pipeline_destroy(p); p = make(-60, 100);
+        audio_pipeline_receive(p, &q, 0);
+        int heard = 0;
+        for (int i = 0; i < 4; i++) { audio_pipeline_render(p, silence, out, (uint32_t)i * 20); if (rms(out, F) > TONE_RMS * 0.3) heard++; }
+        CHECK(heard == 3);                                          // 60 ms = three frames of audio
+        opus_encoder_destroy(big);
+    }
+
     // ---- bitrate changes apply between frames: packets shrink and grow ----
     make_tone(440, 8000);
     audio_pipeline_destroy(enc); enc = make(-60, 100);

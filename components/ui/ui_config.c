@@ -5,6 +5,7 @@
 
 #include "ui_internal.h"
 #include "ui_theme.h"
+#include "contracts/station_config.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -66,37 +67,12 @@ static bool field_numeric(int f)
 
 static void field_get(const station_config_t *c, int f, int i, char *out, size_t cap)
 {
-    switch (f) {
-    case STATION_FIELD_WIFI_SSID: snprintf(out, cap, "%s", c->wifi_ssid); break;
-    case STATION_FIELD_WIFI_PSK: snprintf(out, cap, "%s", c->wifi_psk); break;
-    case STATION_FIELD_NAME: snprintf(out, cap, "%s", c->name); break;
-    case STATION_FIELD_HOST: snprintf(out, cap, "%s", c->host); break;
-    case STATION_FIELD_PORT: snprintf(out, cap, "%u", c->port); break;
-    case STATION_FIELD_CERT_FP: snprintf(out, cap, "%s", c->cert_fp); break;
-    case STATION_FIELD_BUTTON_LABEL: snprintf(out, cap, "%s", c->buttons[i].label); break;
-    case STATION_FIELD_BUTTON_CHANNEL: snprintf(out, cap, "%s", c->buttons[i].channel); break;
-    case STATION_FIELD_BITRATE: snprintf(out, cap, "%u", (unsigned)c->bitrate); break;
-    case STATION_FIELD_VOLUME: snprintf(out, cap, "%u", c->volume); break;
-    case STATION_FIELD_SIDETONE: snprintf(out, cap, "%d", c->sidetone_db); break;
-    default: out[0] = 0;
-    }
+    station_config_get_field(c, f, i, out, cap);
 }
 
 static void field_set(station_config_t *c, int f, int i, const char *v)
 {
-    switch (f) {
-    case STATION_FIELD_WIFI_SSID: snprintf(c->wifi_ssid, sizeof c->wifi_ssid, "%s", v); break;
-    case STATION_FIELD_WIFI_PSK: snprintf(c->wifi_psk, sizeof c->wifi_psk, "%s", v); break;
-    case STATION_FIELD_NAME: snprintf(c->name, sizeof c->name, "%s", v); break;
-    case STATION_FIELD_HOST: snprintf(c->host, sizeof c->host, "%s", v); break;
-    case STATION_FIELD_PORT: c->port = (uint16_t)atoi(v); break;
-    case STATION_FIELD_CERT_FP: snprintf(c->cert_fp, sizeof c->cert_fp, "%s", v); break;
-    case STATION_FIELD_BUTTON_LABEL: snprintf(c->buttons[i].label, sizeof c->buttons[i].label, "%s", v); break;
-    case STATION_FIELD_BUTTON_CHANNEL: snprintf(c->buttons[i].channel, sizeof c->buttons[i].channel, "%s", v); break;
-    case STATION_FIELD_BITRATE: c->bitrate = (uint32_t)atoi(v); break;
-    case STATION_FIELD_VOLUME: c->volume = (uint8_t)atoi(v); break;
-    case STATION_FIELD_SIDETONE: c->sidetone_db = (int8_t)atoi(v); break;
-    }
+    station_config_set_field(c, f, i, v, atoi(v));
 }
 
 // Which fields a pane's Save commits (and Back reverts).

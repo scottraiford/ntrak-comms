@@ -1,10 +1,7 @@
-## Dependencies are added when the code that needs them lands, not before.
-##
-## Expected, in rough order (see docs/protocol.md):
-##   espressif/esp32-arduino-lib + M5Unified  — CoreS3 board bring-up (PMIC, expander, codecs)
-##   libopus                                  — voice codec, 24 kHz SWB
-##   nanopb                                   — Mumble control-channel protobufs
-## mbedTLS ships with ESP-IDF; no dependency needed for the TLS control channel.
+## Dependencies live with the component that uses them: LVGL in components/ui,
+## the panel and touch drivers in components/bsp, libopus as a submodule under
+## components/opus. Board bring-up is plain ESP-IDF (no M5Unified); protobuf is
+## hand-rolled in components/mumble (no nanopb). Nothing is pulled speculatively.
 
 dependencies:
   idf: ">=5.5"

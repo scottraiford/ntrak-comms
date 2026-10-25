@@ -10,8 +10,9 @@
 #define AUDIO_SAMPLE_RATE_HZ  24000
 #define AUDIO_SAMPLES_PER_FRAME (AUDIO_SAMPLE_RATE_HZ / 1000 * AUDIO_FRAME_MS)
 
-// Generous ceiling for one Opus frame at ~32 kbps; frames are far smaller.
-#define AUDIO_MAX_ENCODED_BYTES 256
+// The largest Opus packet a Mumble peer sends in practice (60 ms at 128 kbps is
+// 960 bytes); the client's wire cap is the same. Packets live in PSRAM rings.
+#define AUDIO_MAX_ENCODED_BYTES 1000
 
 // Ring buffers carry *encoded* packets, never PCM.
 typedef struct {

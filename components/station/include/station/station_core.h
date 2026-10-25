@@ -6,6 +6,7 @@
 // No ESP-IDF headers.
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include "contracts/station_msg.h"
 
@@ -22,6 +23,7 @@ typedef struct {
     void (*set_bitrate)(void *ctx, uint32_t bitrate);                  // the encoder's bitrate, after the server's limit
     void (*config_save)(void *ctx, const station_config_t *cfg);
     void (*publish)(void *ctx, const station_evt_t *ev, const station_snapshot_t *snap);
+    void *(*alloc)(size_t);                                            // zeroed memory for the core itself; NULL = calloc (device: PSRAM)
 } station_ops_t;
 
 typedef struct station_core station_core_t;
