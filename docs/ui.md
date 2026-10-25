@@ -145,7 +145,7 @@ One component, consistent across every view that takes text.
 the only component that reads or writes it - every other component receives its values at init
 (`docs/architecture.md`).
 
-Working data model, to be firmed up when `station` is written:
+The data model (`station_nvs.c`):
 
 | Namespace | Key | Type | Notes |
 |---|---|---|---|
@@ -154,6 +154,7 @@ Working data model, to be firmed up when `station` is written:
 | `station` | `host`, `port`, `cert_fp` | str, u16, str | Audio configuration pane |
 | `ch0`..`ch3` | `label`, `channel`, `color` | str, str (path, ≤63), u8 | `color` indexes the palette |
 | `audio` | `bitrate`, `volume`, `sidetone_db` | u32, u8, i8 | sidetone: -60 = off, never above 0 |
+| `station` | `update` | u8 | set by `Enable update`; the next boot is an update-mode boot, which clears it |
 
 Provisioning: `make provision STATION=n` builds this layout as an NVS image from a row of
 `stations.csv` (`tools/provision.py`, `stations.example.csv`), and `make flash-config` writes
@@ -171,7 +172,7 @@ the Mac as `make ui-sim` (an SDL window driven by a fake station; `c` two-finger
 the server, `x` deny the next join; with a text field open, keys type into it). **`make ui-shots` is how the screens are reviewed**: a
 headless scripted tour of every screen and transition writes `build-host/shots/*.png`.
 
-Measured on that tour: **LVGL heap peak 27.6 KB** against the 48 KB device pool, which lives
+Measured on that tour: **LVGL heap peak ~28.5 KB** against the 48 KB device pool, which lives
 in PSRAM. The draw buffer is a **single 5-line stripe** (3.2 KB, internal DMA memory): single-buffered, a
 full-screen repaint takes ~35 ms, so the grow animation runs nearer 25 fps than 30. Draw
 speed is not a concern; internal RAM is. The grow animation is `flex_grow` 100 → 241 on the joined button and its row (the
@@ -219,10 +220,11 @@ checklist in `docs/hardware.md`.
 ### Toolkit: LVGL on `esp_lcd`
 
 Scrollable lists, a consistent keyboard, a three-button top bar and a palette picker are
-LVGL's core widgets (`lv_list`, `lv_keyboard`, `lv_btn`, `lv_textarea`). Two specifics:
+LVGL's core widgets (a flex-column list of buttons, `lv_keyboard`, `lv_button`, `lv_textarea`).
+Two specifics:
 
-- LVGL's label wrap breaks on spaces. **Character wrap is done by `station`**: measure the label
-  at the chosen font, insert line breaks at the last character that fits.
+- LVGL's label wrap breaks on spaces. **Character wrap is done in `ui_ptt.c`**: measure the
+  label at the chosen font and insert line breaks at the last character (UTF-8 aware) that fits.
 - LVGL's pointer input is **single-point**. The two-finger swipe detector runs on raw FT6336U
   reads beside LVGL and gates what LVGL sees. It is not an LVGL gesture.
 
@@ -263,8 +265,8 @@ panes drop the halves and show only the top bar and the text being edited.
 ### Splash rendering
 
 - **Scale offline, not on the device.** Fit the logo inside 320x240 preserving aspect, centre it
-  on the dark background, convert to an RGB565 `const` array in flash (~100-150 KB of DROM, no
-  RAM). The logo URL is a build input; fetching and converting it is a script in the repo.
+  on the dark background, convert to an RGB565 `const` array in flash (252x168, 85 KB of DROM,
+  no RAM). `make logo` regenerates `splash_logo.bin` from `assets/` with `tools/logo2bin.py`.
 - **The reveal is cheap.** Rows below the wipe line draw in color, rows above in grayscale
   computed on the fly from the same RGB565 pixel. Only the band between the previous and current
   wipe line is redrawn each frame - a strip of 1-3 rows regardless of frame rate. **48 Hz moves
@@ -274,18 +276,22 @@ panes drop the halves and show only the top bar and the text being edited.
 ### Headset presence
 
 The Module Audio's onboard STM32G030 performs TRRS insertion detection and reports it over I2C
-(address 0x33, register map in M5's driver source). That is the presence check. **No custom
+(address 0x33, register 0x20; `docs/hardware.md` has the register map and the helper-firmware
+caveat). That is the presence check. **No custom
 wiring**: the mic-line DC tap in earlier drafts is not built. Presence only drives a "no
 headset" indicator; press-and-hold PTT already gates the mic.
 
-### Still unspecified
+### Decided by implementation
 
-- **Does the color wipe replay on every return to the splash?** Assumed: it plays once at boot;
-  on later returns the logo is shown already colored with only the status line changing. Five
-  seconds of animation per reconnect attempt would fight the backoff timer.
-- **Does Back discard unsaved changes on the pane?** Assumed yes - Save is the commit.
-- **Information content of the channel and audio panes.** The channel pane presumably previews
-  the four buttons as they will look; the audio pane the server and connection state.
+- **The color wipe plays once, at boot.** Later returns to the splash show the logo already
+  colored with only the status line changing; five seconds of animation per reconnect attempt
+  would fight the backoff timer.
+- **Back drops the pane's unsaved edits.** Save is the commit; it sends the changed fields and
+  `SAVE_CONFIG` in one burst.
+- **Information area contents.** Root: WiFi (with the failure reason), station name, status
+  (with the server reason), free memory - or, in update mode, the upload address and firmware
+  version. WiFi: SSID, status, IP. Audio: server, name, bitrate (and the server's limit when it
+  applies), firmware version. Channel: the button's label and channel path.
 
 ### Button palette
 

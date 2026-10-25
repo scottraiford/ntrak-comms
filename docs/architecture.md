@@ -1,7 +1,8 @@
 # Software architecture
 
-No code exists yet. This is the shape the code should take and, more importantly, the rules
-about how the pieces are allowed to talk to each other.
+The shape of the code and, more importantly, the rules about how the pieces are allowed to
+talk to each other. Written before the code; the sections dated 2026-10-25 record what was built
+and where it departed from the plan.
 
 ## The force that shapes everything: three timing domains
 
@@ -84,15 +85,14 @@ third change.
 
 ## Tasks
 
-Four tasks, not one per component. `station` and `ui` could in principle share a task; they are
+Three tasks, not one per component. `station` and `ui` could in principle share a task; they are
 split because the UI does long blocking SPI transfers.
 
-| Task | Core | Prio | Trigger | Owns |
-|---|---|---|---|---|
-| `audio` | **1** | 22 | I2S DMA, every 20 ms | I2S r/w, Opus enc+dec, jitter buffer, mixer, sidetone |
-| `mumble` | 0 | 12 | socket + 5 s ping timer | TLS socket, protobuf, voice framing, server model |
-| `station` | 0 | 10 | command/event queues | Session state machine, policy, NVS config |
-| `ui` | 0 | 4 | 30 Hz tick + touch IRQ | Rendering, touch, screen stack |
+| Task | Core | Prio | Stack | Trigger | Owns |
+|---|---|---|---|---|---|
+| `audio` | **1** | 22 | 32 KB | I2S DMA, every 20 ms | I2S r/w, Opus enc+dec, jitter buffer, mixer, sidetone |
+| `station` | 0 | 10 | 12 KB | command queue, client poll (20 ms) | Session state machine, policy, NVS config, the Mumble client (TLS socket, protobuf, voice framing, server model) |
+| `ui` | 0 | 4 | 10 KB | 30 Hz tick, polled touch | Rendering, touch, screen stack |
 
 **Audio is pinned to core 1 and everything else to core 0.** ESP-IDF puts the WiFi task at
 priority 23 and the lwIP task at 18, both on core 0 - pinning audio to core 1 keeps the one hard
@@ -100,14 +100,14 @@ deadline off the core that WiFi can monopolise. This is the single most importan
 decision in the firmware.
 
 One audio task handles **both** directions. Encode (~6 ms) and decode comfortably fit one 20 ms
-frame, and a single task avoids a queue hop and a second 48 KB stack. Split it only if
+frame, and a single task avoids a queue hop and a second 32 KB stack. Split it only if
 measurement says to.
 
-**The `mumble` task collapsed into `station`** (2026-10-25, `station_esp.c`). The Mumble client
-is single-owner and not thread-safe, and its `poll()` is bounded (20 ms), so one task that drains
-the command queue, polls the client, bridges the voice rings and ticks the state machine is
-simpler than two tasks and a lock around the client. The table above is now three tasks:
-`audio` (core 1), `station` (core 0, 12 KB stack - the TLS handshake runs on it), `ui` (core 0).
+**The planned `mumble` task collapsed into `station`** (2026-10-25, `station_esp.c`). The Mumble
+client is single-owner and not thread-safe, and its `poll()` is bounded (20 ms), so one task that
+drains the command queue, polls the client, bridges the voice rings and ticks the state machine is
+simpler than two tasks and a lock around the client. The TLS handshake runs on it, hence 12 KB.
+In an update-mode boot (below) the client is never created and the task only ticks the core.
 
 ## Control plane and data plane are separate
 
@@ -129,11 +129,11 @@ anything slow becomes a command to the task that owns it.
 and hands a handle to both `audio` and `mumble`; neither includes the other's headers.
 
 ```
-mic ▶ I2S ▶ gate ▶ Opus enc ▶ [tx_ring] ▶ mumble ▶ TLS
-                                 (8 × ~120 B)
+mic ▶ I2S ▶ gate ▶ Opus enc ▶ [tx_ring] ▶ mumble ▶ UDP (or the TLS tunnel)
+                              (8 packets, PSRAM)
 
-TLS ▶ mumble ▶ [rx_ring] ▶ jitter ▶ Opus dec ×N ▶ mix ▶ +sidetone ▶ I2S ▶ ear
-                (encoded packets, not PCM)
+UDP/TLS ▶ mumble ▶ [rx_ring] ▶ jitter ▶ Opus dec ×N ▶ mix ▶ +sidetone ▶ I2S ▶ ear
+                 (16 packets, PSRAM; encoded, not PCM)
 ```
 
 Buffer **encoded** packets, never PCM - a few hundred bytes per frame instead of a few KB.
@@ -144,16 +144,17 @@ Mumble servers do not mix. Each talker arrives as a **separate stream keyed by s
 Opus decoders are stateful per stream, so N concurrent speakers means N live decoder instances
 plus a mixer.
 
-This costs more than the earlier single-decoder estimate in `docs/protocol.md`:
+This costs more than the earlier single-decoder estimate; measured with the vendored
+fixed-point libopus (`docs/protocol.md`, "Resource budget"):
 
 | | |
 |---|---|
-| Opus encoder | ~25 KB |
-| Decoder pool, 3 concurrent speakers | ~54 KB |
-| **Codec state total** | **~79 KB**, against the ~45 KB first assumed |
+| Opus encoder | 15.3 KB |
+| Decoder pool, 3 concurrent speakers | 3 x 18.4 KB |
+| **Codec state total** | **68.8 KB**, against the ~45 KB first assumed |
 
-The measured budget (`docs/protocol.md`, "Resource budget") shows this only fits with the TLS
-session, the mumble client and the LVGL heap placed in PSRAM; the codec state stays internal.
+It fits only with the TLS session, the mumble client and the LVGL heap placed in PSRAM; the
+codec state stays internal.
 
 Three concurrent speakers is a policy choice, not a protocol one - on a layout intercom, more
 than three people talking at once is already unintelligible. The pool is allocated at init and
@@ -165,17 +166,19 @@ in **internal** SRAM - PSRAM latency in the codec hot loop costs more than the R
 Owned by `station`, rendered by `ui`, driven by events from `mumble`.
 
 ```
-BOOT ▶ WIFI_CONNECTING ▶ TLS_HANDSHAKE ▶ AUTHENTICATING ▶ SYNCING ▶ READY
-          │                   │               │              │         │
-          └───────────────────┴───────────────┴──────────────┴─────────┘
-                                      ▼
-                                  BACKOFF ──(timer)──▶ WIFI_CONNECTING
+BOOT ▶ WIFI_CONNECTING ▶ CONNECTING (TLS, Authenticate, ServerSync) ▶ READY
+  │        │                   │                                        │
+  │        │ no association    └──────── lost ──────────────────────────┘
+  │        ▼                                  ▼
+  │   WIFI_FAILED (config opens after the splash)   BACKOFF ──(1..30 s, doubling)──▶ WIFI_CONNECTING / CONNECTING
+  └─ no SSID ▶ UNCONFIGURED (config opens after the splash)
 
 update-mode boot:  BOOT ▶ WIFI_CONNECTING ▶ UPDATE  (serves /ota; no server, no audio)
 ```
 
-`READY` is the only state where the mic may be live. Backoff is exponential with jitter and no
-ceiling on attempts: six wall-mounted units must self-heal without anyone walking over to them.
+`READY` is the only state where the mic may be live. Backoff doubles from 1 s to a 30 s ceiling
+with no ceiling on attempts: six wall-mounted units must self-heal without anyone walking over
+to them. Each state carries a `reason` for its status line (`docs/ui.md` §7).
 Every transition is an event to `ui`, so the screen always shows the truth. Concretely, every
 state except `READY` renders as the splash with a status line (`docs/ui.md` §2-3); only `READY`
 shows the PTT buttons.
@@ -224,14 +227,15 @@ device. Right-click, a two-finger trackpad swipe (which macOS delivers as horizo
 motion) or `c` is the two-finger swipe; while an on-screen keyboard is up, the Mac's keyboard
 types into it through `ui_key`. Configuration is a row of `stations.csv`
 (`~/.ntrak-comms/stations.csv` unless `--csv`), written back on Save; WiFi is a mock that is
-always up. **Nothing in shared code changed for it**: the device build is byte-identical
-before and after (DIRAM 135,447, binary 1,543,808).
+always up; `Enable update` re-executes the process with `--update-mode`. **Nothing in shared
+code changed for it**: the device build was byte-identical before and after it landed, and that
+is the standing rule for Mac-only changes.
 
 `audio` is host-tested the same way: `audio_pipeline.c` (per-talker jitter FIFOs with concealment,
 mixer, sidetone, volume, the PTT tail packet) runs against the vendored libopus in
 `test_pipeline.c`, so the codec the device uses is the codec the tests use. Only `audio.c` (I2S
-and the task) is device-only.
-`bsp` and `ui` cannot be, and should not try.
+and the task) is device-only. `ui` runs on the host as the simulator and the Mac app. Only
+`bsp` cannot, and should not try.
 
 ## OTA: update mode is a boot, not a state
 
@@ -274,12 +278,14 @@ had two 3 MB slots since the scaffold; the signed image is 1.6 MB.
 Nothing but ordering, and it should stay short enough to read in one screen:
 
 ```
-bsp_init()                  PMIC rails, I2C, expander, ES7210 off the bus, ES8388 up, LCD, touch
-contracts_init()            ring buffers, queues
-station_init()              NVS config load, state machine, hands handles to the others
-audio_start()               skipped in an update-mode boot (station_update_mode())
-ui_start()  station_start()
+bsp_init()        PMIC rails, I2C, expander, ES7210 off the bus, Module Audio up
+station_init()    ring buffers, queues, snapshot; NVS config; WiFi; the core starts the boot flow
+audio_start()     I2S + codec + the audio task - skipped in an update-mode boot
+ui_start()        LCD, touch, LVGL, the UI task
+station_start()   the station task
 ```
+
+Then one log line with the free internal and PSRAM heap - the first number the bench reads.
 
 If `main` grows a decision, it belongs in `station`.
 

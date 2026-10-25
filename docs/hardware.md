@@ -10,6 +10,7 @@ Design record for one station. Nothing here has been verified against physical h
 | Audio | M5Stack **Module Audio** (ES8388 codec, TRRS jack with auto CTIA/OMTP switching) |
 | Transducer | Wired TRRS headset, **or** a POTS handset rewired to CTIA |
 | Controls | Touchscreen only - no physical button (decided 2026-10-25) |
+| Power | **USB-C, 5 V** (decided 2026-10-25); the SE has no battery |
 | Network | WiFi, 2.4 GHz |
 
 **CoreS3 SE over CoreS3** (checked against M5's CoreS3-SE page and M5Unified/M5GFX sources,
@@ -119,14 +120,13 @@ is gone, and insertion detect covers the only remaining need. The circuit and th
 are in git history (`4f3f6c1`) if a handset ever needs to signal more than presence.
 
 **Sidetone is mandatory, not optional.** A handset with no sidetone feels dead and users start
-shouting. Mix the mic path back into the earpiece at -12 to -18 dB, in the codec's analog bypass
-or in the audio task. This is distinct from crosstalk, which is unwanted: a 4-pole jack shares
+shouting. The audio task mixes the raw mic into the earpiece at the Audio pane's sidetone
+level (default -12 dB; -60 = off), never through a decoder. This is distinct from crosstalk, which is unwanted: a 4-pole jack shares
 one ground between headphone return and mic return, and a sloppy path couples far-end audio into
 transmit at ~-30 dB, which makes **the far end hear its own echo**. Target better than -40 dB.
 
 A rewired handset earpiece is typically a 150-300 Ω dynamic element rather than a 32 Ω driver,
-so it reads quieter at the same drive. That is a per-device-type gain preset, selected from the
-hook-switch-vs-button signature.
+so it reads quieter at the same drive. That is what the Audio pane's per-station volume is for.
 
 ## Per-station BOM
 

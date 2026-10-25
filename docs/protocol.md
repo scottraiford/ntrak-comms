@@ -1,6 +1,6 @@
-# Mumble client plan
+# Mumble client and resource budget
 
-Nothing here is written yet. This is the plan the scaffold was built for.
+The plan the scaffold was built for, and what was built against it (sections dated 2026-10-25).
 
 ## Why Mumble fits
 
@@ -43,24 +43,7 @@ display and bus drivers 13 KB. An earlier figure of 135 KB was measured against 
 `sdkconfig` that lacked later defaults; regenerating it is what gave the 13 KB back.) The signed app image is 1.64 MB, 48% of a 3 MB OTA slot free.
 `sizeof(mumble_client_t)` on the Xtensa target is **12,608 bytes** and lands in PSRAM.
 
-Everything below is an estimate except the two rows marked measured. ESP32-S3 at 240 MHz, no
-AEC (close-coupled transducers), no Bluetooth.
-
-| | CPU | Internal RAM | Could live in PSRAM? |
-|---|---|---|---|
-| IDF base, static (**measured**) | - | 57 KB | no |
-| WiFi + lwIP | - | ~50 KB | partly (`CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP`) |
-| mbedTLS session, 16 KB in/out | bursty | ~40 KB | **yes** (`CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC`) |
-| mumble client (**measured**) | low | 12 KB | **yes** - touched at network rate only |
-| Opus encoder, 24 kHz SWB | ~20-30% | ~25 KB | no - codec hot loop |
-| Opus decoder pool, 3 talkers | ~5-10% each | ~54 KB | no - codec hot loop |
-| Task stacks: audio 48, ui 10, mumble 8, station 6, main 4 | - | ~76 KB | no |
-| I2S DMA buffers + tx/rx rings | ~5% | ~20 KB | no - DMA |
-| LVGL draw buffer, **1 x 5 lines** RGB565 (**decided**; single-buffered, ~35 ms per full repaint) | - | ~3 KB | no - SPI DMA source |
-| LVGL heap: 48 KB pool, **measured peak 27.6 KB** over every screen | - | 0 (pool in PSRAM) | **yes - done** |
-| Event loops, NVS, logging, slack | - | ~10 KB | - |
-
-What is still to come, in internal RAM, against those 219 KB:
+What the running firmware will put in that 220 KB, with measured figures where they exist:
 
 | | Internal RAM |
 |---|---|
@@ -69,13 +52,16 @@ What is still to come, in internal RAM, against those 219 KB:
 | Opus encoder + 3-decoder pool (**measured**, fixed-point) | 68.8 KB |
 | Audio frame buffers + decode scratch (internal) | ~10 KB |
 | I2S DMA buffers | ~20 KB |
-| LVGL draw buffer, 1 x 5 lines | ~3 KB |
+| LVGL draw buffer, 1 x 5 lines RGB565 (**measured**, single-buffered, ~35 ms per full repaint) | ~3 KB |
 | Event loops, logging, slack | ~10 KB |
-| **Total** | **~206 KB against 206 KB** |
+| **Total** | **~206 KB against 220 KB** |
 
-With the codec state measured rather than estimated, the projection **is at the line - 206 against 206**, with the
-PSRAM policy already applied (TLS session, LVGL pool, the Mumble client, the snapshot, ring
-buffers, the three jitter FIFOs and WiFi/lwIP's eligible buffers all in PSRAM). The levers if hardware disagrees, in order:
+Everything that is not real-time is already in PSRAM: the TLS session (`MBEDTLS_EXTERNAL_MEM_ALLOC`),
+WiFi/lwIP's eligible buffers, the Mumble client (12.6 KB), the core and bridge, the snapshot,
+the queues and both voice rings, the three jitter FIFOs, and LVGL's 48 KB pool (**measured peak
+~28.5 KB** over every screen). The projection leaves **~14 KB** of margin; the root pane's
+Memory line and the heap log line after boot replace this table the day hardware runs. The
+levers if hardware disagrees, in order:
 
 1. **The audio task stack is sized from a measurement**, not an estimate. libopus's scratch at
    this configuration peaks at **23.5 KB** (host canary measurement, 2026-10-25, an upper bound
@@ -91,13 +77,11 @@ buffers, the three jitter FIFOs and WiFi/lwIP's eligible buffers all in PSRAM). 
    overflow silently corrupts the heap; hardened, `PUSH` calls `CELT_FATAL("pseudostack
    overflow")`, which is how the 23.5 KB figure was bracketed. Only the audio task may call
    libopus under this option - already true of the design.
+4. The data cache can be shrunk from 64 KB to 32 KB for +32 KB of DIRAM, but that slows every
+   PSRAM access, and the design leans on PSRAM - measure before pulling that one.
 
-The two fixed costs that dominate are the **codec state (79 KB)** and the **audio task stack
-(48 KB)**. Levers, in order of cheapness: LVGL draw buffers at 20 lines instead of 40 (-25 KB,
-slower full-screen redraws, which only the splash does); a decoder pool of 2 (-18 KB, third
-simultaneous talker dropped); libopus built with the pseudostack (-20 KB of stack, slightly
-more heap). The data cache can be shrunk from 64 KB to 32 KB for +32 KB of DIRAM, but that
-slows every PSRAM access, and the plan now leans on PSRAM - measure before pulling that one.
+An update-mode boot (`docs/architecture.md`, "OTA") starts neither audio nor the client, so the
+update page's ~10 KB runs in the space those would have taken.
 
 **Keep Opus state and I2S DMA buffers in internal SRAM** - PSRAM latency in the codec hot loop
 costs more than the RAM is worth. Core 0 carries WiFi and TLS; core 1 carries I2S, the codec
@@ -105,9 +89,10 @@ and the audio pipeline.
 
 Two traps that are cheap to avoid and expensive to debug:
 
-- **Opus stack.** libopus with `VAR_ARRAYS` wants 15-25 KB of *stack* inside the encode call.
-  Give the audio task 48 KB or build with the pseudostack.
-- **WiFi modem sleep must be off.** Power save adds 100 ms+ of jitter and ruins the experience.
+- **Opus stack.** libopus with `VAR_ARRAYS` wants its scratch (23.5 KB measured here) on the
+  *stack* inside the encode call. The audio task has 32 KB; or build with the pseudostack.
+- **WiFi modem sleep must be off** (`esp_wifi_set_ps(WIFI_PS_NONE)` in the glue). Power save
+  adds 100 ms+ of jitter and ruins the experience.
 
 On the device, `components/station/station_transport_esp.c` is the transport: esp-tls with no CA
 (`CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY`), the peer certificate's SHA-256 taken from mbedTLS for
@@ -134,30 +119,26 @@ the mic is muted, and the bridge's gate had to learn to let that one packet thro
 Still not built: `VoiceTarget` (not needed under the join model), text messages out, positional
 audio.
 
-## Protocol work
+## The client (`components/mumble`)
 
-No complete public ESP32 Mumble voice client appears to exist - the projects that turn up stop at
-the control channel. Expect to write:
+No complete public ESP32 Mumble voice client appeared to exist - the projects that turn up stop
+at the control channel - so this one is written from scratch, host-buildable, with no ESP-IDF
+header:
 
-1. **TLS/TCP control channel.** Protobuf (nanopb): `Version`, `Authenticate`, `CryptSetup`,
-   `ServerSync`, `ChannelState`, `UserState`, `Ping`. Servers almost universally use self-signed
-   certs, so pin the fingerprint rather than verifying a chain. Keep mbedTLS's inbound content
-   length at 16 KB - a busy server's initial channel/user sync emits large records, and
-   max-fragment-length negotiation is not reliable against the Qt/OpenSSL server.
-2. **Voice packet framing.** Header byte (`type<<5 | target`), varints for session and sequence,
-   payload length with the terminator bit, Opus payload, optional 3x float positional audio.
-   Needs a small varint codec.
-3. **UDP crypto.** OCB2-AES128 over the hardware AES-ECB block ops; Mumble's `CryptState` is
-   short and portable. OCB2 is cryptographically weak and upstream carries a mitigation; a
-   GCM-based mode has been discussed for years and some third-party servers advertise one -
-   **verify what the target server actually speaks** before assuming anything but OCB2.
+1. **TLS/TCP control channel.** A hand-rolled protobuf codec (`pb.c`, the dozen message types
+   the client needs, no generator): `Version`, `Authenticate`, `CryptSetup`, `ServerSync`,
+   `ChannelState`/`ChannelRemove`, `UserState`/`UserRemove`, `PermissionDenied`, `Reject`,
+   `Ping`, `UDPTunnel`. Servers almost universally use self-signed certificates, so the client
+   pins the SHA-256 fingerprint its transport reports rather than verifying a chain. mbedTLS's
+   inbound content length stays at 16 KB - a busy server's initial sync emits large records.
+2. **Voice packet framing.** Header byte (`type<<5 | target`), Mumble varints (`mvarint.c`) for
+   session and sequence, payload length with the terminator bit, Opus payload up to
+   `MUMBLE_VOICE_MAX` (1000 bytes); positional audio ignored.
+3. **UDP crypto.** OCB2-AES128 in plain C (below); voice rides UDP when the server answers
+   there and the TLS tunnel (`UDPTunnel`) otherwise, switching automatically.
 
-**Ship v1 over TCP.** Tunnel voice inside the TLS connection (`UDPTunnel`, message type 1) and
-skip step 3 entirely. The cost is head-of-line blocking under loss; the benefit is a working
-client with no crypto code. Add UDP later.
-
-Expect ~80-150 ms mouth-to-ear on the LAN with 20 ms frames and a 60-120 ms adaptive jitter
-buffer holding *encoded* packets (a few hundred bytes each), not PCM.
+Mouth-to-ear on the LAN is expected at ~80-150 ms with 20 ms frames and the pipeline's jitter
+buffer (60 ms prefill, 200 ms depth, up to 120 ms of concealment) holding *encoded* packets.
 
 ## The server's bandwidth limit
 
@@ -224,10 +205,10 @@ sync and on every live `ChannelState`/`ChannelRemove`, and availability is re-re
   18,404 B** - a pool of 3 decoders plus the encoder is **68.8 KB**, against the 79 KB
   estimated. The binary library stays the fallback if CPU measurement on hardware says the S3
   cannot keep up with fixed-point libopus at 24 kHz, complexity 5.
-- The device transport: esp-tls behind `mumble_transport_t`, in `station`, with the read
-  timeout mapped onto `esp_tls_conn_read` + `select`.
-- Whether M5Unified (via arduino-esp32 as a managed component) is the right way to get CoreS3
-  board bring-up, or whether hand-written AXP2101/AW9523B init is less total weight. M5Unified's
-  source is the reference either way.
+- ~~The device transport~~ Built: esp-tls behind `mumble_transport_t`
+  (`station_transport_esp.c`), lwIP UDP behind `mumble_udp_t` (`station_udp_esp.c`).
+- ~~M5Unified for board bring-up~~ Decided: a hand-written transcription of M5Unified, M5GFX and
+  M5Module-Audio in `components/bsp` (`docs/hardware.md`), so the firmware carries no Arduino
+  layer. Never run; the bench judges it first.
 - Grow-animation duration versus typical join latency on the target server - the animation
   should normally outlast the round trip so the gate is invisible.

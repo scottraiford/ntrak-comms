@@ -1,18 +1,33 @@
 # ntrak-comms
 
-Wired intercom stations for a model railroad layout: six M5Stack CoreS3 units, each with a
-Module Audio stacked on the M-Bus, driving a TRRS headset or a rewired POTS handset, talking
-to a Mumble server on the LAN.
+Wired intercom stations for a model railroad layout: six M5Stack CoreS3 SE units, each with a
+Module Audio stacked on the M-Bus, powered over USB-C, driving a TRRS headset or a rewired POTS
+handset, talking to a Mumble server on the LAN.
 
 ## Status
 
-Scaffold. The firmware is an empty idle loop - no hardware has been on the bench yet.
+The firmware is complete on paper and verified everywhere a Mac can verify it; **no hardware
+has been on the bench yet.** What exists:
+
+- A from-scratch Mumble client (TLS control channel, OCB2-AES128 UDP voice, legacy framing
+  for umurmur through Mumble 1.5), libopus 1.6.1 fixed-point at 24 kHz, a per-talker jitter
+  buffer and mixer with sidetone, and the station state machine with press-and-hold PTT on four
+  touchscreen buttons that join a channel first and transmit once the server confirms.
+- The screens (LVGL 9.6): a logo splash whose status line says what is wrong, the PTT grid with
+  the 2x grow animation, and a configuration tree (WiFi scan, channels from the server's own
+  list, audio and server settings, update mode) reached by a two-finger swipe.
+- Signed over-the-air updates with rollback (below), per-station provisioning as an NVS image,
+  and the whole station as a macOS app for demos and testing.
+- 1,355 host checks across eight test programs, two host stations relaying real voice through
+  the development server, and a headless tour of every screen. The board support layer is a
+  transcription of M5's sources and the first thing the bench will judge (`docs/hardware.md`).
 
 ## Quickstart
 
 ```sh
 make setup      # prints the ESP-IDF install steps (does not run them)
 make doctor     # checks toolchain, ESP-IDF, serial port
+make ota-key    # once: the image signing key (gitignored - back it up)
 make build
 ```
 
@@ -22,7 +37,9 @@ To flash: long-press **RESET** for ~3 s until the green LED lights, release, the
 make flash
 ```
 
-`make help` lists everything.
+Per-station settings (WiFi, server, name, channels) are a row of `stations.csv` (copy
+`stations.example.csv`): `make provision STATION=n` then `make flash-config STATION=n` writes
+just the NVS partition. `make help` lists everything, including the host builds and tests.
 
 ## Run it on the Mac
 
