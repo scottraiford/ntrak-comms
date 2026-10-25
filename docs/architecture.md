@@ -103,6 +103,12 @@ One audio task handles **both** directions. Encode (~6 ms) and decode comfortabl
 frame, and a single task avoids a queue hop and a second 48 KB stack. Split it only if
 measurement says to.
 
+**The `mumble` task collapsed into `station`** (2026-10-25, `station_esp.c`). The Mumble client
+is single-owner and not thread-safe, and its `poll()` is bounded (20 ms), so one task that drains
+the command queue, polls the client, bridges the voice rings and ticks the state machine is
+simpler than two tasks and a lock around the client. The table above is now three tasks:
+`audio` (core 1), `station` (core 0, 12 KB stack - the TLS handshake runs on it), `ui` (core 0).
+
 ## Control plane and data plane are separate
 
 The common mistake is one queue for everything. Audio frames at 50 Hz behind a UI redraw event

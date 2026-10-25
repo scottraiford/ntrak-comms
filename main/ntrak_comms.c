@@ -25,7 +25,7 @@ static const char *TAG = "ntrak";
 
 void app_main(void)
 {
-    contracts_t c = {0};
+    static contracts_t c;      // the other components keep a pointer to it
 
     TRY(bsp_init());
     TRY(station_init(&c));

@@ -33,11 +33,13 @@ certificates are not.
 
 ## Resource budget
 
-**Measured 2026-10-25** on the real build: IDF reports **341,760 bytes of DIRAM** for this
-configuration (the rest of the 512 KB is cache and ROM-reserved). The base firmware - IDF, the
-component stubs, no WiFi/TLS/Opus/LVGL linked - uses **57 KB** of it statically, leaving
-**278 KB** for every heap allocation and task stack. `sizeof(mumble_client_t)` on the Xtensa
-target is **12,608 bytes** (8 KB of that is the receive buffer).
+**Measured 2026-10-25** on the real build. IDF reports **341,760 bytes of DIRAM** for this
+configuration (the rest of the 512 KB is cache and ROM-reserved). With **everything except
+Opus and I2S linked** - WiFi, lwIP, esp-tls/mbedTLS, NVS, LVGL 9.6, the Mumble client, the
+station - the firmware uses **122 KB of it statically, leaving 219 KB** for every heap
+allocation and task stack. (The bare scaffold used 57 KB; WiFi, mbedTLS and LVGL's statics are
+the other 65 KB.) The app binary is 1.25 MB, 60% of a 3 MB OTA slot free.
+`sizeof(mumble_client_t)` on the Xtensa target is **12,608 bytes** and lands in PSRAM.
 
 Everything below is an estimate except the two rows marked measured. ESP32-S3 at 240 MHz, no
 AEC (close-coupled transducers), no Bluetooth.
@@ -52,14 +54,27 @@ AEC (close-coupled transducers), no Bluetooth.
 | Opus decoder pool, 3 talkers | ~5-10% each | ~54 KB | no - codec hot loop |
 | Task stacks: audio 48, ui 10, mumble 8, station 6, main 4 | - | ~76 KB | no |
 | I2S DMA buffers + tx/rx rings | ~5% | ~20 KB | no - DMA |
-| LVGL draw buffers, 2 x 40 lines RGB565 | - | ~51 KB | no - SPI DMA source |
-| LVGL heap (widgets, styles) | - | ~40 KB | **yes** |
+| LVGL draw buffers, 2 x **10** lines RGB565 (**decided**) | - | ~13 KB | no - SPI DMA source |
+| LVGL heap: 48 KB pool, **measured peak 27.6 KB** over every screen | - | 0 (pool in PSRAM) | **yes - done** |
 | Event loops, NVS, logging, slack | - | ~10 KB | - |
 
-Everything internal: **~435 KB against 341 KB. It does not fit.** With the four PSRAM-eligible
-rows moved out (TLS, mumble, LVGL heap, half of WiFi): **~300 KB against 341 KB, ~40 KB of
-headroom.** So PSRAM placement is not an optimisation to do later - it is a precondition, and
-the `sdkconfig.defaults` for it belongs in the same change that first links WiFi.
+What is still to come, in internal RAM, against those 219 KB:
+
+| | Internal RAM |
+|---|---|
+| Task stacks: audio 48, station 12, ui 10, main 4, IDF's own (WiFi, tcpip, timer, events, idle, ipc) ~20 | ~94 KB |
+| WiFi static rx/tx buffers (DMA, allocated at init) | ~16 KB |
+| Opus encoder + 3-decoder pool | ~79 KB |
+| I2S DMA buffers | ~20 KB |
+| LVGL draw buffers, 2 x 10 lines | ~13 KB |
+| Event loops, logging, slack | ~10 KB |
+| **Total** | **~232 KB against 219 KB** |
+
+**It is at the line, about 13 KB over on the estimates**, with the PSRAM policy already applied
+(TLS session, LVGL pool, the Mumble client, the snapshot, ring buffers and WiFi/lwIP's eligible
+buffers all in PSRAM). One lever closes it: libopus built with the pseudostack (-20 KB of audio
+task stack) or a decoder pool of 2 (-18 KB). Decide when `audio` first links and the Opus
+numbers stop being estimates.
 
 The two fixed costs that dominate are the **codec state (79 KB)** and the **audio task stack
 (48 KB)**. Levers, in order of cheapness: LVGL draw buffers at 20 lines instead of 40 (-25 KB,
@@ -77,6 +92,12 @@ Two traps that are cheap to avoid and expensive to debug:
 - **Opus stack.** libopus with `VAR_ARRAYS` wants 15-25 KB of *stack* inside the encode call.
   Give the audio task 48 KB or build with the pseudostack.
 - **WiFi modem sleep must be off.** Power save adds 100 ms+ of jitter and ruins the experience.
+
+On the device, `components/station/station_transport_esp.c` is the transport: esp-tls with no CA
+(`CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY`), the peer certificate's SHA-256 taken from mbedTLS for
+the client to pin, a non-blocking socket with `select()` for the read timeout. The Mumble client
+itself is allocated with plain `calloc` and, at 12.6 KB, lands in PSRAM under the project's
+`SPIRAM_MALLOC_ALWAYSINTERNAL=4096` policy.
 
 ## Protocol work
 

@@ -1,0 +1,244 @@
+// The coordinator against mocked platform calls: boot flow, the PTT gating
+// rule in every ordering, backoff, and configuration saves.
+#include "check.h"
+#include "station/station_core.h"
+#include <string.h>
+
+static uint32_t clock_ms = 1000;
+static uint32_t now_ms(void *c) { (void)c; return clock_ms; }
+
+// Mock call log
+static int n_wifi_connect, n_scan, n_srv_connect, n_srv_disconnect, n_join, n_resolve, n_save;
+static char last_ssid[33], last_join[32];
+static bool mic_state;
+static int n_mic_calls;
+static void m_wifi_connect(void *c, const char *ssid, const char *psk) { (void)c; (void)psk; n_wifi_connect++; strncpy(last_ssid, ssid, 32); }
+static void m_scan(void *c) { (void)c; n_scan++; }
+static void m_srv_connect(void *c, const station_config_t *cfg) { (void)c; (void)cfg; n_srv_connect++; }
+static void m_srv_disconnect(void *c) { (void)c; n_srv_disconnect++; }
+static void m_join(void *c, const char *ch) { (void)c; n_join++; strncpy(last_join, ch, 31); }
+static void m_resolve(void *c, const station_config_t *cfg) { (void)c; (void)cfg; n_resolve++; }
+static void m_mic(void *c, bool on) { (void)c; mic_state = on; n_mic_calls++; }
+static void m_save(void *c, const station_config_t *cfg) { (void)c; (void)cfg; n_save++; }
+
+#define MAX_EV 128
+static station_evt_t evs[MAX_EV]; static int ev_n;
+static void m_publish(void *c, const station_evt_t *ev, const station_snapshot_t *snap) { (void)c; (void)snap; CHECK(ev_n < MAX_EV); evs[ev_n++] = *ev; }
+static int count(station_evt_kind_t k) { int n = 0; for (int i = 0; i < ev_n; i++) if (evs[i].kind == k) n++; return n; }
+static const station_evt_t *last(station_evt_kind_t k) { for (int i = ev_n - 1; i >= 0; i--) if (evs[i].kind == k) return &evs[i]; return NULL; }
+static void reset_log(void) { ev_n = 0; n_wifi_connect = n_scan = n_srv_connect = n_srv_disconnect = n_join = n_resolve = n_save = n_mic_calls = 0; mic_state = false; }
+
+static const station_ops_t ops = {
+    .now_ms = now_ms, .wifi_connect = m_wifi_connect, .wifi_scan = m_scan, .server_connect = m_srv_connect,
+    .server_disconnect = m_srv_disconnect, .server_join = m_join, .resolve_channels = m_resolve,
+    .mic_enable = m_mic, .config_save = m_save, .publish = m_publish,
+};
+
+static station_config_t configured(void)
+{
+    station_config_t c = { .port = 64738 };
+    strcpy(c.wifi_ssid, "layout"); strcpy(c.wifi_psk, "rails"); strcpy(c.host, "10.0.0.1"); strcpy(c.name, "tower");
+    const char *ch[] = { "Lobby", "Red team", "Blue team", "Missing" };
+    for (int i = 0; i < STATION_BUTTONS; i++) strcpy(c.buttons[i].channel, ch[i]);
+    return c;
+}
+
+static void cmd(station_core_t *s, station_cmd_kind_t k, int index)
+{
+    station_cmd_t c = { .kind = k, .index = (uint8_t)index };
+    station_core_command(s, &c);
+}
+
+// Bring a configured station to READY in channel 0 with buttons 0-2 available.
+static station_core_t *ready_station(void)
+{
+    reset_log();
+    station_config_t c = configured();
+    station_core_t *s = station_core_create(&ops, &c);
+    station_core_on_wifi_up(s, "10.0.0.7");
+    station_core_on_server_connected(s);
+    bool avail[STATION_BUTTONS] = { true, true, true, false };
+    station_core_on_channels(s, avail);
+    station_core_on_self_channel(s, "Lobby");
+    CHECK(station_core_snapshot(s)->state == STATION_STATE_READY);
+    CHECK(station_core_snapshot(s)->joined == 0);
+    reset_log();
+    return s;
+}
+
+int main(void)
+{
+    // ---- boot, unconfigured: nothing starts, config opens after the splash ----
+    reset_log();
+    station_config_t empty = { 0 };
+    station_core_t *s = station_core_create(&ops, &empty);
+    CHECK(station_core_snapshot(s)->state == STATION_STATE_UNCONFIGURED);
+    CHECK(n_wifi_connect == 0);
+    cmd(s, STATION_CMD_SPLASH_DONE, 0);
+    CHECK(count(STATION_EVT_OPEN_CONFIG) == 1);
+    station_core_destroy(s);
+
+    // ---- boot, configured: WiFi starts during the splash; READY needs no config ----
+    reset_log();
+    station_config_t c = configured();
+    s = station_core_create(&ops, &c);
+    CHECK(station_core_snapshot(s)->state == STATION_STATE_WIFI_CONNECTING);
+    CHECK(n_wifi_connect == 1 && !strcmp(last_ssid, "layout"));
+    station_core_on_wifi_up(s, "10.0.0.7");
+    CHECK(station_core_snapshot(s)->state == STATION_STATE_CONNECTING && n_srv_connect == 1);
+    CHECK(station_core_snapshot(s)->wifi_connected && !strcmp(station_core_snapshot(s)->ip, "10.0.0.7"));
+    station_core_on_server_connected(s);
+    CHECK(station_core_snapshot(s)->state == STATION_STATE_READY && n_resolve == 1);
+    cmd(s, STATION_CMD_SPLASH_DONE, 0);
+    CHECK(count(STATION_EVT_OPEN_CONFIG) == 0);
+    station_core_destroy(s);
+
+    // ---- boot, WiFi fails: config opens after the splash, whichever comes first ----
+    reset_log(); c = configured(); s = station_core_create(&ops, &c);
+    station_core_on_wifi_down(s, true);
+    CHECK(station_core_snapshot(s)->state == STATION_STATE_WIFI_FAILED);
+    CHECK(count(STATION_EVT_OPEN_CONFIG) == 0);                 // splash still running
+    cmd(s, STATION_CMD_SPLASH_DONE, 0);
+    CHECK(count(STATION_EVT_OPEN_CONFIG) == 1);
+    station_core_destroy(s);
+    reset_log(); c = configured(); s = station_core_create(&ops, &c);
+    cmd(s, STATION_CMD_SPLASH_DONE, 0);
+    CHECK(count(STATION_EVT_OPEN_CONFIG) == 0);
+    station_core_on_wifi_down(s, true);
+    CHECK(count(STATION_EVT_OPEN_CONFIG) == 1);
+    station_core_destroy(s);
+
+    // ---- PTT gate, order A: held, grow completes, then the server confirms ----
+    s = ready_station();
+    cmd(s, STATION_CMD_BUTTON_DOWN, 1);
+    CHECK(count(STATION_EVT_JOINING) == 1 && last(STATION_EVT_JOINING)->arg == 1);
+    CHECK(n_join == 1 && !strcmp(last_join, "Red team"));
+    CHECK(!mic_state);
+    cmd(s, STATION_CMD_GROW_DONE, 1);
+    CHECK(!mic_state);                                            // animation alone never opens the mic
+    station_core_on_self_channel(s, "Red team");
+    CHECK(count(STATION_EVT_JOINED) == 1 && station_core_snapshot(s)->joined == 1);
+    CHECK(mic_state && station_core_snapshot(s)->transmitting);
+    CHECK(count(STATION_EVT_TRANSMITTING) == 1 && last(STATION_EVT_TRANSMITTING)->arg == 1);
+    cmd(s, STATION_CMD_BUTTON_UP, 1);
+    CHECK(!mic_state && last(STATION_EVT_TRANSMITTING)->arg == 0);
+    // pressing the joined button again transmits immediately
+    cmd(s, STATION_CMD_BUTTON_DOWN, 1);
+    CHECK(mic_state && count(STATION_EVT_JOINING) == 1);
+    cmd(s, STATION_CMD_BUTTON_UP, 1);
+    CHECK(!mic_state);
+    station_core_destroy(s);
+
+    // ---- order B: the server confirms before the animation finishes ----
+    s = ready_station();
+    cmd(s, STATION_CMD_BUTTON_DOWN, 2);
+    station_core_on_self_channel(s, "Blue team");
+    CHECK(count(STATION_EVT_JOINED) == 1 && !mic_state);
+    cmd(s, STATION_CMD_GROW_DONE, 2);
+    CHECK(mic_state);
+    station_core_destroy(s);
+
+    // ---- order C: released before the join confirms: joined, but never transmits ----
+    s = ready_station();
+    cmd(s, STATION_CMD_BUTTON_DOWN, 2);
+    cmd(s, STATION_CMD_BUTTON_UP, 2);
+    cmd(s, STATION_CMD_GROW_DONE, 2);
+    station_core_on_self_channel(s, "Blue team");
+    CHECK(station_core_snapshot(s)->joined == 2 && !mic_state && count(STATION_EVT_TRANSMITTING) == 0);
+    station_core_destroy(s);
+
+    // ---- denied, and timed out ----
+    s = ready_station();
+    cmd(s, STATION_CMD_BUTTON_DOWN, 2);
+    station_core_on_join_denied(s);
+    CHECK(count(STATION_EVT_JOIN_DENIED) == 1 && station_core_snapshot(s)->joined == 0 && !mic_state);
+    cmd(s, STATION_CMD_BUTTON_UP, 2);
+    cmd(s, STATION_CMD_BUTTON_DOWN, 1);
+    clock_ms += STATION_JOIN_TIMEOUT_MS + 1;
+    station_core_tick(s);
+    CHECK(count(STATION_EVT_JOIN_DENIED) == 2 && last(STATION_EVT_JOIN_DENIED)->arg == 1);
+    station_core_destroy(s);
+
+    // ---- unavailable button: ignored ----
+    s = ready_station();
+    cmd(s, STATION_CMD_BUTTON_DOWN, 3);
+    CHECK(n_join == 0 && count(STATION_EVT_JOINING) == 0);
+    station_core_destroy(s);
+
+    // ---- server lost while transmitting: mic closes, backoff doubles, retry reconnects ----
+    s = ready_station();
+    cmd(s, STATION_CMD_BUTTON_DOWN, 0);
+    CHECK(mic_state);
+    station_core_on_server_lost(s, -2);
+    CHECK(!mic_state && station_core_snapshot(s)->state == STATION_STATE_BACKOFF && station_core_snapshot(s)->joined == -1);
+    station_core_tick(s); CHECK(n_srv_connect == 0);
+    clock_ms += STATION_BACKOFF_MIN_MS; station_core_tick(s);
+    CHECK(n_srv_connect == 1 && station_core_snapshot(s)->state == STATION_STATE_CONNECTING);
+    station_core_on_server_lost(s, -2);
+    clock_ms += STATION_BACKOFF_MIN_MS; station_core_tick(s); CHECK(n_srv_connect == 1);   // doubled: not yet
+    clock_ms += STATION_BACKOFF_MIN_MS; station_core_tick(s); CHECK(n_srv_connect == 2);
+    station_core_on_server_connected(s);                                                  // success resets backoff
+    station_core_on_server_lost(s, -2);
+    clock_ms += STATION_BACKOFF_MIN_MS; station_core_tick(s); CHECK(n_srv_connect == 3);
+    station_core_destroy(s);
+
+    // ---- WiFi drops after having been ready: backoff, not configuration ----
+    s = ready_station();
+    cmd(s, STATION_CMD_SPLASH_DONE, 0);
+    station_core_on_wifi_down(s, true);
+    CHECK(station_core_snapshot(s)->state == STATION_STATE_BACKOFF && count(STATION_EVT_OPEN_CONFIG) == 0);
+    clock_ms += STATION_BACKOFF_MIN_MS; station_core_tick(s);
+    CHECK(n_wifi_connect == 1);
+    station_core_destroy(s);
+
+    // ---- saving a new SSID reconnects; saving a label does not ----
+    s = ready_station();
+    station_cmd_t f = { .kind = STATION_CMD_SET_FIELD, .field = STATION_FIELD_WIFI_SSID };
+    strcpy(f.str, "other");
+    station_core_command(s, &f);
+    CHECK(!strcmp(station_core_snapshot(s)->config.wifi_ssid, "layout"));      // staged, not applied
+    cmd(s, STATION_CMD_SAVE_CONFIG, 0);
+    CHECK(n_save == 1 && count(STATION_EVT_CONFIG_CHANGED) == 1);
+    CHECK(!strcmp(station_core_snapshot(s)->config.wifi_ssid, "other"));
+    CHECK(n_srv_disconnect == 1 && n_wifi_connect == 1 && !strcmp(last_ssid, "other"));
+    CHECK(station_core_snapshot(s)->state == STATION_STATE_WIFI_CONNECTING);
+    station_core_destroy(s);
+    s = ready_station();
+    f = (station_cmd_t){ .kind = STATION_CMD_SET_FIELD, .field = STATION_FIELD_BUTTON_LABEL, .index = 2 };
+    strcpy(f.str, "East");
+    station_core_command(s, &f);
+    cmd(s, STATION_CMD_SAVE_CONFIG, 0);
+    CHECK(n_save == 1 && n_srv_disconnect == 0 && n_wifi_connect == 0 && n_resolve == 0);
+    CHECK(!strcmp(station_core_snapshot(s)->config.buttons[2].label, "East"));
+    CHECK(station_core_snapshot(s)->state == STATION_STATE_READY);
+    // a changed channel binding re-resolves availability
+    f = (station_cmd_t){ .kind = STATION_CMD_SET_FIELD, .field = STATION_FIELD_BUTTON_CHANNEL, .index = 3 };
+    strcpy(f.str, "Blue team");
+    station_core_command(s, &f);
+    cmd(s, STATION_CMD_SAVE_CONFIG, 0);
+    CHECK(n_resolve == 1);
+    // discard drops staged edits
+    f = (station_cmd_t){ .kind = STATION_CMD_SET_FIELD, .field = STATION_FIELD_NAME };
+    strcpy(f.str, "zzz");
+    station_core_command(s, &f);
+    cmd(s, STATION_CMD_DISCARD_CONFIG, 0);
+    cmd(s, STATION_CMD_SAVE_CONFIG, 0);
+    CHECK(!strcmp(station_core_snapshot(s)->config.name, "tower"));
+    station_core_destroy(s);
+
+    // ---- scan ----
+    s = ready_station();
+    cmd(s, STATION_CMD_WIFI_SCAN, 0);
+    CHECK(n_scan == 1);
+    station_scan_entry_t e[2] = { { "a", true, -40 }, { "b", false, -60 } };
+    station_core_on_scan(s, e, 2);
+    CHECK(station_core_snapshot(s)->scan_count == 2 && count(STATION_EVT_SCAN_RESULT) == 1);
+    station_core_destroy(s);
+
+    // ---- talker changes publish once per change ----
+    s = ready_station();
+    station_core_on_talker(s, "Scott"); station_core_on_talker(s, "Scott"); station_core_on_talker(s, NULL);
+    CHECK(count(STATION_EVT_TALKER_CHANGED) == 2);
+    station_core_destroy(s);
+    DONE();
+}

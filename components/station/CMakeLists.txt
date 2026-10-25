@@ -1,7 +1,10 @@
 # The coordinator, and the only component that knows the others exist.
-# If `main` grows a decision, it belongs here instead.
+# station_core.c is the logic, free of ESP-IDF, host-tested in host/.
+# The rest is the device glue: NVS, WiFi, the esp-tls transport, the task.
 idf_component_register(
-    SRCS "station.c"
+    SRCS "station_core.c" "station_esp.c" "station_nvs.c" "station_transport_esp.c"
     INCLUDE_DIRS "include"
+    PRIV_INCLUDE_DIRS "."
     REQUIRES contracts audio mumble ui nvs_flash
+    PRIV_REQUIRES esp_wifi esp_netif esp_event esp-tls mbedtls esp_timer esp_ringbuf
 )

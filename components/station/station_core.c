@@ -1,0 +1,316 @@
+#include "station/station_core.h"
+#include <stdlib.h>
+#include <string.h>
+
+struct station_core {
+    station_ops_t      ops;
+    station_snapshot_t snap;
+    station_config_t   staged;
+    bool     splash_done, ever_ready, wifi_up, mic_on;
+    bool     held[STATION_BUTTONS], grown[STATION_BUTTONS];
+    int      joining;                    // button index, -1 none
+    uint32_t join_deadline;
+    uint32_t backoff_ms, retry_at;
+    bool     retry_pending;
+};
+
+// ---------------------------------------------------------------- helpers
+
+static uint32_t now(station_core_t *s) { return s->ops.now_ms(s->ops.ctx); }
+
+static void emit(station_core_t *s, station_evt_kind_t kind, int32_t arg)
+{
+    station_evt_t ev = { .kind = kind, .state = s->snap.state, .arg = arg };
+    s->ops.publish(s->ops.ctx, &ev, &s->snap);
+}
+
+static void set_state(station_core_t *s, station_state_t st)
+{
+    if (s->snap.state == st) return;
+    s->snap.state = st;
+    emit(s, STATION_EVT_STATE_CHANGED, 0);
+}
+
+static void mic(station_core_t *s, bool on)
+{
+    if (s->mic_on == on) return;
+    s->mic_on = on;
+    s->snap.transmitting = on;
+    s->ops.mic_enable(s->ops.ctx, on);
+    emit(s, STATION_EVT_TRANSMITTING, on);
+}
+
+static int button_for(const station_core_t *s, const char *channel)
+{
+    if (!channel) return -1;
+    for (int i = 0; i < STATION_BUTTONS; i++)
+        if (s->snap.config.buttons[i].channel[0] && !strcmp(s->snap.config.buttons[i].channel, channel)) return i;
+    return -1;
+}
+
+static void leave_session(station_core_t *s)
+{
+    mic(s, false);
+    s->snap.joined = -1;
+    s->joining = -1;
+    s->snap.talker_name[0] = 0;
+    memset(s->snap.button_available, 0, sizeof s->snap.button_available);
+}
+
+static void start_connecting(station_core_t *s)
+{
+    if (!s->snap.config.wifi_ssid[0]) { set_state(s, STATION_STATE_UNCONFIGURED); return; }
+    if (s->wifi_up) {
+        set_state(s, STATION_STATE_CONNECTING);
+        s->ops.server_connect(s->ops.ctx, &s->snap.config);
+    } else {
+        set_state(s, STATION_STATE_WIFI_CONNECTING);
+        s->ops.wifi_connect(s->ops.ctx, s->snap.config.wifi_ssid, s->snap.config.wifi_psk);
+    }
+}
+
+static void schedule_retry(station_core_t *s)
+{
+    s->retry_at = now(s) + s->backoff_ms;
+    s->retry_pending = true;
+    if (s->backoff_ms < STATION_BACKOFF_MAX_MS) s->backoff_ms *= 2;
+    if (s->backoff_ms > STATION_BACKOFF_MAX_MS) s->backoff_ms = STATION_BACKOFF_MAX_MS;
+    set_state(s, STATION_STATE_BACKOFF);
+}
+
+// ---------------------------------------------------------------- lifecycle
+
+station_core_t *station_core_create(const station_ops_t *ops, const station_config_t *cfg)
+{
+    station_core_t *s = calloc(1, sizeof *s);
+    if (!s) return NULL;
+    s->ops = *ops;
+    s->snap.config = *cfg;
+    s->staged = *cfg;
+    s->snap.joined = -1;
+    s->joining = -1;
+    s->backoff_ms = STATION_BACKOFF_MIN_MS;
+    s->snap.state = STATION_STATE_BOOT;
+    start_connecting(s);
+    return s;
+}
+
+void station_core_destroy(station_core_t *s) { free(s); }
+
+const station_snapshot_t *station_core_snapshot(const station_core_t *s) { return &s->snap; }
+bool station_core_mic_open(const station_core_t *s) { return s->mic_on; }
+
+// ---------------------------------------------------------------- platform events
+
+void station_core_on_wifi_up(station_core_t *s, const char *ip)
+{
+    s->wifi_up = true;
+    s->snap.wifi_connected = true;
+    strncpy(s->snap.ip, ip ? ip : "", sizeof s->snap.ip - 1);
+    if (s->snap.state == STATION_STATE_WIFI_CONNECTING || s->snap.state == STATION_STATE_WIFI_FAILED) {
+        set_state(s, STATION_STATE_CONNECTING);
+        s->ops.server_connect(s->ops.ctx, &s->snap.config);
+    }
+}
+
+void station_core_on_wifi_down(station_core_t *s, bool failed_to_associate)
+{
+    s->wifi_up = false;
+    s->snap.wifi_connected = false;
+    s->snap.ip[0] = 0;
+    leave_session(s);
+    if (s->snap.state == STATION_STATE_UNCONFIGURED) return;
+    if (!s->ever_ready && failed_to_associate) {
+        // The initial failure: configuration opens once the splash is over.
+        set_state(s, STATION_STATE_WIFI_FAILED);
+        if (s->splash_done) emit(s, STATION_EVT_OPEN_CONFIG, 0);
+        return;
+    }
+    schedule_retry(s);
+}
+
+void station_core_on_scan(station_core_t *s, const station_scan_entry_t *e, int n)
+{
+    if (n > STATION_SCAN_MAX) n = STATION_SCAN_MAX;
+    memcpy(s->snap.scan, e, (size_t)n * sizeof *e);
+    s->snap.scan_count = (uint8_t)n;
+    emit(s, STATION_EVT_SCAN_RESULT, n);
+}
+
+void station_core_on_server_connected(station_core_t *s)
+{
+    s->ever_ready = true;
+    s->backoff_ms = STATION_BACKOFF_MIN_MS;
+    s->retry_pending = false;
+    set_state(s, STATION_STATE_READY);
+    s->ops.resolve_channels(s->ops.ctx, &s->snap.config);
+}
+
+void station_core_on_server_lost(station_core_t *s, int error)
+{
+    leave_session(s);
+    s->snap.last_error = error;
+    if (s->snap.state == STATION_STATE_READY || s->snap.state == STATION_STATE_CONNECTING)
+        schedule_retry(s);
+}
+
+void station_core_on_channels(station_core_t *s, const bool available[STATION_BUTTONS])
+{
+    memcpy(s->snap.button_available, available, sizeof s->snap.button_available);
+    emit(s, STATION_EVT_CONFIG_CHANGED, 0);
+}
+
+void station_core_on_self_channel(station_core_t *s, const char *channel)
+{
+    int idx = button_for(s, channel);
+    s->snap.joined = (int8_t)idx;
+    if (s->joining >= 0) {
+        int j = s->joining;
+        s->joining = -1;
+        if (j == idx) {
+            emit(s, STATION_EVT_JOINED, j);
+            if (s->held[j] && s->grown[j]) mic(s, true);     // the gate: confirmed AND grown AND still held
+        } else {
+            emit(s, STATION_EVT_JOIN_DENIED, j);
+        }
+        return;
+    }
+    if (idx >= 0) emit(s, STATION_EVT_JOINED, idx);
+}
+
+void station_core_on_join_denied(station_core_t *s)
+{
+    if (s->joining < 0) return;
+    int j = s->joining;
+    s->joining = -1;
+    emit(s, STATION_EVT_JOIN_DENIED, j);
+}
+
+void station_core_on_talker(station_core_t *s, const char *name)
+{
+    const char *n = name ? name : "";
+    if (!strcmp(s->snap.talker_name, n)) return;
+    strncpy(s->snap.talker_name, n, sizeof s->snap.talker_name - 1);
+    emit(s, STATION_EVT_TALKER_CHANGED, 0);
+}
+
+// ---------------------------------------------------------------- commands
+
+static void set_field(station_config_t *c, const station_cmd_t *cmd)
+{
+    int i = cmd->index < STATION_BUTTONS ? cmd->index : 0;
+    switch (cmd->field) {
+    case STATION_FIELD_WIFI_SSID: strncpy(c->wifi_ssid, cmd->str, sizeof c->wifi_ssid - 1); break;
+    case STATION_FIELD_WIFI_PSK: strncpy(c->wifi_psk, cmd->str, sizeof c->wifi_psk - 1); break;
+    case STATION_FIELD_NAME: strncpy(c->name, cmd->str, sizeof c->name - 1); break;
+    case STATION_FIELD_HOST: strncpy(c->host, cmd->str, sizeof c->host - 1); break;
+    case STATION_FIELD_PORT: c->port = (uint16_t)cmd->arg; break;
+    case STATION_FIELD_CERT_FP: strncpy(c->cert_fp, cmd->str, sizeof c->cert_fp - 1); break;
+    case STATION_FIELD_BUTTON_LABEL: strncpy(c->buttons[i].label, cmd->str, sizeof c->buttons[i].label - 1); break;
+    case STATION_FIELD_BUTTON_CHANNEL: strncpy(c->buttons[i].channel, cmd->str, sizeof c->buttons[i].channel - 1); break;
+    case STATION_FIELD_BUTTON_COLOR: c->buttons[i].color = (uint8_t)cmd->arg; break;
+    case STATION_FIELD_BITRATE: c->bitrate = (uint32_t)cmd->arg; break;
+    case STATION_FIELD_VOLUME: c->volume = (uint8_t)cmd->arg; break;
+    case STATION_FIELD_SIDETONE: c->sidetone_db = (int8_t)cmd->arg; break;
+    }
+}
+
+static void save_config(station_core_t *s)
+{
+    const station_config_t *old = &s->snap.config, *new = &s->staged;
+    bool wifi_changed = strcmp(old->wifi_ssid, new->wifi_ssid) || strcmp(old->wifi_psk, new->wifi_psk);
+    bool server_changed = strcmp(old->host, new->host) || old->port != new->port ||
+                          strcmp(old->name, new->name) || strcmp(old->cert_fp, new->cert_fp);
+    bool channels_changed = false;
+    for (int i = 0; i < STATION_BUTTONS; i++)
+        if (strcmp(old->buttons[i].channel, new->buttons[i].channel)) channels_changed = true;
+
+    s->snap.config = *new;
+    s->ops.config_save(s->ops.ctx, &s->snap.config);
+    emit(s, STATION_EVT_CONFIG_CHANGED, 0);
+
+    if (wifi_changed) {
+        s->ops.server_disconnect(s->ops.ctx);
+        leave_session(s);
+        s->wifi_up = false;
+        s->snap.wifi_connected = false;
+        s->backoff_ms = STATION_BACKOFF_MIN_MS;
+        s->retry_pending = false;
+        start_connecting(s);
+    } else if (server_changed) {
+        s->ops.server_disconnect(s->ops.ctx);
+        leave_session(s);
+        s->retry_pending = false;
+        if (s->wifi_up) start_connecting(s);
+    } else if (channels_changed && s->snap.state == STATION_STATE_READY) {
+        s->ops.resolve_channels(s->ops.ctx, &s->snap.config);
+    }
+}
+
+void station_core_command(station_core_t *s, const station_cmd_t *cmd)
+{
+    int i = cmd->index < STATION_BUTTONS ? cmd->index : 0;
+    switch (cmd->kind) {
+    case STATION_CMD_SPLASH_DONE:
+        s->splash_done = true;
+        if (s->snap.state == STATION_STATE_UNCONFIGURED || s->snap.state == STATION_STATE_WIFI_FAILED)
+            emit(s, STATION_EVT_OPEN_CONFIG, 0);
+        break;
+
+    case STATION_CMD_BUTTON_DOWN:
+        s->held[i] = true;
+        if (s->snap.state != STATION_STATE_READY || !s->snap.button_available[i]) break;
+        if (s->snap.joined == i) { mic(s, true); break; }          // already there: transmit now
+        if (s->joining >= 0) break;                                  // one join at a time
+        s->joining = i;
+        s->grown[i] = false;
+        s->join_deadline = now(s) + STATION_JOIN_TIMEOUT_MS;
+        emit(s, STATION_EVT_JOINING, i);
+        s->ops.server_join(s->ops.ctx, s->snap.config.buttons[i].channel);
+        break;
+
+    case STATION_CMD_BUTTON_UP:
+        s->held[i] = false;
+        if (s->mic_on && s->snap.joined == i) mic(s, false);
+        break;
+
+    case STATION_CMD_GROW_DONE:
+        s->grown[i] = true;
+        if (s->snap.joined == i && s->held[i] && s->joining < 0) mic(s, true);
+        break;
+
+    case STATION_CMD_SET_FIELD:
+        set_field(&s->staged, cmd);
+        break;
+    case STATION_CMD_SAVE_CONFIG:
+        save_config(s);
+        break;
+    case STATION_CMD_DISCARD_CONFIG:
+        s->staged = s->snap.config;
+        break;
+    case STATION_CMD_WIFI_SCAN:
+        s->snap.scan_count = 0;
+        s->ops.wifi_scan(s->ops.ctx);
+        break;
+    case STATION_CMD_RECONNECT:
+        s->ops.server_disconnect(s->ops.ctx);
+        leave_session(s);
+        s->retry_pending = false;
+        start_connecting(s);
+        break;
+    }
+}
+
+void station_core_tick(station_core_t *s)
+{
+    uint32_t t = now(s);
+    if (s->retry_pending && (int32_t)(t - s->retry_at) >= 0) {
+        s->retry_pending = false;
+        start_connecting(s);
+    }
+    if (s->joining >= 0 && (int32_t)(t - s->join_deadline) >= 0) {
+        int j = s->joining;
+        s->joining = -1;
+        emit(s, STATION_EVT_JOIN_DENIED, j);
+    }
+}

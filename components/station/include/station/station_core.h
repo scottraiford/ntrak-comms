@@ -1,0 +1,52 @@
+#pragma once
+
+// The coordinator's logic, with every side effect behind a vtable so it runs
+// on the host under test. Owns the session state machine, the PTT gating
+// rule, the staged configuration and the published snapshot. One thread.
+// No ESP-IDF headers.
+
+#include <stdbool.h>
+#include <stdint.h>
+#include "contracts/station_msg.h"
+
+typedef struct {
+    void *ctx;
+    uint32_t (*now_ms)(void *ctx);
+    void (*wifi_connect)(void *ctx, const char *ssid, const char *psk);
+    void (*wifi_scan)(void *ctx);
+    void (*server_connect)(void *ctx, const station_config_t *cfg);     // TLS, Authenticate; ServerSync -> on_server_connected
+    void (*server_disconnect)(void *ctx);
+    void (*server_join)(void *ctx, const char *channel);                // confirmation -> on_self_channel
+    void (*resolve_channels)(void *ctx, const station_config_t *cfg);   // -> on_channels
+    void (*mic_enable)(void *ctx, bool on);
+    void (*config_save)(void *ctx, const station_config_t *cfg);
+    void (*publish)(void *ctx, const station_evt_t *ev, const station_snapshot_t *snap);
+} station_ops_t;
+
+typedef struct station_core station_core_t;
+
+#define STATION_JOIN_TIMEOUT_MS  5000
+#define STATION_BACKOFF_MIN_MS   1000
+#define STATION_BACKOFF_MAX_MS  30000
+
+// Starts the boot flow immediately: WiFi association begins during the
+// splash (docs/ui.md §2). `cfg` is the configuration loaded from NVS.
+station_core_t *station_core_create(const station_ops_t *ops, const station_config_t *cfg);
+void            station_core_destroy(station_core_t *s);
+
+void station_core_command(station_core_t *s, const station_cmd_t *cmd);
+void station_core_tick(station_core_t *s);          // backoff and join timeouts
+
+// Platform -> core.
+void station_core_on_wifi_up(station_core_t *s, const char *ip);
+void station_core_on_wifi_down(station_core_t *s, bool failed_to_associate);
+void station_core_on_scan(station_core_t *s, const station_scan_entry_t *e, int n);
+void station_core_on_server_connected(station_core_t *s);
+void station_core_on_server_lost(station_core_t *s, int error);
+void station_core_on_channels(station_core_t *s, const bool available[STATION_BUTTONS]);
+void station_core_on_self_channel(station_core_t *s, const char *channel);   // NULL = unknown
+void station_core_on_join_denied(station_core_t *s);
+void station_core_on_talker(station_core_t *s, const char *name);           // NULL = nobody
+
+const station_snapshot_t *station_core_snapshot(const station_core_t *s);
+bool                      station_core_mic_open(const station_core_t *s);
