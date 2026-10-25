@@ -171,7 +171,9 @@ shows both when they differ.
 
 A consequence of 20 ms frames: no stream fits under about **26 kbps** of limit, and a limit of
 20,000 (as the development server was set to on 2026-10-25) is below the floor. umurmur
-advertised it and relayed the 6 kbps stream regardless; the reference server would not. The
+advertised it and relayed the 6 kbps stream regardless; the reference server would not. **At 6 kbps
+the Mac station was confirmed intelligible by ear** (2026-10-25) - Opus drops to narrowband SILK at
+that rate, and speech survives it. The
 way to honour lower limits is longer packets - 40 ms halves the overhead - which is a pipeline
 and I2S frame-size change, not a clamp change.
 
