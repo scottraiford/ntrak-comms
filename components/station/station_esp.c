@@ -6,10 +6,10 @@
 
 #include "station/station.h"
 #include "station/station_core.h"
+#include "station/station_bridge.h"
 #include "station_nvs.h"
 #include "station_transport_esp.h"
 #include "station_udp_esp.h"
-#include "mumble/mumble.h"
 #include "audio/audio.h"
 
 #include "esp_event.h"
@@ -41,10 +41,10 @@ typedef struct {
 
 static contracts_t        *contracts;
 static station_core_t     *core;
-static mumble_client_t    *client;
+static station_bridge_t   *bridge;
 static mumble_transport_t *transport;
 static mumble_udp_t       *udp;
-static bool                client_up, mic_open;
+static bool                mic_open;
 static QueueHandle_t       plat_q;
 static station_scan_entry_t *scan_buf;
 static int                 scan_n;
@@ -52,7 +52,6 @@ static int                 wifi_attempts;
 static bool                wifi_had_ip;
 
 static uint32_t now_ms(void *ctx) { (void)ctx; return (uint32_t)(esp_timer_get_time() / 1000); }
-static uint32_t mumble_now_ms(void) { return now_ms(NULL); }
 
 // ---------------------------------------------------------------- WiFi
 
@@ -121,7 +120,7 @@ static esp_err_t wifi_init(void)
     return esp_wifi_start();
 }
 
-// ---------------------------------------------------------------- Mumble events (on the station task)
+// ---------------------------------------------------------------- Mumble (through the bridge)
 
 static void on_mumble_log(void *user, int level, const char *msg)
 {
@@ -134,39 +133,13 @@ static void on_mumble_log(void *user, int level, const char *msg)
     }
 }
 
-static void on_mumble_event(void *user, const mumble_event_t *ev)
+static void voice_rx(void *ctx, const audio_packet_t *pkt)
 {
-    (void)user;
-    switch (ev->kind) {
-    case MUMBLE_EVT_STATE:
-        if (ev->state.state == MUMBLE_READY) station_core_on_server_connected(core);
-        else if (ev->state.state == MUMBLE_DISCONNECTED) { client_up = false; station_core_on_server_lost(core, ev->state.error); }
-        break;
-    case MUMBLE_EVT_SELF_CHANNEL:
-        station_core_on_self_channel(core, mumble_channel_name(client, ev->self_channel.channel));
-        break;
-    case MUMBLE_EVT_PERMISSION_DENIED:
-        station_core_on_join_denied(core);
-        break;
-    case MUMBLE_EVT_UDP:
-        ESP_LOGI(TAG, "voice path: %s", ev->udp.up ? "UDP" : "TCP tunnel");
-        break;
-    case MUMBLE_EVT_CODEC:
-        if (!ev->codec.opus) ESP_LOGW(TAG, "server did not select Opus; voice unavailable");
-        break;
-    case MUMBLE_EVT_VOICE: {
-        audio_packet_t pkt = { .session = ev->voice.session, .sequence = (uint16_t)ev->voice.sequence,
-                               .len = (uint16_t)(ev->voice.len < AUDIO_MAX_ENCODED_BYTES ? ev->voice.len : AUDIO_MAX_ENCODED_BYTES),
-                               .last = ev->voice.last };
-        memcpy(pkt.data, ev->voice.data, pkt.len);
-        if (xRingbufferSend(contracts->rx_ring, &pkt, sizeof pkt, 0) != pdTRUE) ESP_LOGD(TAG, "rx ring full");
-        station_core_on_talker(core, ev->voice.last ? NULL : mumble_user_name(client, ev->voice.session));
-        break;
-    }
-    default:
-        break;
-    }
+    (void)ctx;
+    if (xRingbufferSend(contracts->rx_ring, pkt, sizeof *pkt, 0) != pdTRUE) ESP_LOGD(TAG, "rx ring full");
 }
+
+static uint32_t bridge_now_ms(void) { return now_ms(NULL); }
 
 // ---------------------------------------------------------------- core ops
 
@@ -185,47 +158,6 @@ static void op_wifi_connect(void *ctx, const char *ssid, const char *psk)
 }
 
 static void op_wifi_scan(void *ctx) { (void)ctx; esp_wifi_scan_start(NULL, false); }
-
-static void op_server_connect(void *ctx, const station_config_t *cfg)
-{
-    (void)ctx;
-    if (client) { mumble_client_destroy(client); client = NULL; }    // the configuration may have changed
-    mumble_config_t mc = {
-        .host = cfg->host, .port = cfg->port, .username = cfg->name,
-        .cert_sha256_hex = cfg->cert_fp[0] ? cfg->cert_fp : NULL,
-        .os = "esp32s3", .os_version = "ntrak-comms",
-        .now_ms = mumble_now_ms,
-        .on_event = on_mumble_event, .log = on_mumble_log, .log_level = 2,
-    };
-    int r = mumble_client_create(&client, &mc, transport, udp);      // ~13 KB: lands in PSRAM
-    if (r != MUMBLE_OK) { ESP_LOGE(TAG, "mumble client create: %d", r); station_core_on_server_lost(core, r); return; }
-    r = mumble_client_connect(client);
-    if (r != MUMBLE_OK) { station_core_on_server_lost(core, r); return; }
-    client_up = true;
-}
-
-static void op_server_disconnect(void *ctx)
-{
-    (void)ctx;
-    if (client) mumble_client_disconnect(client);
-    client_up = false;
-}
-
-static void op_server_join(void *ctx, const char *channel)
-{
-    (void)ctx;
-    int id = client ? mumble_find_channel(client, channel) : -1;
-    if (id < 0 || mumble_join_channel(client, (uint32_t)id) != MUMBLE_OK) station_core_on_join_denied(core);
-}
-
-static void op_resolve_channels(void *ctx, const station_config_t *cfg)
-{
-    (void)ctx;
-    bool avail[STATION_BUTTONS];
-    for (int i = 0; i < STATION_BUTTONS; i++)
-        avail[i] = client && cfg->buttons[i].channel[0] && mumble_find_channel(client, cfg->buttons[i].channel) >= 0;
-    station_core_on_channels(core, avail);
-}
 
 static void op_mic_enable(void *ctx, bool on) { (void)ctx; mic_open = on; audio_set_mic_muted(!on); }
 
@@ -247,10 +179,10 @@ static void op_publish(void *ctx, const station_evt_t *ev, const station_snapsho
     if (xQueueSend(contracts->evt_q, ev, 0) != pdTRUE) ESP_LOGW(TAG, "event queue full, dropped %d", ev->kind);
 }
 
-static const station_ops_t ops = {
+static station_ops_t ops = {
     .now_ms = now_ms, .wifi_connect = op_wifi_connect, .wifi_scan = op_wifi_scan,
-    .server_connect = op_server_connect, .server_disconnect = op_server_disconnect,
-    .server_join = op_server_join, .resolve_channels = op_resolve_channels,
+    .server_connect = station_bridge_server_connect, .server_disconnect = station_bridge_server_disconnect,
+    .server_join = station_bridge_server_join, .resolve_channels = station_bridge_resolve_channels,
     .mic_enable = op_mic_enable, .config_save = op_config_save, .publish = op_publish,
 };
 
@@ -262,8 +194,7 @@ static void bridge_tx(void)
     size_t sz;
     audio_packet_t *pkt;
     while ((pkt = xRingbufferReceive(contracts->tx_ring, &sz, 0)) != NULL) {
-        if (mic_open && client_up && station_core_snapshot(core)->state == STATION_STATE_READY)
-            mumble_send_voice(client, pkt->data, pkt->len, pkt->sequence, pkt->last);
+        station_bridge_send_voice(bridge, pkt);
         vRingbufferReturnItem(contracts->tx_ring, pkt);
     }
 }
@@ -278,12 +209,11 @@ static void station_task(void *arg)
         while (xQueueReceive(plat_q, &pe, 0) == pdTRUE) {
             switch (pe.kind) {
             case PLAT_WIFI_UP:   station_core_on_wifi_up(core, pe.ip); break;
-            case PLAT_WIFI_DOWN: client_up = false; station_core_on_wifi_down(core, pe.failed); break;
+            case PLAT_WIFI_DOWN: station_core_on_wifi_down(core, pe.failed); break;
             case PLAT_SCAN_DONE: station_core_on_scan(core, scan_buf, scan_n); break;
             }
         }
-        if (client_up) mumble_client_poll(client, 20);
-        else vTaskDelay(pdMS_TO_TICKS(20));
+        if (!station_bridge_poll(bridge, 20)) vTaskDelay(pdMS_TO_TICKS(20));
         bridge_tx();
         station_core_tick(core);
     }
@@ -317,8 +247,16 @@ esp_err_t station_init(contracts_t *c)
     udp = station_udp_esp_new();
     if (!transport || !udp) return ESP_ERR_NO_MEM;
 
+    // The core is created first (it calls no server op until WiFi is up), then the
+    // bridge that the server ops reach through ops.ctx.
+    station_bridge_io_t io = { .voice_rx = voice_rx, .now_ms = bridge_now_ms, .log = on_mumble_log, .log_level = 2 };
+    bridge = station_bridge_create(NULL, transport, udp, &io);
+    if (!bridge) return ESP_ERR_NO_MEM;
+    ops.ctx = bridge;
     core = station_core_create(&ops, &cfg);      // starts the boot flow: WiFi during the splash
-    return core ? ESP_OK : ESP_ERR_NO_MEM;
+    if (!core) return ESP_ERR_NO_MEM;
+    station_bridge_set_core(bridge, core);
+    return ESP_OK;
 }
 
 esp_err_t station_start(void)

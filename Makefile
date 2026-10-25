@@ -41,6 +41,7 @@ help:
 	@echo "  make host-test   build and run the mumble unit tests on this Mac"
 	@echo "  make host-cli    build build-host/mumble_cli (OpenSSL stands in for esp-tls)"
 	@echo "  make host-itest  relay 25 voice packets through MUMBLE_SERVER=$(MUMBLE_SERVER)"
+	@echo "  make host-voice  a talker and a listener station, real codec, through MUMBLE_SERVER"
 	@echo "  make ui-sim      run the UI in an SDL window (c: two-finger swipe, d: drop server, x: deny join)"
 	@echo "  make ui-shots    headless tour of every screen -> build-host/shots/*.png"
 	@echo "  make logo        regenerate the splash logo asset from assets/"
@@ -158,7 +159,7 @@ UI_SRCS        := components/ui/ui.c components/ui/ui_theme.c components/ui/ui_s
                   components/ui/ui_ptt.c components/ui/ui_config.c components/ui/gesture.c
 UI_CFLAGS      := -Icomponents/ui -Icomponents/ui/include
 
-.PHONY: host-test host-cli host-itest ui-sim ui-shots logo
+.PHONY: host-test host-cli host-itest host-voice ui-sim ui-shots logo
 
 host-test: $(MUMBLE_TESTS) $(UI_TESTS) $(STATION_TESTS) $(AUDIO_TESTS)
 	@for t in $^; do printf '%-26s ' "$$t"; $$t || exit 1; done
@@ -185,6 +186,30 @@ $(HOST_BUILD)/mumble_cli: components/mumble/host/mumble_cli.c components/mumble/
 	@$(HOST_CC) $(HOST_CFLAGS) $(MUMBLE_CFLAGS) -I$(OPENSSL_DIR)/include -o $@ $^ -L$(OPENSSL_DIR)/lib -lssl -lcrypto
 
 host-cli: $(HOST_BUILD)/mumble_cli
+
+# The whole station minus hardware: core + bridge + real Mumble client (TLS, UDP)
+# + audio pipeline with the vendored libopus, as talker and listener.
+STATION_CLI_SRCS := components/station/host/station_cli.c components/station/station_core.c \
+                    components/station/station_bridge.c components/audio/audio_pipeline.c \
+                    components/audio/codec_libopus.c components/mumble/host/transport_openssl.c \
+                    components/mumble/host/udp_posix.c $(MUMBLE_SRCS)
+$(HOST_BUILD)/station_cli: $(STATION_CLI_SRCS) $(OPUS_OBJS) | $(HOST_BUILD)
+	@test -n "$(OPENSSL_DIR)" || { echo "openssl@3 not found: brew install openssl@3"; exit 1; }
+	@$(HOST_CC) $(HOST_CFLAGS) $(MUMBLE_CFLAGS) -Icomponents/station/include -Icomponents/audio \
+	   -I$(OPUS_SRC_DIR)/include -I$(OPENSSL_DIR)/include -o $@ $(filter %.c,$^) $(OPUS_OBJS) \
+	   -L$(OPENSSL_DIR)/lib -lssl -lcrypto -lm
+
+# A listener joins a channel through its button; a talker joins the same way,
+# speaks two seconds of tone through the PTT gate; the listener decodes it.
+host-voice: $(HOST_BUILD)/station_cli
+	@$(HOST_BUILD)/station_cli $(MUMBLE_SERVER) -u ntrak-ear -b 1 --listen 9 > $(HOST_BUILD)/voice-listen.log 2>&1 & \
+	 pid=$$!; sleep 3; \
+	 $(HOST_BUILD)/station_cli $(MUMBLE_SERVER) -u ntrak-mouth -b 1 --talk 2 > $(HOST_BUILD)/voice-talk.log 2>&1 \
+	   || { echo "talker failed:"; cat $(HOST_BUILD)/voice-talk.log; kill $$pid 2>/dev/null; exit 1; }; \
+	 wait $$pid; \
+	 n=$$(grep -oE 'audible frames: [0-9]+' $(HOST_BUILD)/voice-listen.log | grep -oE '[0-9]+$$'); \
+	 if [ -n "$$n" ] && [ "$$n" -ge 80 ]; then echo "host-voice: $$n audible frames decoded by the listener (talker sent 2 s)"; \
+	 else echo "host-voice FAILED:"; cat $(HOST_BUILD)/voice-listen.log; cat $(HOST_BUILD)/voice-talk.log; exit 1; fi
 
 # Two clients in one channel on a real server: one sends 25 fake voice packets,
 # the other counts what the server relays - and that they arrived over UDP,

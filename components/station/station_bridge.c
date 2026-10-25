@@ -1,0 +1,118 @@
+#include "station/station_bridge.h"
+#include <stdlib.h>
+#include <string.h>
+
+struct station_bridge {
+    station_core_t            *core;
+    const mumble_transport_t  *tr;
+    const mumble_udp_t        *udp;
+    station_bridge_io_t        io;
+    mumble_client_t           *client;
+    bool                       up;
+};
+
+static void on_event(void *user, const mumble_event_t *ev)
+{
+    station_bridge_t *b = user;
+    switch (ev->kind) {
+    case MUMBLE_EVT_STATE:
+        if (ev->state.state == MUMBLE_READY) station_core_on_server_connected(b->core);
+        else if (ev->state.state == MUMBLE_DISCONNECTED) { b->up = false; station_core_on_server_lost(b->core, ev->state.error); }
+        break;
+    case MUMBLE_EVT_SELF_CHANNEL:
+        station_core_on_self_channel(b->core, mumble_channel_name(b->client, ev->self_channel.channel));
+        break;
+    case MUMBLE_EVT_PERMISSION_DENIED:
+        station_core_on_join_denied(b->core);
+        break;
+    case MUMBLE_EVT_VOICE: {
+        audio_packet_t pkt = { .session = ev->voice.session, .sequence = (uint16_t)ev->voice.sequence,
+                               .len = (uint16_t)(ev->voice.len < AUDIO_MAX_ENCODED_BYTES ? ev->voice.len : AUDIO_MAX_ENCODED_BYTES),
+                               .last = ev->voice.last };
+        memcpy(pkt.data, ev->voice.data, pkt.len);
+        if (b->io.voice_rx) b->io.voice_rx(b->io.ctx, &pkt);
+        station_core_on_talker(b->core, ev->voice.last ? NULL : mumble_user_name(b->client, ev->voice.session));
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+station_bridge_t *station_bridge_create(station_core_t *core, const mumble_transport_t *tr,
+                                        const mumble_udp_t *udp, const station_bridge_io_t *io)
+{
+    station_bridge_t *b = calloc(1, sizeof *b);
+    if (!b) return NULL;
+    b->core = core; b->tr = tr; b->udp = udp; b->io = *io;
+    return b;
+}
+
+void station_bridge_set_core(station_bridge_t *b, station_core_t *core) { b->core = core; }
+
+void station_bridge_destroy(station_bridge_t *b)
+{
+    if (!b) return;
+    if (b->client) mumble_client_destroy(b->client);
+    free(b);
+}
+
+void station_bridge_server_connect(void *ctx, const station_config_t *cfg)
+{
+    station_bridge_t *b = ctx;
+    if (b->client) { mumble_client_destroy(b->client); b->client = NULL; }   // the configuration may have changed
+    mumble_config_t mc = {
+        .host = cfg->host, .port = cfg->port, .username = cfg->name,
+        .cert_sha256_hex = cfg->cert_fp[0] ? cfg->cert_fp : NULL,
+        .os = "ntrak-comms", .os_version = "station",
+        .now_ms = b->io.now_ms, .on_event = on_event, .user = b,
+        .log = b->io.log, .log_level = b->io.log_level,
+    };
+    int r = mumble_client_create(&b->client, &mc, b->tr, b->udp);
+    if (r != MUMBLE_OK) { station_core_on_server_lost(b->core, r); return; }
+    r = mumble_client_connect(b->client);
+    if (r != MUMBLE_OK) { station_core_on_server_lost(b->core, r); return; }
+    b->up = true;
+}
+
+void station_bridge_server_disconnect(void *ctx)
+{
+    station_bridge_t *b = ctx;
+    if (b->client) mumble_client_disconnect(b->client);
+    b->up = false;
+}
+
+void station_bridge_server_join(void *ctx, const char *channel)
+{
+    station_bridge_t *b = ctx;
+    int id = b->client ? mumble_find_channel(b->client, channel) : -1;
+    if (id < 0 || mumble_join_channel(b->client, (uint32_t)id) != MUMBLE_OK) station_core_on_join_denied(b->core);
+}
+
+void station_bridge_resolve_channels(void *ctx, const station_config_t *cfg)
+{
+    station_bridge_t *b = ctx;
+    bool avail[STATION_BUTTONS];
+    for (int i = 0; i < STATION_BUTTONS; i++)
+        avail[i] = b->client && cfg->buttons[i].channel[0] && mumble_find_channel(b->client, cfg->buttons[i].channel) >= 0;
+    station_core_on_channels(b->core, avail);
+}
+
+bool station_bridge_poll(station_bridge_t *b, uint32_t timeout_ms)
+{
+    if (!b->up || !b->client) return false;
+    mumble_client_poll(b->client, timeout_ms);
+    return b->up;
+}
+
+bool station_bridge_connected(const station_bridge_t *b) { return b->up; }
+
+void station_bridge_send_voice(station_bridge_t *b, const audio_packet_t *pkt)
+{
+    if (!b->up || !b->client) return;
+    if (station_core_snapshot(b->core)->state != STATION_STATE_READY) return;
+    // The pipeline emits its terminator packet after the mic is muted; it must
+    // still go out, or the far end's decoder slot lingers until it times out.
+    if (!station_core_mic_open(b->core) && !pkt->last) return;
+    mumble_send_voice(b->client, pkt->data, pkt->len, pkt->sequence, pkt->last);
+}

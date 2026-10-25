@@ -124,6 +124,12 @@ that all 25 packets arrived **over UDP**, which proves the cipher interoperates 
 both directions. `test_crypt.c` carries the FIPS-197 vector, round trips at every length class,
 tag failures, replay, loss, lateness, the nonce wrap, and the mitigation's bit flip.
 
+**End to end** (`make host-voice`): two host stations - core, bridge, this client over TLS and
+UDP, the audio pipeline with the vendored libopus - join a channel through their buttons on the
+real server; the talker's two seconds of tone arrive at the listener as 101 audible decoded
+frames. The one bug it found before running: the pipeline's terminator packet is emitted after
+the mic is muted, and the bridge's gate had to learn to let that one packet through.
+
 Still not built: `VoiceTarget` (not needed under the join model), text messages out, positional
 audio.
 
