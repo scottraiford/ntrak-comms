@@ -57,6 +57,12 @@ static int button_for(const station_core_t *s, const char *path)
     return -1;
 }
 
+static void set_reason(station_core_t *s, const char *r)
+{
+    strncpy(s->snap.reason, r ? r : "", sizeof s->snap.reason - 1);
+    s->snap.reason[sizeof s->snap.reason - 1] = 0;
+}
+
 static void leave_session(station_core_t *s)
 {
     mic(s, false);
@@ -126,6 +132,8 @@ station_core_t *station_core_create(const station_ops_t *ops, const station_conf
 
 void station_core_destroy(station_core_t *s) { free(s); }
 
+void station_core_publish_status(station_core_t *s) { emit(s, STATION_EVT_STATUS, 0); }
+
 const station_snapshot_t *station_core_snapshot(const station_core_t *s) { return &s->snap; }
 bool station_core_mic_open(const station_core_t *s) { return s->mic_on; }
 
@@ -135,6 +143,7 @@ void station_core_on_wifi_up(station_core_t *s, const char *ip)
 {
     s->wifi_up = true;
     s->snap.wifi_connected = true;
+    set_reason(s, NULL);
     strncpy(s->snap.ip, ip ? ip : "", sizeof s->snap.ip - 1);
     if (s->snap.state == STATION_STATE_WIFI_CONNECTING || s->snap.state == STATION_STATE_WIFI_FAILED) {
         set_state(s, STATION_STATE_CONNECTING);
@@ -142,9 +151,10 @@ void station_core_on_wifi_up(station_core_t *s, const char *ip)
     }
 }
 
-void station_core_on_wifi_down(station_core_t *s, bool failed_to_associate)
+void station_core_on_wifi_down(station_core_t *s, bool failed_to_associate, const char *reason)
 {
     s->wifi_up = false;
+    set_reason(s, reason);
     s->snap.wifi_connected = false;
     s->snap.ip[0] = 0;
     leave_session(s);
@@ -169,6 +179,7 @@ void station_core_on_scan(station_core_t *s, const station_scan_entry_t *e, int 
 void station_core_on_server_connected(station_core_t *s)
 {
     s->ever_ready = true;
+    set_reason(s, NULL);
     s->backoff_ms = STATION_BACKOFF_MIN_MS;
     s->retry_pending = false;
     set_state(s, STATION_STATE_READY);
@@ -182,10 +193,11 @@ void station_core_on_server_bandwidth(station_core_t *s, uint32_t max_bandwidth)
     emit(s, STATION_EVT_CONFIG_CHANGED, 0);           // the Audio pane shows the limit
 }
 
-void station_core_on_server_lost(station_core_t *s, int error)
+void station_core_on_server_lost(station_core_t *s, int error, const char *reason)
 {
     leave_session(s);
     s->snap.last_error = error;
+    if (reason) set_reason(s, reason);
     if (s->snap.state == STATION_STATE_READY || s->snap.state == STATION_STATE_CONNECTING)
         schedule_retry(s);
 }

@@ -90,6 +90,7 @@ typedef enum {
     STATION_EVT_SCAN_RESULT,         // snapshot.scan refreshed
     STATION_EVT_CONFIG_CHANGED,      // snapshot.config refreshed (loaded or saved)
     STATION_EVT_CHANNEL_LIST,        // snapshot.channels refreshed from the server (live)
+    STATION_EVT_STATUS,              // periodic: snapshot.mem_* refreshed; nothing else changed
     STATION_EVT_ERROR,
 } station_evt_kind_t;
 
@@ -126,4 +127,7 @@ typedef struct {
     uint8_t  channel_count;                       // 0 while not connected
     station_channel_t channels[STATION_CHANNELS_MAX];
     int32_t  last_error;
+    char     reason[48];                          // why the last WiFi or server failure happened; empty when fine
+    uint32_t mem_internal_free;                   // bytes; 0 = unknown (filled by the platform at publish)
+    uint32_t mem_psram_free;
 } station_snapshot_t;

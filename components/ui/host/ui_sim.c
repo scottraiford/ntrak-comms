@@ -117,7 +117,7 @@ static void fs_tick(uint32_t now)
         fs.t_next = 0;
         switch (fs.snap.state) {
         case STATION_STATE_WIFI_CONNECTING:
-            fs.snap.wifi_connected = true; snprintf(fs.snap.ip, sizeof fs.snap.ip, "192.168.1.57");
+            fs.snap.wifi_connected = true; snprintf(fs.snap.ip, sizeof fs.snap.ip, "192.168.1.57"); fs.snap.reason[0] = 0;
             set_state(STATION_STATE_CONNECTING); fs.t_next = now + 900; break;
         case STATION_STATE_CONNECTING:
             for (int i = 0; i < STATION_BUTTONS; i++) fs.snap.button_available[i] = true;
@@ -155,6 +155,7 @@ static void fs_tick(uint32_t now)
 static void fs_drop_server(uint32_t now)
 {
     fs.snap.joined = -1; fs.snap.transmitting = false;
+    snprintf(fs.snap.reason, sizeof fs.snap.reason, "server unreachable");
     set_state(STATION_STATE_BACKOFF);
     fs.t_next = now + 3000;
 }
@@ -176,6 +177,7 @@ static void fs_init(bool configured)
         c->buttons[i].color = (uint8_t)(i * 2);
     }
     if (configured) { snprintf(c->wifi_ssid, 33, "NTRAK-Layout"); snprintf(c->wifi_psk, 64, "rails"); }
+    fs.snap.mem_internal_free = 203 * 1024; fs.snap.mem_psram_free = 7900 * 1024;   // plausible device figures
     fs.staged = *c;
 }
 
@@ -238,6 +240,15 @@ static void s_splash_early(void) { shot("splash-wipe-early"); }
 static void s_splash_mid(void)   { shot("splash-wipe-mid"); }
 static void s_config_root(void)  { shot("config-root"); }
 static void s_wifi(void)         { ui_config_debug_goto(1, 0); shot("config-wifi"); }
+// A wrong password, as the device glue would report it: the reason shows on both panes, then put things back.
+static void s_wifi_failed(void)
+{
+    fs.snap.state = STATION_STATE_WIFI_FAILED; snprintf(fs.snap.reason, sizeof fs.snap.reason, "wrong password");
+    ui_debug_close_config(); ui_open_config(); shot("config-root-wifi-failed");
+    ui_config_debug_goto(1, 0); shot("config-wifi-failed");
+    fs.snap.state = STATION_STATE_UNCONFIGURED; fs.snap.reason[0] = 0;
+    ui_debug_close_config(); ui_open_config(); ui_config_debug_goto(1, 0);
+}
 static void s_scan(void)         { station_cmd_t c = { .kind = STATION_CMD_WIFI_SCAN }; fs_send(NULL, &c); ui_config_debug_goto(2, 0); }
 static void s_scan_shot(void)    { shot("config-wifi-scan"); }
 static void s_keyboard(void)     { ui_config_debug_goto(7, STATION_FIELD_WIFI_PSK); shot("config-keyboard"); }
@@ -267,7 +278,7 @@ static void s_done(void)
     exit(0);
 }
 static const step_t tour[] = {
-    { 500, s_splash_early }, { 2600, s_splash_mid }, { 5300, s_config_root }, { 5500, s_wifi }, { 5700, s_scan },
+    { 500, s_splash_early }, { 2600, s_splash_mid }, { 5300, s_config_root }, { 5500, s_wifi }, { 5600, s_wifi_failed }, { 5700, s_scan },
     { 6800, s_scan_shot }, { 7000, s_keyboard }, { 7300, s_channels }, { 7500, s_channel }, { 7700, s_palette },
     { 7900, s_audio }, { 8000, s_sidetone }, { 8100, s_configure }, { 10800, s_ptt_idle }, { 11000, s_press1 }, { 11200, s_growing },
     { 11900, s_transmitting }, { 12300, s_joined_idle }, { 12500, s_press2 }, { 12700, s_switching }, { 13400, s_switched },

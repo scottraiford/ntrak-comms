@@ -178,6 +178,21 @@ speed is not a concern; internal RAM is. The grow animation is `flex_grow` 100 â
 property is a `uint8_t`, so the 2.41 ratio becomes integers). The naive character wrap is
 visible in the tour: a squeezed "Dispatch" renders as "Dispatc / h", as specified.
 
+**Failures say why.** The snapshot carries a short `reason` (48 bytes) set by whoever saw the
+failure: the device glue maps the WiFi driver's disconnect code to words ("wrong password",
+"network not found", "signal lost", "password too short" for a config the driver rejects),
+and the bridge maps the client's error to "server unreachable", "server certificate
+mismatch", "server stopped answering" or the server's own Reject text. The splash status line
+becomes "WiFi failed - wrong password" / "Reconnecting - server unreachable", the root pane's
+WiFi line and the WiFi pane's Status line show the WiFi reason, and the root pane's Status
+line shows the server reason once WiFi is up. A successful WiFi or server connection clears it.
+
+**The root pane shows memory**: "Memory: 203 KB + 7.7 MB PSRAM free" - free internal heap and
+free PSRAM, stamped by the device glue at every publish (`heap_caps_get_free_size`) and refreshed
+by a `STATION_EVT_STATUS` the station task emits every 5 s, so the figure moves while you watch
+it. On the Mac the line is the process's resident size. This is the "real heap number on first
+boot" the budget in `docs/protocol.md` is waiting for, readable without a serial cable.
+
 Not built: the device port is wired (`ui_port_esp.c`: esp_lcd flush, FT6336U polling through
 the gesture filter, the UI task) but `bsp_display_init` is still a stub, so on hardware
 `ui_start` returns `ESP_ERR_NOT_SUPPORTED` until bring-up lands.

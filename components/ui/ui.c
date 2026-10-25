@@ -6,6 +6,7 @@
 #include "ui_internal.h"
 #include "ui_theme.h"
 #include "gesture.h"
+#include <stdio.h>
 #include <string.h>
 
 #define SPLASH_MS 5000
@@ -47,9 +48,18 @@ static void show(screen_t s)
     }
 }
 
+// "WiFi failed - wrong password"; just the state when there is nothing to add.
+static const char *status_line(void)
+{
+    static char buf[96];
+    if (snap->reason[0]) snprintf(buf, sizeof buf, "%s - %s", ui_state_text(snap->state), snap->reason);
+    else snprintf(buf, sizeof buf, "%s", ui_state_text(snap->state));
+    return buf;
+}
+
 static void show_splash_status(void)
 {
-    ui_splash_set_status(ui_state_text(snap->state));
+    ui_splash_set_status(status_line());
     ui_splash_show_colored();
     show(SCR_SPLASH);
 }
@@ -116,7 +126,7 @@ void ui_apply(const station_evt_t *ev, const station_snapshot_t *s)
             if (splash_done && current != SCR_PTT) show(SCR_PTT);
         } else {
             if (current == SCR_PTT) show_splash_status();
-            else ui_splash_set_status(ui_state_text(snap->state));
+            else ui_splash_set_status(status_line());
         }
         break;
     case STATION_EVT_OPEN_CONFIG:
@@ -128,6 +138,9 @@ void ui_apply(const station_evt_t *ev, const station_snapshot_t *s)
     case STATION_EVT_TRANSMITTING: ui_ptt_transmitting(ev->arg != 0); break;
     case STATION_EVT_TALKER_CHANGED:
         if (current == SCR_PTT) ui_ptt_update();
+        break;
+    case STATION_EVT_STATUS:
+        if (in_config) ui_config_update(ev);
         break;
     case STATION_EVT_SCAN_RESULT:
     case STATION_EVT_CONFIG_CHANGED:

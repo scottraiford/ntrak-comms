@@ -334,13 +334,22 @@ static void render_info(void)
     switch (fr->pane) {
     case PANE_ROOT:
         if (s->wifi_connected) { snprintf(buf, sizeof buf, "Connected, %s", s->ip); info_line("WiFi: %s", buf); }
+        else if (s->reason[0] && !s->wifi_connected && (s->state == STATION_STATE_WIFI_FAILED || s->state == STATION_STATE_WIFI_CONNECTING || s->state == STATION_STATE_BACKOFF))
+             { snprintf(buf, sizeof buf, "not connected - %s", s->reason); info_line("WiFi: %s", buf); }
         else info_line("WiFi: %s", "not connected");
         info_line("Station: %s", s->config.name[0] ? s->config.name : "-");
-        info_line("Status: %s", ui_state_text(s->state));
+        if (s->reason[0] && s->wifi_connected) { snprintf(buf, sizeof buf, "%s - %s", ui_state_text(s->state), s->reason); info_line("Status: %s", buf); }
+        else info_line("Status: %s", ui_state_text(s->state));
+        if (s->mem_internal_free) {
+            if (s->mem_psram_free) snprintf(buf, sizeof buf, "%u KB + %u.%u MB PSRAM free", (unsigned)s->mem_internal_free / 1024, (unsigned)s->mem_psram_free >> 20, ((unsigned)s->mem_psram_free >> 10 & 1023) * 10 / 1024);
+            else snprintf(buf, sizeof buf, "%u KB resident", (unsigned)s->mem_internal_free / 1024);
+            info_line("Memory: %s", buf);
+        }
         break;
     case PANE_WIFI:
         info_line("SSID: %s", edit.wifi_ssid[0] ? edit.wifi_ssid : "-");
-        info_line("Status: %s", s->wifi_connected ? "connected" : "not connected");
+        if (!s->wifi_connected && s->reason[0]) { snprintf(buf, sizeof buf, "not connected - %s", s->reason); info_line("Status: %s", buf); }
+        else info_line("Status: %s", s->wifi_connected ? "connected" : "not connected");
         info_line("IP: %s", s->wifi_connected ? s->ip : "-");
         break;
     case PANE_WIFI_SCAN:
@@ -606,6 +615,7 @@ void ui_config_update(const station_evt_t *ev)
     if (fr->pane == PANE_KEYBOARD) return;
     if (ev->kind == STATION_EVT_SCAN_RESULT && fr->pane == PANE_WIFI_SCAN) { render_info(); render_list(); return; }
     if (ev->kind == STATION_EVT_CHANNEL_LIST && fr->pane == PANE_CHANNEL_LIST) { render_info(); render_list(); return; }
+    if (ev->kind == STATION_EVT_STATUS && fr->pane != PANE_ROOT) return;           // only the root pane shows memory
     render_info();
 }
 

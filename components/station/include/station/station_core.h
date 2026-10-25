@@ -46,16 +46,19 @@ void station_core_tick(station_core_t *s);          // backoff and join timeouts
 
 // Platform -> core.
 void station_core_on_wifi_up(station_core_t *s, const char *ip);
-void station_core_on_wifi_down(station_core_t *s, bool failed_to_associate);
+void station_core_on_wifi_down(station_core_t *s, bool failed_to_associate, const char *reason);   // reason may be NULL
 void station_core_on_scan(station_core_t *s, const station_scan_entry_t *e, int n);
 void station_core_on_server_connected(station_core_t *s);
 void station_core_on_server_bandwidth(station_core_t *s, uint32_t max_bandwidth);   // from ServerSync; 0 = no limit
-void station_core_on_server_lost(station_core_t *s, int error);
+void station_core_on_server_lost(station_core_t *s, int error, const char *reason);                 // reason may be NULL
 void station_core_on_channels(station_core_t *s, const bool available[STATION_BUTTONS]);
 void station_core_on_channel_list(station_core_t *s, const station_channel_t *ch, int n);   // the server's channels, live
 void station_core_on_self_channel(station_core_t *s, const char *path);      // the channel's path; NULL = unknown
 void station_core_on_join_denied(station_core_t *s);
 void station_core_on_talker(station_core_t *s, const char *name);           // NULL = nobody
+
+// The platform calls this periodically so the UI's memory figures stay fresh.
+void station_core_publish_status(station_core_t *s);
 
 const station_snapshot_t *station_core_snapshot(const station_core_t *s);
 bool                      station_core_mic_open(const station_core_t *s);

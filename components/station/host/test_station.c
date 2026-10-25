@@ -88,6 +88,7 @@ int main(void)
     CHECK(n_wifi_connect == 1 && !strcmp(last_ssid, "layout"));
     station_core_on_wifi_up(s, "10.0.0.7");
     CHECK(station_core_snapshot(s)->state == STATION_STATE_CONNECTING && n_srv_connect == 1);
+    CHECK(station_core_snapshot(s)->reason[0] == 0);              // cleared on success
     CHECK(station_core_snapshot(s)->wifi_connected && !strcmp(station_core_snapshot(s)->ip, "10.0.0.7"));
     station_core_on_server_connected(s);
     CHECK(station_core_snapshot(s)->state == STATION_STATE_READY && n_resolve == 1);
@@ -97,8 +98,9 @@ int main(void)
 
     // ---- boot, WiFi fails: config opens after the splash, whichever comes first ----
     reset_log(); c = configured(); s = station_core_create(&ops, &c);
-    station_core_on_wifi_down(s, true);
+    station_core_on_wifi_down(s, true, "wrong password");
     CHECK(station_core_snapshot(s)->state == STATION_STATE_WIFI_FAILED);
+    CHECK(!strcmp(station_core_snapshot(s)->reason, "wrong password"));   // the reason reaches the snapshot
     CHECK(count(STATION_EVT_OPEN_CONFIG) == 0);                 // splash still running
     cmd(s, STATION_CMD_SPLASH_DONE, 0);
     CHECK(count(STATION_EVT_OPEN_CONFIG) == 1);
@@ -106,7 +108,7 @@ int main(void)
     reset_log(); c = configured(); s = station_core_create(&ops, &c);
     cmd(s, STATION_CMD_SPLASH_DONE, 0);
     CHECK(count(STATION_EVT_OPEN_CONFIG) == 0);
-    station_core_on_wifi_down(s, true);
+    station_core_on_wifi_down(s, true, "wrong password");
     CHECK(count(STATION_EVT_OPEN_CONFIG) == 1);
     station_core_destroy(s);
 
@@ -171,23 +173,24 @@ int main(void)
     s = ready_station();
     cmd(s, STATION_CMD_BUTTON_DOWN, 0);
     CHECK(mic_state);
-    station_core_on_server_lost(s, -2);
+    station_core_on_server_lost(s, -2, "server unreachable");
     CHECK(!mic_state && station_core_snapshot(s)->state == STATION_STATE_BACKOFF && station_core_snapshot(s)->joined == -1);
+    CHECK(!strcmp(station_core_snapshot(s)->reason, "server unreachable"));
     station_core_tick(s); CHECK(n_srv_connect == 0);
     clock_ms += STATION_BACKOFF_MIN_MS; station_core_tick(s);
     CHECK(n_srv_connect == 1 && station_core_snapshot(s)->state == STATION_STATE_CONNECTING);
-    station_core_on_server_lost(s, -2);
+    station_core_on_server_lost(s, -2, "server unreachable");
     clock_ms += STATION_BACKOFF_MIN_MS; station_core_tick(s); CHECK(n_srv_connect == 1);   // doubled: not yet
     clock_ms += STATION_BACKOFF_MIN_MS; station_core_tick(s); CHECK(n_srv_connect == 2);
     station_core_on_server_connected(s);                                                  // success resets backoff
-    station_core_on_server_lost(s, -2);
+    station_core_on_server_lost(s, -2, "server unreachable");
     clock_ms += STATION_BACKOFF_MIN_MS; station_core_tick(s); CHECK(n_srv_connect == 3);
     station_core_destroy(s);
 
     // ---- WiFi drops after having been ready: backoff, not configuration ----
     s = ready_station();
     cmd(s, STATION_CMD_SPLASH_DONE, 0);
-    station_core_on_wifi_down(s, true);
+    station_core_on_wifi_down(s, true, "wrong password");
     CHECK(station_core_snapshot(s)->state == STATION_STATE_BACKOFF && count(STATION_EVT_OPEN_CONFIG) == 0);
     clock_ms += STATION_BACKOFF_MIN_MS; station_core_tick(s);
     CHECK(n_wifi_connect == 1);
@@ -252,7 +255,7 @@ int main(void)
     station_core_on_channel_list(s, ch, 3);
     CHECK(station_core_snapshot(s)->channel_count == 3 && !strcmp(station_core_snapshot(s)->channels[2].path, "Tower"));
     CHECK(count(STATION_EVT_CHANNEL_LIST) == 1 && n_resolve == 1);
-    station_core_on_server_lost(s, -2);
+    station_core_on_server_lost(s, -2, "server unreachable");
     CHECK(station_core_snapshot(s)->channel_count == 0 && count(STATION_EVT_CHANNEL_LIST) == 2);
     station_core_destroy(s);
 

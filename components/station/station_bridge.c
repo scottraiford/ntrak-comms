@@ -1,4 +1,5 @@
 #include "station/station_bridge.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -12,7 +13,20 @@ struct station_bridge {
     station_bridge_io_t        io;
     mumble_client_t           *client;
     bool                       up;
+    char                       reject_reason[48];   // the server's words, from the Reject before the disconnect
 };
+
+static const char *lost_reason(station_bridge_t *b, int error)
+{
+    switch (error) {
+    case MUMBLE_ERR_IO:       return "server unreachable";
+    case MUMBLE_ERR_CERT:     return "server certificate mismatch";
+    case MUMBLE_ERR_TIMEOUT:  return "server stopped answering";
+    case MUMBLE_ERR_REJECTED: return b->reject_reason[0] ? b->reject_reason : "server rejected the station";
+    case MUMBLE_OK:           return NULL;
+    default:                  return "connection failed";
+    }
+}
 
 static void push_channel_list(station_bridge_t *b)
 {
@@ -32,7 +46,10 @@ static void on_event(void *user, const mumble_event_t *ev)
     switch (ev->kind) {
     case MUMBLE_EVT_STATE:
         if (ev->state.state == MUMBLE_READY) { station_core_on_server_connected(b->core); push_channel_list(b); }
-        else if (ev->state.state == MUMBLE_DISCONNECTED) { b->up = false; station_core_on_server_lost(b->core, ev->state.error); }
+        else if (ev->state.state == MUMBLE_DISCONNECTED) { b->up = false; station_core_on_server_lost(b->core, ev->state.error, lost_reason(b, ev->state.error)); b->reject_reason[0] = 0; }
+        break;
+    case MUMBLE_EVT_REJECT:
+        snprintf(b->reject_reason, sizeof b->reject_reason, "rejected: %s", ev->reject.reason[0] ? ev->reject.reason : "by the server");
         break;
     case MUMBLE_EVT_SERVER_SYNC:
         station_core_on_server_bandwidth(b->core, ev->sync.max_bandwidth);
@@ -96,9 +113,9 @@ void station_bridge_server_connect(void *ctx, const station_config_t *cfg)
         .log = b->io.log, .log_level = b->io.log_level,
     };
     int r = mumble_client_create(&b->client, &mc, b->tr, b->udp);
-    if (r != MUMBLE_OK) { station_core_on_server_lost(b->core, r); return; }
+    if (r != MUMBLE_OK) { station_core_on_server_lost(b->core, r, lost_reason(b, r)); return; }
     r = mumble_client_connect(b->client);
-    if (r != MUMBLE_OK) { station_core_on_server_lost(b->core, r); return; }
+    if (r != MUMBLE_OK) { station_core_on_server_lost(b->core, r, lost_reason(b, r)); return; }
     b->up = true;
 }
 

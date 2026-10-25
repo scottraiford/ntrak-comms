@@ -26,6 +26,7 @@
 #include <errno.h>
 #include <ifaddrs.h>
 #include <mach-o/dyld.h>
+#include <mach/mach.h>
 #include <netinet/in.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -248,11 +249,21 @@ static void op_save(void *c, const station_config_t *cfg)
     csv_save(csv_path, station_id, cfg);
     a_volume = cfg->volume; a_sidetone = cfg->sidetone_db;
 }
+static uint32_t process_rss(void)
+{
+    struct mach_task_basic_info info;
+    mach_msg_type_number_t n = MACH_TASK_BASIC_INFO_COUNT;
+    if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, (task_info_t)&info, &n) != KERN_SUCCESS) return 0;
+    return (uint32_t)info.resident_size;
+}
+
 static void op_publish(void *c, const station_evt_t *ev, const station_snapshot_t *snap)
 {
     (void)c;
     pthread_mutex_lock(&snap_m);
     snap_shared = *snap;
+    snap_shared.mem_internal_free = process_rss();       // the Mac's nearest equivalent: resident size
+    snap_shared.mem_psram_free = 0;
     pthread_mutex_unlock(&snap_m);
     if (!mq_push(&evt_q, ev)) fprintf(stderr, "event queue full\n");
 }
@@ -265,8 +276,10 @@ static void *station_thread(void *arg)
     (void)arg;
     station_cmd_t cmd;
     audio_packet_t pkt;
+    uint32_t last_status = 0;
     for (;;) {
         while (mq_pop(&cmd_q, &cmd)) station_core_command(core, &cmd);
+        if (now_ms() - last_status >= 5000) { last_status = now_ms(); station_core_publish_status(core); }
         if (atomic_exchange(&a_wifi_pending, 0)) station_core_on_wifi_up(core, local_ip);
         if (atomic_exchange(&a_scan_pending, 0)) {
             station_scan_entry_t e[3] = { { "LayoutNet", true, -42 }, { "Clubhouse", true, -55 }, { "Guest", false, -61 } };

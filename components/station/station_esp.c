@@ -38,7 +38,24 @@ typedef struct {
     enum { PLAT_WIFI_UP, PLAT_WIFI_DOWN, PLAT_SCAN_DONE } kind;
     char ip[16];
     bool failed;
+    const char *reason;        // a string literal, or NULL
 } plat_evt_t;
+
+// The driver's reason code, in words a user can act on.
+static const char *wifi_reason_text(uint8_t reason)
+{
+    switch (reason) {
+    case WIFI_REASON_NO_AP_FOUND:            return "network not found";
+    case WIFI_REASON_AUTH_FAIL:
+    case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
+    case WIFI_REASON_HANDSHAKE_TIMEOUT:
+    case WIFI_REASON_AUTH_EXPIRE:            return "wrong password";
+    case WIFI_REASON_ASSOC_TOOMANY:          return "network full";
+    case WIFI_REASON_BEACON_TIMEOUT:         return "signal lost";
+    case WIFI_REASON_ASSOC_LEAVE:            return NULL;      // we left
+    default:                                 return "connection lost";
+    }
+}
 
 static contracts_t        *contracts;
 static station_core_t     *core;
@@ -72,12 +89,13 @@ static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *da
             esp_wifi_connect();
             return;
         }
+        wifi_event_sta_disconnected_t *d = data;
         if (!wifi_had_ip && wifi_attempts < WIFI_ASSOC_ATTEMPTS) {
             wifi_attempts++;
             esp_wifi_connect();
             return;
         }
-        plat_evt_t ev = { .kind = PLAT_WIFI_DOWN, .failed = !wifi_had_ip };
+        plat_evt_t ev = { .kind = PLAT_WIFI_DOWN, .failed = !wifi_had_ip, .reason = wifi_reason_text(d ? d->reason : 0) };
         post_plat(&ev);
     } else if (id == WIFI_EVENT_SCAN_DONE) {
         uint16_t n = STATION_SCAN_MAX;
@@ -165,7 +183,8 @@ static void op_wifi_connect(void *ctx, const char *ssid, const char *psk)
     esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &wc);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "WiFi configuration rejected: %s", esp_err_to_name(err));
-        plat_evt_t ev = { .kind = PLAT_WIFI_DOWN, .failed = true };
+        plat_evt_t ev = { .kind = PLAT_WIFI_DOWN, .failed = true,
+                          .reason = err == ESP_ERR_WIFI_PASSWORD ? "password too short" : "configuration rejected" };
         post_plat(&ev);
         return;
     }
@@ -175,7 +194,7 @@ static void op_wifi_connect(void *ctx, const char *ssid, const char *psk)
         esp_wifi_disconnect();
     } else if ((err = esp_wifi_connect()) != ESP_OK) {
         ESP_LOGW(TAG, "WiFi connect: %s", esp_err_to_name(err));
-        plat_evt_t ev = { .kind = PLAT_WIFI_DOWN, .failed = true };
+        plat_evt_t ev = { .kind = PLAT_WIFI_DOWN, .failed = true, .reason = "could not start connecting" };
         post_plat(&ev);
     }
 }
@@ -198,6 +217,8 @@ static void op_publish(void *ctx, const station_evt_t *ev, const station_snapsho
     (void)ctx;
     xSemaphoreTake(contracts->snapshot_mutex, portMAX_DELAY);
     memcpy(contracts->snapshot, snap, sizeof *snap);
+    contracts->snapshot->mem_internal_free = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    contracts->snapshot->mem_psram_free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
     xSemaphoreGive(contracts->snapshot_mutex);
     if (xQueueSend(contracts->evt_q, ev, 0) != pdTRUE) ESP_LOGW(TAG, "event queue full, dropped %d", ev->kind);
 }
@@ -228,18 +249,21 @@ static void station_task(void *arg)
     (void)arg;
     station_cmd_t cmd;
     plat_evt_t pe;
+    uint32_t last_status = 0;
     for (;;) {
         while (xQueueReceive(contracts->cmd_q, &cmd, 0) == pdTRUE) station_core_command(core, &cmd);
         while (xQueueReceive(plat_q, &pe, 0) == pdTRUE) {
             switch (pe.kind) {
             case PLAT_WIFI_UP:   station_core_on_wifi_up(core, pe.ip); break;
-            case PLAT_WIFI_DOWN: station_core_on_wifi_down(core, pe.failed); break;
+            case PLAT_WIFI_DOWN: station_core_on_wifi_down(core, pe.failed, pe.reason); break;
             case PLAT_SCAN_DONE: station_core_on_scan(core, scan_buf, scan_n); break;
             }
         }
         if (!station_bridge_poll(bridge, 20)) vTaskDelay(pdMS_TO_TICKS(20));
         bridge_tx();
         station_core_tick(core);
+        uint32_t t = now_ms(NULL);
+        if (t - last_status >= 5000) { last_status = t; station_core_publish_status(core); }   // memory figures for the UI
     }
 }
 
