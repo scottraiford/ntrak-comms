@@ -121,6 +121,8 @@ typedef struct {
     bool     headset_present;
     uint8_t  scan_count;
     station_scan_entry_t scan[STATION_SCAN_MAX];
+    uint32_t max_bandwidth;                       // the server's limit, bits/s incl. overhead; 0 = unknown
+    uint32_t effective_bitrate;                   // what the encoder is actually set to
     uint8_t  channel_count;                       // 0 while not connected
     station_channel_t channels[STATION_CHANNELS_MAX];
     int32_t  last_error;

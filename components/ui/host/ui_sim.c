@@ -139,6 +139,7 @@ static void fs_tick(uint32_t now)
             { static const char *paths[] = { "/", "Lobby", "Lobby/Red team", "Lobby/Blue team", "Tower" };
               fs.snap.channel_count = 5;
               for (int i = 0; i < 5; i++) snprintf(fs.snap.channels[i].path, sizeof fs.snap.channels[i].path, "%s", paths[i]); }
+            fs.snap.max_bandwidth = 40000; fs.snap.effective_bitrate = 20400;     // a limited server
             set_state(STATION_STATE_READY);
             emit(STATION_EVT_CHANNEL_LIST, 5); break;
         case STATION_STATE_BACKOFF:
@@ -268,6 +269,7 @@ static void s_joined_idle(void)  { shot("ptt-joined-idle"); }
 static void s_press2(void)       { station_cmd_t c = { .kind = STATION_CMD_BUTTON_DOWN, .index = 2 }; fs_send(NULL, &c); }
 static void s_switching(void)    { shot("ptt-switch-rows-growing"); }
 static void s_switched(void)     { shot("ptt-switch-rows-transmitting"); station_cmd_t u = { .kind = STATION_CMD_BUTTON_UP, .index = 2 }; fs_send(NULL, &u); }
+static void s_audio_limited(void) { ui_open_config(); ui_config_debug_goto(6, 0); shot("config-audio-limited"); ui_debug_close_config(); }
 static void s_chanlist(void)     { ui_open_config(); ui_config_debug_goto(3, 0); ui_config_debug_goto(4, 2); ui_config_debug_goto(9, 2); shot("config-channel-list"); ui_debug_close_config(); }
 static void s_deny(void)         { fs.deny_next = true; station_cmd_t c = { .kind = STATION_CMD_BUTTON_DOWN, .index = 3 }; fs_send(NULL, &c); station_cmd_t u = { .kind = STATION_CMD_BUTTON_UP, .index = 3 }; fs_send(NULL, &u); }
 static void s_denied(void)       { shot("ptt-denied"); fs_drop_server(now_ms()); }
@@ -283,7 +285,7 @@ static const step_t tour[] = {
     { 6800, s_scan_shot }, { 7000, s_keyboard }, { 7300, s_channels }, { 7500, s_channel }, { 7700, s_palette },
     { 7900, s_audio }, { 8000, s_sidetone }, { 8100, s_configure }, { 10800, s_ptt_idle }, { 11000, s_press1 }, { 11200, s_growing },
     { 11900, s_transmitting }, { 12300, s_joined_idle }, { 12500, s_press2 }, { 12700, s_switching }, { 13400, s_switched },
-    { 13600, s_chanlist }, { 13800, s_deny }, { 14200, s_denied }, { 14600, s_reconnecting }, { 14900, s_done },
+    { 13600, s_chanlist }, { 13750, s_audio_limited }, { 13900, s_deny }, { 14200, s_denied }, { 14600, s_reconnecting }, { 14900, s_done },
 };
 
 // ---------------------------------------------------------------- main

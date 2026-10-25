@@ -227,11 +227,12 @@ static uint32_t op_now(void *c) { (void)c; return now_ms(); }
 static void op_wifi_connect(void *c, const char *s, const char *p) { (void)c; (void)s; (void)p; a_wifi_pending = 1; }
 static void op_wifi_scan(void *c) { (void)c; a_scan_pending = 1; }
 static void op_mic(void *c, bool on) { (void)c; a_mic_muted = !on; }
+static void op_bitrate(void *c, uint32_t b) { (void)c; a_bitrate = (int)b; fprintf(stderr, "encoder bitrate %u bps\n", (unsigned)b); }
 static void op_save(void *c, const station_config_t *cfg)
 {
     (void)c;
     csv_save(csv_path, station_id, cfg);
-    a_volume = cfg->volume; a_sidetone = cfg->sidetone_db; a_bitrate = (int)cfg->bitrate;
+    a_volume = cfg->volume; a_sidetone = cfg->sidetone_db;
 }
 static void op_publish(void *c, const station_evt_t *ev, const station_snapshot_t *snap)
 {
@@ -402,7 +403,7 @@ int main(int argc, char **argv)
         .ctx = bridge, .now_ms = op_now, .wifi_connect = op_wifi_connect, .wifi_scan = op_wifi_scan,
         .server_connect = station_bridge_server_connect, .server_disconnect = station_bridge_server_disconnect,
         .server_join = station_bridge_server_join, .resolve_channels = station_bridge_resolve_channels,
-        .mic_enable = op_mic, .config_save = op_save, .publish = op_publish,
+        .mic_enable = op_mic, .set_bitrate = op_bitrate, .config_save = op_save, .publish = op_publish,
     };
     core = station_core_create(&ops, &cfg);                 // publishes BOOT/WIFI_CONNECTING into evt_q
     station_bridge_set_core(bridge, core);

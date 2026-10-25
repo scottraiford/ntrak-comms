@@ -160,12 +160,12 @@ static void op_wifi_connect(void *ctx, const char *ssid, const char *psk)
 static void op_wifi_scan(void *ctx) { (void)ctx; esp_wifi_scan_start(NULL, false); }
 
 static void op_mic_enable(void *ctx, bool on) { (void)ctx; mic_open = on; audio_set_mic_muted(!on); }
+static void op_set_bitrate(void *ctx, uint32_t b) { (void)ctx; audio_set_bitrate(b); ESP_LOGI(TAG, "encoder bitrate %u bps", (unsigned)b); }
 
 static void apply_audio_settings(const station_config_t *cfg)
 {
     audio_set_volume(cfg->volume);
     audio_set_sidetone_db(cfg->sidetone_db);
-    audio_set_bitrate(cfg->bitrate);
 }
 
 static void op_config_save(void *ctx, const station_config_t *cfg) { (void)ctx; station_nvs_save(cfg); apply_audio_settings(cfg); }
@@ -183,7 +183,7 @@ static station_ops_t ops = {
     .now_ms = now_ms, .wifi_connect = op_wifi_connect, .wifi_scan = op_wifi_scan,
     .server_connect = station_bridge_server_connect, .server_disconnect = station_bridge_server_disconnect,
     .server_join = station_bridge_server_join, .resolve_channels = station_bridge_resolve_channels,
-    .mic_enable = op_mic_enable, .config_save = op_config_save, .publish = op_publish,
+    .mic_enable = op_mic_enable, .set_bitrate = op_set_bitrate, .config_save = op_config_save, .publish = op_publish,
 };
 
 // ---------------------------------------------------------------- the task

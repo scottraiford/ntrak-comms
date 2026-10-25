@@ -51,6 +51,7 @@ static int  n_joining, n_denied, n_tx_on;
 static void op_wifi_connect(void *c, const char *ssid, const char *psk) { (void)c; (void)ssid; (void)psk; wifi_pending = true; }
 static void op_wifi_scan(void *c) { (void)c; }
 static void op_mic(void *c, bool on) { (void)c; mic_open = on; audio_pipeline_set_mic_muted(pipe_, !on); }
+static void op_bitrate(void *c, uint32_t b) { (void)c; audio_pipeline_set_bitrate(pipe_, (int)b); printf("[station] encoder bitrate %u bps\n", (unsigned)b); }
 static void op_save(void *c, const station_config_t *cfg) { (void)c; (void)cfg; }
 static void op_publish(void *c, const station_evt_t *ev, const station_snapshot_t *snap)
 {
@@ -101,7 +102,7 @@ int main(int argc, char **argv)
     mumble_transport_t *tr = transport_openssl_new();
     mumble_udp_t *udp = use_udp ? udp_posix_new() : NULL;
 
-    station_config_t cfg = { .port = 64738, .bitrate = 32000, .volume = 100, .sidetone_db = -60 };
+    station_config_t cfg = { .port = 64738, .bitrate = 64000, .volume = 100, .sidetone_db = -60 };   // above most limits: the clamp is exercised
     strcpy(cfg.wifi_ssid, "host");
     snprintf(cfg.host, sizeof cfg.host, "%s", host);
     snprintf(cfg.name, sizeof cfg.name, "%s", user);
@@ -114,7 +115,7 @@ int main(int argc, char **argv)
         .ctx = bridge, .now_ms = ops_now, .wifi_connect = op_wifi_connect, .wifi_scan = op_wifi_scan,
         .server_connect = station_bridge_server_connect, .server_disconnect = station_bridge_server_disconnect,
         .server_join = station_bridge_server_join, .resolve_channels = station_bridge_resolve_channels,
-        .mic_enable = op_mic, .config_save = op_save, .publish = op_publish,
+        .mic_enable = op_mic, .set_bitrate = op_bitrate, .config_save = op_save, .publish = op_publish,
     };
     core = station_core_create(&ops, &cfg);
     station_bridge_set_core(bridge, core);

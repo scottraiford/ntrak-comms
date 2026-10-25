@@ -66,6 +66,24 @@ static void leave_session(station_core_t *s)
     if (s->snap.channel_count) { s->snap.channel_count = 0; emit(s, STATION_EVT_CHANNEL_LIST, 0); }
 }
 
+// The encoder bitrate the server will accept: the configured one, capped so the
+// packets with their overhead stay under max_bandwidth. Applied whenever
+// either side of that changes.
+static void apply_bitrate(station_core_t *s)
+{
+    uint32_t b = s->snap.config.bitrate;
+    if (s->snap.max_bandwidth) {
+        uint32_t room = s->snap.max_bandwidth > STATION_PACKET_OVERHEAD_BPS + STATION_BITRATE_MIN
+                      ? s->snap.max_bandwidth - STATION_PACKET_OVERHEAD_BPS : STATION_BITRATE_MIN;
+        if (b > room) b = room;
+    }
+    if (b < STATION_BITRATE_MIN) b = STATION_BITRATE_MIN;
+    if (b != s->snap.effective_bitrate) {
+        s->snap.effective_bitrate = b;
+        if (s->ops.set_bitrate) s->ops.set_bitrate(s->ops.ctx, b);
+    }
+}
+
 static void start_connecting(station_core_t *s)
 {
     if (!s->snap.config.wifi_ssid[0]) { set_state(s, STATION_STATE_UNCONFIGURED); return; }
@@ -100,6 +118,7 @@ station_core_t *station_core_create(const station_ops_t *ops, const station_conf
     s->joining = -1;
     s->backoff_ms = STATION_BACKOFF_MIN_MS;
     s->snap.state = STATION_STATE_BOOT;
+    apply_bitrate(s);
     start_connecting(s);
     return s;
 }
@@ -153,6 +172,13 @@ void station_core_on_server_connected(station_core_t *s)
     s->retry_pending = false;
     set_state(s, STATION_STATE_READY);
     s->ops.resolve_channels(s->ops.ctx, &s->snap.config);
+}
+
+void station_core_on_server_bandwidth(station_core_t *s, uint32_t max_bandwidth)
+{
+    s->snap.max_bandwidth = max_bandwidth;
+    apply_bitrate(s);
+    emit(s, STATION_EVT_CONFIG_CHANGED, 0);           // the Audio pane shows the limit
 }
 
 void station_core_on_server_lost(station_core_t *s, int error)
@@ -245,6 +271,7 @@ static void save_config(station_core_t *s)
 
     s->snap.config = *new;
     s->ops.config_save(s->ops.ctx, &s->snap.config);
+    apply_bitrate(s);
     emit(s, STATION_EVT_CONFIG_CHANGED, 0);
 
     if (wifi_changed) {

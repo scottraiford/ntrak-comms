@@ -158,6 +158,23 @@ client with no crypto code. Add UDP later.
 Expect ~80-150 ms mouth-to-ear on the LAN with 20 ms frames and a 60-120 ms adaptive jitter
 buffer holding *encoded* packets (a few hundred bytes each), not PCM.
 
+## The server's bandwidth limit
+
+`ServerSync.max_bandwidth` is the most a client may send in bits per second **including packet
+overhead**, and the reference server drops packets from clients that exceed it. The overhead
+per voice packet is IP 20 + UDP 8 + OCB2 4 + type 1 + sequence 2 + length 2 = 37 bytes, or 49
+when voice rides the TCP tunnel; at 50 packets/s (20 ms frames) that is 14.8 or 19.6 kbps.
+`station_core` owns the decision: on every sync and every save it sets the encoder to
+`min(configured, max_bandwidth - 19,600)`, floored at 6 kbps, using the tunnel figure so a
+fallback to TCP never pushes the station over. The configured value is kept; the Audio pane
+shows both when they differ.
+
+A consequence of 20 ms frames: no stream fits under about **26 kbps** of limit, and a limit of
+20,000 (as the development server was set to on 2026-10-25) is below the floor. umurmur
+advertised it and relayed the 6 kbps stream regardless; the reference server would not. The
+way to honour lower limits is longer packets - 40 ms halves the overhead - which is a pipeline
+and I2S frame-size change, not a clamp change.
+
 ## Four buttons: join on first press, then transmit
 
 Decided 2026-10-25 (`docs/ui.md` §4). A station **hears only the channel it has joined**, and

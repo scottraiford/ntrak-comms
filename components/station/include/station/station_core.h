@@ -19,6 +19,7 @@ typedef struct {
     void (*server_join)(void *ctx, const char *channel);                // confirmation -> on_self_channel
     void (*resolve_channels)(void *ctx, const station_config_t *cfg);   // -> on_channels
     void (*mic_enable)(void *ctx, bool on);
+    void (*set_bitrate)(void *ctx, uint32_t bitrate);                  // the encoder's bitrate, after the server's limit
     void (*config_save)(void *ctx, const station_config_t *cfg);
     void (*publish)(void *ctx, const station_evt_t *ev, const station_snapshot_t *snap);
 } station_ops_t;
@@ -28,6 +29,10 @@ typedef struct station_core station_core_t;
 #define STATION_JOIN_TIMEOUT_MS  5000
 #define STATION_BACKOFF_MIN_MS   1000
 #define STATION_BACKOFF_MAX_MS  30000
+// Mumble's max_bandwidth counts packet overhead: IP 20 + UDP 8 + OCB2 4 + type 1 +
+// sequence 2 + length 2 = 37 bytes, 49 over the TCP tunnel, at 50 packets/s.
+#define STATION_PACKET_OVERHEAD_BPS (49 * 8 * 50)
+#define STATION_BITRATE_MIN  6000
 
 // Starts the boot flow immediately: WiFi association begins during the
 // splash (docs/ui.md §2). `cfg` is the configuration loaded from NVS.
@@ -42,6 +47,7 @@ void station_core_on_wifi_up(station_core_t *s, const char *ip);
 void station_core_on_wifi_down(station_core_t *s, bool failed_to_associate);
 void station_core_on_scan(station_core_t *s, const station_scan_entry_t *e, int n);
 void station_core_on_server_connected(station_core_t *s);
+void station_core_on_server_bandwidth(station_core_t *s, uint32_t max_bandwidth);   // from ServerSync; 0 = no limit
 void station_core_on_server_lost(station_core_t *s, int error);
 void station_core_on_channels(station_core_t *s, const bool available[STATION_BUTTONS]);
 void station_core_on_channel_list(station_core_t *s, const station_channel_t *ch, int n);   // the server's channels, live

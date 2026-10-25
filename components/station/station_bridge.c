@@ -31,6 +31,9 @@ static void on_event(void *user, const mumble_event_t *ev)
         if (ev->state.state == MUMBLE_READY) { station_core_on_server_connected(b->core); push_channel_list(b); }
         else if (ev->state.state == MUMBLE_DISCONNECTED) { b->up = false; station_core_on_server_lost(b->core, ev->state.error); }
         break;
+    case MUMBLE_EVT_SERVER_SYNC:
+        station_core_on_server_bandwidth(b->core, ev->sync.max_bandwidth);
+        break;
     case MUMBLE_EVT_SELF_CHANNEL: {
         char path[64];
         station_core_on_self_channel(b->core, mumble_channel_path(b->client, ev->self_channel.channel, path, sizeof path) ? path : NULL);

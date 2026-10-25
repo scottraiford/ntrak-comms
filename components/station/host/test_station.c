@@ -19,6 +19,8 @@ static void m_srv_disconnect(void *c) { (void)c; n_srv_disconnect++; }
 static void m_join(void *c, const char *ch) { (void)c; n_join++; strncpy(last_join, ch, 31); }
 static void m_resolve(void *c, const station_config_t *cfg) { (void)c; (void)cfg; n_resolve++; }
 static void m_mic(void *c, bool on) { (void)c; mic_state = on; n_mic_calls++; }
+static uint32_t last_bitrate; static int n_bitrate;
+static void m_bitrate(void *c, uint32_t b) { (void)c; last_bitrate = b; n_bitrate++; }
 static void m_save(void *c, const station_config_t *cfg) { (void)c; (void)cfg; n_save++; }
 
 #define MAX_EV 128
@@ -26,17 +28,17 @@ static station_evt_t evs[MAX_EV]; static int ev_n;
 static void m_publish(void *c, const station_evt_t *ev, const station_snapshot_t *snap) { (void)c; (void)snap; CHECK(ev_n < MAX_EV); evs[ev_n++] = *ev; }
 static int count(station_evt_kind_t k) { int n = 0; for (int i = 0; i < ev_n; i++) if (evs[i].kind == k) n++; return n; }
 static const station_evt_t *last(station_evt_kind_t k) { for (int i = ev_n - 1; i >= 0; i--) if (evs[i].kind == k) return &evs[i]; return NULL; }
-static void reset_log(void) { ev_n = 0; n_wifi_connect = n_scan = n_srv_connect = n_srv_disconnect = n_join = n_resolve = n_save = n_mic_calls = 0; mic_state = false; }
+static void reset_log(void) { ev_n = 0; n_bitrate = 0; last_bitrate = 0; n_wifi_connect = n_scan = n_srv_connect = n_srv_disconnect = n_join = n_resolve = n_save = n_mic_calls = 0; mic_state = false; }
 
 static const station_ops_t ops = {
     .now_ms = now_ms, .wifi_connect = m_wifi_connect, .wifi_scan = m_scan, .server_connect = m_srv_connect,
     .server_disconnect = m_srv_disconnect, .server_join = m_join, .resolve_channels = m_resolve,
-    .mic_enable = m_mic, .config_save = m_save, .publish = m_publish,
+    .mic_enable = m_mic, .set_bitrate = m_bitrate, .config_save = m_save, .publish = m_publish,
 };
 
 static station_config_t configured(void)
 {
-    station_config_t c = { .port = 64738 };
+    station_config_t c = { .port = 64738, .bitrate = 32000 };
     strcpy(c.wifi_ssid, "layout"); strcpy(c.wifi_psk, "rails"); strcpy(c.host, "10.0.0.1"); strcpy(c.name, "tower");
     const char *ch[] = { "Lobby", "Red team", "Blue team", "Missing" };
     for (int i = 0; i < STATION_BUTTONS; i++) strcpy(c.buttons[i].channel, ch[i]);
@@ -252,6 +254,24 @@ int main(void)
     CHECK(count(STATION_EVT_CHANNEL_LIST) == 1 && n_resolve == 1);
     station_core_on_server_lost(s, -2);
     CHECK(station_core_snapshot(s)->channel_count == 0 && count(STATION_EVT_CHANNEL_LIST) == 2);
+    station_core_destroy(s);
+
+    // ---- the server's bandwidth limit caps the encoder; the configured value is kept ----
+    reset_log(); c = configured(); s = station_core_create(&ops, &c);
+    CHECK(n_bitrate == 1 && last_bitrate == 32000);                    // configured, no server yet
+    station_core_on_server_bandwidth(s, 72000);                         // a stock server: 72000 - 19600 = 52400 > 32000
+    CHECK(n_bitrate == 1 && station_core_snapshot(s)->effective_bitrate == 32000);
+    station_core_on_server_bandwidth(s, 40000);                         // 40000 - 19600 = 20400 < 32000: capped
+    CHECK(n_bitrate == 2 && last_bitrate == 20400 && station_core_snapshot(s)->config.bitrate == 32000);
+    station_core_on_server_bandwidth(s, 10000);                         // absurdly low: the floor
+    CHECK(last_bitrate == STATION_BITRATE_MIN);
+    station_core_on_server_bandwidth(s, 0);                             // no limit: back to configured
+    CHECK(last_bitrate == 32000);
+    station_core_on_server_bandwidth(s, 40000);
+    f = (station_cmd_t){ .kind = STATION_CMD_SET_FIELD, .field = STATION_FIELD_BITRATE, .arg = 16000 };
+    station_core_command(s, &f);
+    cmd(s, STATION_CMD_SAVE_CONFIG, 0);                                 // a save below the cap applies as configured
+    CHECK(last_bitrate == 16000);
     station_core_destroy(s);
 
     // ---- scan ----

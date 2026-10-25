@@ -130,7 +130,8 @@ anywhere in the tree, so a flat server works without paths. Up to 16 channels ar
 
 ### Audio configuration
 
-The **station name**; the Mumble **server address, port and certificate**; **bitrate**; **volume**;
+The **station name**; the Mumble **server address, port and certificate**; **bitrate** (the pane's
+information area shows the server's limit when it caps the configured value); **volume**;
 **sidetone** (Off / Low -18 dB / Medium -12 dB / High -6 dB, chosen from a list); and any other
 parameter the Mumble client exposes.
 

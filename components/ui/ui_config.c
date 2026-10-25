@@ -403,7 +403,10 @@ static void render_info(void)
         snprintf(buf, sizeof buf, "%s:%u", edit.host[0] ? edit.host : "-", edit.port);
         info_line("Server: %s", buf);
         info_line("Name: %s", edit.name[0] ? edit.name : "-");
-        info_line("Status: %s", ui_state_text(s->state));
+        if (s->max_bandwidth && s->effective_bitrate < s->config.bitrate)
+            snprintf(buf, sizeof buf, "%u kbps (server limit: using %u)", (unsigned)s->config.bitrate / 1000, (unsigned)s->effective_bitrate / 1000);
+        else snprintf(buf, sizeof buf, "%u kbps", (unsigned)(s->effective_bitrate ? s->effective_bitrate : s->config.bitrate) / 1000);
+        info_line("Bitrate: %s", buf);
         break;
     }
 }
