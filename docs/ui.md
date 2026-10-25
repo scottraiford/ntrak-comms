@@ -52,8 +52,11 @@ including while reconnecting, which is how a bad WiFi setting gets fixed.
 
 ## 3. Splash
 
-A scaled-down render of the Orlando NTrak logo:
-`https://orlandontrak.com/wp-content/uploads/2023/07/Orlando-NTrak-Logo-New.png`
+A scaled-down render of the Orlando NTrak logo, `assets/orlando-ntrak-logo.png` (fetched
+2026-10-25 from `https://orlandontrak.com/wp-content/uploads/2023/07/Orlando-NTrak-Logo-New.png`).
+3600x2400 RGBA, 38% opaque - the rest is transparent and composites onto the dark background.
+Its palette is four colors: yellow-orange **`#FFBA20`**, red **`#FF0000`**, black, white. The
+theme's `#FAD97A` is a paler relative of that yellow.
 
 The logo is **reduced in size** to leave room for a **status line at the bottom**: "Booting",
 "Reconnecting", or another informative line. One layout serves boot and every later not-READY

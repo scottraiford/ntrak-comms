@@ -9,6 +9,28 @@ Mumble will send **48 kHz fullband**, but the decoder can be created at a lower 
 resamples internally, so the decode side is cheap. Encoding at a lower rate is equally fine; the
 other end just hears narrower audio.
 
+## The server
+
+Probed 2026-10-25 from the development network. **umurmur 0.2.20**, protocol **1.2.4**, Linux
+on MIPS (a router), port 64738. TLS 1.3 negotiates. `CodecVersion.opus = true`. Welcome text
+"Orlando N-Trak voice chat"; `ServerConfig.message_length = 512`. Channel tree: Root (0) → a
+default channel (1) → `Red team` (2), `Blue team` (3). Self-signed certificate, SHA-256
+`d4c1785d558e0571a37d5784c18a40a79d749d9b8cb1b0a2db88c2cf2fd65779`.
+
+Two things the capture taught that the spec does not say:
+
+- **`ChannelState` and `UserState` are partial updates.** Channel 1's second `ChannelState`
+  carried no `name`. Merge by id; never replace.
+- **The client's own `UserState` arrives before `ServerSync`**, i.e. before the client knows
+  its session id. Resolve "which user is me" after `ServerSync`, not as `UserState`s arrive.
+
+**Compatibility strategy: announce 1.2.4, speak legacy.** umurmur is 1.2.x; Mumble servers up
+to 1.5 accept a 1.2.x client and, for one, use the legacy voice packet format and OCB2 rather
+than the protobuf UDP format 1.5 introduced. One code path covers both ends. `Authenticate`
+sets `opus = true` and no CELT versions; if a server ever answers `CodecVersion.opus = false`
+the station cannot talk and says so. Server passwords are supported in `Authenticate`; client
+certificates are not.
+
 ## Resource budget
 
 ESP32-S3 at 240 MHz, per core. No AEC (close-coupled transducers), no Bluetooth.

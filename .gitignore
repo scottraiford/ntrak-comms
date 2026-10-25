@@ -5,3 +5,5 @@ dependencies.lock
 managed_components/
 .DS_Store
 *.log
+.venv/
+build-host/
