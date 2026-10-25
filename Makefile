@@ -19,7 +19,7 @@ export IDF_CCACHE_ENABLE := 1
 IDF := source "$(IDF_EXPORT)" >/dev/null &&
 
 .DEFAULT_GOAL := help
-.PHONY: help setup doctor check-idf check-port build flash erase monitor log menuconfig size clean fullclean provision flash-config
+.PHONY: help setup doctor check-idf check-port check-key build flash erase monitor log menuconfig size clean fullclean provision flash-config ota-key ota
 
 help:
 	@echo "ntrak-comms — M5Stack CoreS3 / CoreS3 SE (ESP32-S3)"
@@ -37,6 +37,9 @@ help:
 	@echo ""
 	@echo "  make provision STATION=n   build-host/nvs-n.bin from stations.csv (CSV=... to override)"
 	@echo "  make flash-config STATION=n  write that image to the nvs partition (long-press RESET first)"
+	@echo ""
+	@echo "  make ota-key     create $(OTA_KEY), the image signing key (once; back it up; gitignored)"
+	@echo "  make ota HOST=ip push build/ntrak-comms.bin to a station that is in update mode"
 	@echo ""
 	@echo "  make host-test   build and run the mumble unit tests on this Mac"
 	@echo "  make host-cli    build build-host/mumble_cli (OpenSSL stands in for esp-tls)"
@@ -80,7 +83,13 @@ check-port: check-idf
 	  echo "Or name it explicitly:  make $(MAKECMDGOALS) PORT=/dev/cu.usbmodemXXXX"; \
 	  exit 1; }
 
-build: check-idf
+OTA_KEY ?= ota_signing_key.pem
+
+# Images are signed (sdkconfig.defaults, OTA); the build needs the key.
+check-key:
+	@test -f "$(OTA_KEY)" || { echo "$(OTA_KEY) missing: images are signed for OTA. Run: make ota-key  (then back the key up: a station only accepts updates signed with the key that signed the firmware it runs)"; exit 1; }
+
+build: check-idf check-key
 	@$(IDF) idf.py build
 
 flash: check-port
@@ -119,6 +128,19 @@ provision: check-idf
 flash-config: check-port
 	@test -n "$(STATION)" && test -f "$(HOST_BUILD)/nvs-$(STATION).bin" || { echo "run: make provision STATION=$(STATION)"; exit 1; }
 	@$(IDF) python -m esptool --chip esp32s3 -p "$(PORT)" write_flash 0x9000 "$(HOST_BUILD)/nvs-$(STATION).bin"
+
+# ---- OTA (docs/architecture.md, "OTA") ----
+ota-key: check-idf
+	@test ! -f "$(OTA_KEY)" || { echo "$(OTA_KEY) exists; not overwriting it"; exit 1; }
+	@$(IDF) python -m espsecure generate_signing_key --version 2 --scheme rsa3072 "$(OTA_KEY)"
+	@echo "wrote $(OTA_KEY) - back it up. It is gitignored and every station's updates depend on it."
+
+# Pushes the signed image to a station's update page. The station must be in
+# update mode (Configuration > Enable update); it restarts into the new image.
+ota: check-idf
+	@test -n "$(HOST)" || { echo "usage: make ota HOST=<station ip>   (the station shows it in update mode)"; exit 1; }
+	@test -f build/ntrak-comms.bin || { echo "run: make build"; exit 1; }
+	@curl -sS --fail-with-body -H "Content-Type: application/octet-stream" --data-binary @build/ntrak-comms.bin "http://$(HOST)/ota"; echo
 
 fullclean: clean
 	@rm -f sdkconfig sdkconfig.old dependencies.lock
@@ -249,6 +271,7 @@ MAC_SRCS := components/station/host/station_mac.c components/station/station_cor
 $(MAC_BIN): $(MAC_SRCS) $(LVGL_OBJS) $(OPUS_OBJS) components/ui/lv_conf.h | $(HOST_BUILD)
 	@test -n "$(OPENSSL_DIR)" || { echo "openssl@3 not found: brew install openssl@3"; exit 1; }
 	@$(HOST_CC) $(HOST_CFLAGS) $(MUMBLE_CFLAGS) $(UI_CFLAGS) $(LVGL_CFLAGS) -Icomponents/station/include \
+	   -DNTRAK_VERSION='"$(shell git describe --tags --always --dirty 2>/dev/null || echo dev)"' \
 	   -Icomponents/audio -I$(OPUS_SRC_DIR)/include -I$(OPENSSL_DIR)/include -o $@ $(filter %.c,$^) \
 	   $(LVGL_OBJS) $(OPUS_OBJS) $(shell sdl2-config --libs) -L$(OPENSSL_DIR)/lib -lssl -lcrypto -lm -lpthread
 

@@ -18,3 +18,8 @@ esp_err_t station_init(contracts_t *out);
 
 // Starts the coordinator task. Call after audio and ui have started.
 esp_err_t station_start(void);
+
+// True when this boot is an update-mode boot (docs/architecture.md, "OTA"):
+// main skips audio, the glue skips the Mumble client, and the station serves
+// its update page once WiFi is up. Valid after station_init.
+bool station_update_mode(void);

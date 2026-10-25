@@ -108,6 +108,13 @@ static void fs_send(void *ctx, const station_cmd_t *c)
     case STATION_CMD_RECONNECT:
         fs_start_connecting(now);
         break;
+    case STATION_CMD_UPDATE_MODE:                   // the device restarts; here the boot flow just runs again
+        fs.snap.update_mode = c->arg != 0;
+        fs.snap.joined = -1; fs.snap.transmitting = false; fs.snap.wifi_connected = false; fs.snap.ip[0] = 0; fs.snap.reason[0] = 0;
+        memset(fs.snap.button_available, 0, sizeof fs.snap.button_available);
+        set_state(STATION_STATE_BOOT);
+        fs_start_connecting(now);
+        break;
     }
 }
 
@@ -118,6 +125,7 @@ static void fs_tick(uint32_t now)
         switch (fs.snap.state) {
         case STATION_STATE_WIFI_CONNECTING:
             fs.snap.wifi_connected = true; snprintf(fs.snap.ip, sizeof fs.snap.ip, "192.168.1.57"); fs.snap.reason[0] = 0;
+            if (fs.snap.update_mode) { snprintf(fs.snap.reason, sizeof fs.snap.reason, "http://%s/ota", fs.snap.ip); set_state(STATION_STATE_UPDATE); break; }
             set_state(STATION_STATE_CONNECTING); fs.t_next = now + 900; break;
         case STATION_STATE_CONNECTING:
             for (int i = 0; i < STATION_BUTTONS; i++) fs.snap.button_available[i] = true;
@@ -178,6 +186,7 @@ static void fs_init(bool configured)
     }
     if (configured) { snprintf(c->wifi_ssid, 33, "NTRAK-Layout"); snprintf(c->wifi_psk, 64, "rails"); }
     fs.snap.mem_internal_free = 203 * 1024; fs.snap.mem_psram_free = 7900 * 1024;   // plausible device figures
+    snprintf(fs.snap.version, sizeof fs.snap.version, "v0.4-sim");
     fs.staged = *c;
 }
 
@@ -273,6 +282,10 @@ static void s_chanlist(void)     { ui_open_config(); ui_config_debug_goto(3, 0);
 static void s_deny(void)         { fs.deny_next = true; station_cmd_t c = { .kind = STATION_CMD_BUTTON_DOWN, .index = 3 }; fs_send(NULL, &c); station_cmd_t u = { .kind = STATION_CMD_BUTTON_UP, .index = 3 }; fs_send(NULL, &u); }
 static void s_denied(void)       { shot("ptt-denied"); fs_drop_server(now_ms()); }
 static void s_reconnecting(void) { shot("splash-reconnecting"); }
+// Update mode: Enable update on the root pane "restarts" the fake station; the splash shows the page's URL.
+static void s_update_on(void)    { ui_open_config(); shot("config-root-ready"); station_cmd_t c = { .kind = STATION_CMD_UPDATE_MODE, .arg = 1 }; fs_send(NULL, &c); ui_debug_close_config(); }
+static void s_update_splash(void) { shot("splash-update"); }
+static void s_update_root(void)  { ui_open_config(); shot("config-root-update"); ui_debug_close_config(); }
 static void s_done(void)
 {
     note_lv_heap();
@@ -284,7 +297,8 @@ static const step_t tour[] = {
     { 6800, s_scan_shot }, { 7000, s_keyboard }, { 7100, s_typed }, { 7300, s_channels }, { 7500, s_channel }, { 7700, s_palette },
     { 7900, s_audio }, { 8000, s_sidetone }, { 8100, s_configure }, { 10800, s_ptt_idle }, { 11000, s_press1 }, { 11200, s_growing },
     { 11900, s_transmitting }, { 12300, s_joined_idle }, { 12500, s_press2 }, { 12700, s_switching }, { 13400, s_switched },
-    { 13600, s_chanlist }, { 13750, s_audio_limited }, { 13900, s_deny }, { 14200, s_denied }, { 14600, s_reconnecting }, { 14900, s_done },
+    { 13600, s_chanlist }, { 13750, s_audio_limited }, { 13900, s_deny }, { 14200, s_denied }, { 14600, s_reconnecting },
+    { 15000, s_update_on }, { 16500, s_update_splash }, { 16700, s_update_root }, { 16900, s_done },
 };
 
 // ---------------------------------------------------------------- main

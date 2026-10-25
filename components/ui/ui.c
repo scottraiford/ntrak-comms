@@ -34,6 +34,7 @@ const char *ui_state_text(station_state_t s)
     case STATION_STATE_CONNECTING:      return "Connecting to server";
     case STATION_STATE_READY:           return "Ready";
     case STATION_STATE_BACKOFF:         return "Reconnecting";
+    case STATION_STATE_UPDATE:          return "Update mode";
     }
     return "";
 }

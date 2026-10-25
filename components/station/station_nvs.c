@@ -108,3 +108,25 @@ esp_err_t station_nvs_save(const station_config_t *cfg)
     ESP_LOGI(TAG, "configuration saved");
     return ESP_OK;
 }
+
+bool station_nvs_update_flag(void)
+{
+    nvs_handle_t h;
+    uint8_t v = 0;
+    if (nvs_open("station", NVS_READONLY, &h) != ESP_OK) return false;
+    nvs_get_u8(h, "update", &v);
+    nvs_close(h);
+    return v != 0;
+}
+
+esp_err_t station_nvs_set_update_flag(bool on)
+{
+    nvs_handle_t h;
+    esp_err_t err = nvs_open("station", NVS_READWRITE, &h);
+    if (err != ESP_OK) return err;
+    err = on ? nvs_set_u8(h, "update", 1) : nvs_erase_key(h, "update");
+    if (err == ESP_ERR_NVS_NOT_FOUND) err = ESP_OK;
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    return err;
+}

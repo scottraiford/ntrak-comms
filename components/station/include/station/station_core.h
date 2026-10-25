@@ -24,6 +24,10 @@ typedef struct {
     void (*config_save)(void *ctx, const station_config_t *cfg);
     void (*publish)(void *ctx, const station_evt_t *ev, const station_snapshot_t *snap);
     void *(*alloc)(size_t);                                            // zeroed memory for the core itself; NULL = calloc (device: PSRAM)
+    // Optional (NULL = not supported on this platform).
+    void (*update_mode)(void *ctx, bool on);                           // persist the flag, then restart (the device reboots)
+    void (*ota_serve)(void *ctx);                                      // update mode, WiFi up: start serving the OTA page; idempotent
+    void (*app_healthy)(void *ctx);                                    // first ServerSync of this boot: the image may cancel rollback
 } station_ops_t;
 
 typedef struct station_core station_core_t;
@@ -40,6 +44,11 @@ typedef struct station_core station_core_t;
 // splash (docs/ui.md §2). `cfg` is the configuration loaded from NVS.
 station_core_t *station_core_create(const station_ops_t *ops, const station_config_t *cfg);
 void            station_core_destroy(station_core_t *s);
+
+// Update mode (docs/architecture.md, OTA): once WiFi is up the core goes to
+// STATION_STATE_UPDATE with the page's URL as the reason and calls ota_serve,
+// instead of connecting to the server. Call right after create, before WiFi is up.
+void            station_core_set_update_mode(station_core_t *s, bool on);
 
 void station_core_command(station_core_t *s, const station_cmd_t *cmd);
 void station_core_tick(station_core_t *s);          // backoff and join timeouts

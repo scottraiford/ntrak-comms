@@ -1,5 +1,6 @@
 #include "station/station_core.h"
 #include "contracts/station_config.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -8,6 +9,7 @@ struct station_core {
     station_snapshot_t snap;
     station_config_t   staged;
     bool     splash_done, ever_ready, wifi_up, mic_on;
+    bool     update_mode, healthy;
     bool     held[STATION_BUTTONS], grown[STATION_BUTTONS];
     int      joining;                    // button index, -1 none
     uint32_t join_deadline;
@@ -91,10 +93,21 @@ static void apply_bitrate(station_core_t *s)
     }
 }
 
+// WiFi is up in update mode: the page's address is the status, and nothing else starts.
+static void enter_update(station_core_t *s)
+{
+    char url[sizeof s->snap.reason];
+    snprintf(url, sizeof url, "http://%s/ota", s->snap.ip);
+    set_reason(s, url);
+    set_state(s, STATION_STATE_UPDATE);
+    if (s->ops.ota_serve) s->ops.ota_serve(s->ops.ctx);
+}
+
 static void start_connecting(station_core_t *s)
 {
     if (!s->snap.config.wifi_ssid[0]) { set_state(s, STATION_STATE_UNCONFIGURED); return; }
     if (s->wifi_up) {
+        if (s->update_mode) { enter_update(s); return; }
         set_state(s, STATION_STATE_CONNECTING);
         s->ops.server_connect(s->ops.ctx, &s->snap.config);
     } else {
@@ -132,6 +145,8 @@ station_core_t *station_core_create(const station_ops_t *ops, const station_conf
 
 void station_core_destroy(station_core_t *s) { free(s); }
 
+void station_core_set_update_mode(station_core_t *s, bool on) { s->update_mode = on; s->snap.update_mode = on; }
+
 void station_core_publish_status(station_core_t *s) { emit(s, STATION_EVT_STATUS, 0); }
 
 const station_snapshot_t *station_core_snapshot(const station_core_t *s) { return &s->snap; }
@@ -146,6 +161,7 @@ void station_core_on_wifi_up(station_core_t *s, const char *ip)
     set_reason(s, NULL);
     strncpy(s->snap.ip, ip ? ip : "", sizeof s->snap.ip - 1);
     if (s->snap.state == STATION_STATE_WIFI_CONNECTING || s->snap.state == STATION_STATE_WIFI_FAILED) {
+        if (s->update_mode) { enter_update(s); return; }
         set_state(s, STATION_STATE_CONNECTING);
         s->ops.server_connect(s->ops.ctx, &s->snap.config);
     }
@@ -178,6 +194,7 @@ void station_core_on_scan(station_core_t *s, const station_scan_entry_t *e, int 
 
 void station_core_on_server_connected(station_core_t *s)
 {
+    if (!s->healthy) { s->healthy = true; if (s->ops.app_healthy) s->ops.app_healthy(s->ops.ctx); }   // once per boot
     s->ever_ready = true;
     set_reason(s, NULL);
     s->backoff_ms = STATION_BACKOFF_MIN_MS;
@@ -336,6 +353,9 @@ void station_core_command(station_core_t *s, const station_cmd_t *cmd)
         leave_session(s);
         s->retry_pending = false;
         start_connecting(s);
+        break;
+    case STATION_CMD_UPDATE_MODE:
+        if (s->ops.update_mode) s->ops.update_mode(s->ops.ctx, cmd->arg != 0);   // the platform restarts; nothing to do here
         break;
     }
 }

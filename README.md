@@ -46,3 +46,19 @@ pane's Save writes it. Needs SDL2 and OpenSSL from Homebrew.
 - [docs/protocol.md](docs/protocol.md) - the Mumble client, Opus settings, resource budget,
   voice targets.
 - [docs/ui.md](docs/ui.md) - the screens: splash, PTT, configuration tree, keyboard; NVS.
+
+## Updating a station over WiFi
+
+Images are signed: run `make ota-key` once and keep the key (it is gitignored). On the station,
+`Configuration > Enable update` restarts it into update mode - no audio, no Mumble, just WiFi
+and a page - and the splash shows `Update mode - http://<ip>/ota`. Open that address in a
+browser and upload `build/ntrak-comms.bin`, or run
+
+```bash
+make ota HOST=<ip>
+```
+
+The station verifies the signature, restarts into the new image, and rolls back to the previous
+one if the new build cannot reach the server within five minutes. `Disable update` on the
+configuration pane restarts it normally without updating.
+

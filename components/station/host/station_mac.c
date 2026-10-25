@@ -88,7 +88,11 @@ static _Atomic int a_mic_muted = 1, a_volume = 80, a_sidetone = -12, a_bitrate =
 
 // ---------------------------------------------------------------- paths
 
-static char home_dir[512], data_dir[600], exe_dir[1024];
+static char home_dir[512], data_dir[600], exe_dir[1024], exe_path[1024];
+static int g_argc; static char **g_argv; static bool update_mode;
+#ifndef NTRAK_VERSION
+#define NTRAK_VERSION "dev"
+#endif
 
 static void init_paths(void)
 {
@@ -98,6 +102,7 @@ static void init_paths(void)
     mkdir(data_dir, 0755);
     char raw[1024]; uint32_t n = sizeof raw;
     if (_NSGetExecutablePath(raw, &n) == 0 && realpath(raw, exe_dir)) {
+        snprintf(exe_path, sizeof exe_path, "%s", exe_dir);
         char *slash = strrchr(exe_dir, '/');
         if (slash) *slash = 0;
     } else snprintf(exe_dir, sizeof exe_dir, ".");
@@ -246,6 +251,20 @@ static void find_local_ip(void)
 static uint32_t op_now(void *c) { (void)c; return now_ms(); }
 static void op_wifi_connect(void *c, const char *s, const char *p) { (void)c; (void)s; (void)p; a_wifi_pending = 1; }
 static void op_wifi_scan(void *c) { (void)c; a_scan_pending = 1; }
+// The device persists a flag and reboots; the Mac re-executes itself with or without --update-mode.
+static void op_update_mode(void *c, bool on)
+{
+    (void)c;
+    char *args[64]; int n = 0;
+    args[n++] = g_argv[0];
+    for (int i = 1; i < g_argc && n < 62; i++) if (strcmp(g_argv[i], "--update-mode")) args[n++] = g_argv[i];
+    if (on) args[n++] = "--update-mode";
+    args[n] = NULL;
+    fprintf(stderr, "restarting %s update mode\n", on ? "into" : "out of");
+    execv(exe_path[0] ? exe_path : g_argv[0], args);
+    fprintf(stderr, "execv failed: %s\n", strerror(errno));
+}
+static void op_ota_serve(void *c) { (void)c; fprintf(stderr, "update mode: the Mac serves no update page\n"); }
 static void op_mic(void *c, bool on) { (void)c; a_mic_muted = !on; }
 static void op_bitrate(void *c, uint32_t b) { (void)c; a_bitrate = (int)b; fprintf(stderr, "encoder bitrate %u bps\n", (unsigned)b); }
 static void op_save(void *c, const station_config_t *cfg)
@@ -269,6 +288,7 @@ static void op_publish(void *c, const station_evt_t *ev, const station_snapshot_
     snap_shared = *snap;
     snap_shared.mem_internal_free = process_rss();       // the Mac's nearest equivalent: resident size
     snap_shared.mem_psram_free = 0;
+    snprintf(snap_shared.version, sizeof snap_shared.version, "%s", NTRAK_VERSION);
     pthread_mutex_unlock(&snap_m);
     if (!mq_push(&evt_q, ev)) fprintf(stderr, "event queue full\n");
 }
@@ -388,6 +408,7 @@ static void ui_send(void *ctx, const station_cmd_t *cmd) { (void)ctx; mq_push(&c
 
 int main(int argc, char **argv)
 {
+    g_argc = argc; g_argv = argv;
     init_paths();
     snprintf(csv_path, sizeof csv_path, "%s/stations.csv", data_dir);
     snprintf(station_id, sizeof station_id, "1");
@@ -401,7 +422,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--zoom") && i + 1 < argc) zoom = (float)atof(argv[++i]);
         else if (!strcmp(argv[i], "--logo") && i + 1 < argc) logo_arg = argv[++i];
         else if (!strcmp(argv[i], "--exit-after") && i + 1 < argc) exit_after = atoi(argv[++i]);
-        else { fprintf(stderr, "usage: ntrak-comms [--csv FILE] [--station ID] [--server HOST] [--zoom N] [--logo FILE] [--exit-after S]\n"); return 2; }
+        else if (!strcmp(argv[i], "--update-mode")) update_mode = true;
+        else { fprintf(stderr, "usage: ntrak-comms [--csv FILE] [--station ID] [--server HOST] [--zoom N] [--logo FILE] [--exit-after S] [--update-mode]\n"); return 2; }
     }
     if (!isatty(2)) {                                        // launched from Finder: keep a log
         char log[700]; snprintf(log, sizeof log, "%s/ntrak-comms.log", data_dir);
@@ -456,8 +478,10 @@ int main(int argc, char **argv)
         .server_connect = station_bridge_server_connect, .server_disconnect = station_bridge_server_disconnect,
         .server_join = station_bridge_server_join, .resolve_channels = station_bridge_resolve_channels,
         .mic_enable = op_mic, .set_bitrate = op_bitrate, .config_save = op_save, .publish = op_publish,
+        .update_mode = op_update_mode, .ota_serve = op_ota_serve,
     };
     core = station_core_create(&ops, &cfg);                 // publishes BOOT/WIFI_CONNECTING into evt_q
+    station_core_set_update_mode(core, update_mode);
     station_bridge_set_core(bridge, core);
 
     ui_sink_t sink = { .send = ui_send };

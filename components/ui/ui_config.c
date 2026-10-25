@@ -250,6 +250,11 @@ static void goto_cb(lv_event_t *e)
     case 0: push(PANE_WIFI, 0, 0); break;
     case 1: push(PANE_CHANNELS, 0, 0); break;
     case 2: push(PANE_AUDIO, 0, 0); break;
+    case 3: {                                                       // Enable / Disable update: the station restarts
+        station_cmd_t c = { .kind = STATION_CMD_UPDATE_MODE, .arg = !ui_snapshot()->update_mode };
+        ui_send(&c);
+        break;
+    }
     }
 }
 
@@ -338,6 +343,12 @@ static void render_info(void)
              { snprintf(buf, sizeof buf, "not connected - %s", s->reason); info_line("WiFi: %s", buf); }
         else info_line("WiFi: %s", "not connected");
         info_line("Station: %s", s->config.name[0] ? s->config.name : "-");
+        if (s->state == STATION_STATE_UPDATE) {                        // the page's address on its own line, unbroken
+            info_line("Status: %s", ui_state_text(s->state));
+            if (s->reason[0]) info_line("Upload at %s", s->reason);
+            if (s->version[0]) info_line("Firmware: %s", s->version);
+            break;
+        }
         if (s->reason[0] && s->wifi_connected) { snprintf(buf, sizeof buf, "%s - %s", ui_state_text(s->state), s->reason); info_line("Status: %s", buf); }
         else info_line("Status: %s", ui_state_text(s->state));
         if (s->mem_internal_free) {
@@ -392,6 +403,7 @@ static void render_info(void)
             snprintf(buf, sizeof buf, "%u kbps (server limit: using %u)", (unsigned)s->config.bitrate / 1000, (unsigned)s->effective_bitrate / 1000);
         else snprintf(buf, sizeof buf, "%u kbps", (unsigned)(s->effective_bitrate ? s->effective_bitrate : s->config.bitrate) / 1000);
         info_line("Bitrate: %s", buf);
+        if (s->version[0]) info_line("Firmware: %s", s->version);
         break;
     }
 }
@@ -407,6 +419,7 @@ static void render_list(void)
         item("WiFi configuration", goto_cb, 0);
         item("Channel configuration", goto_cb, 1);
         item("Audio configuration", goto_cb, 2);
+        item(s->update_mode ? "Disable update" : "Enable update", goto_cb, 3);
         break;
     case PANE_WIFI:
         item("Scan", wifi_cb, 0);

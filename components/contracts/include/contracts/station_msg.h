@@ -22,6 +22,7 @@ typedef enum {
     STATION_STATE_CONNECTING,        // TLS, Authenticate, ServerSync
     STATION_STATE_READY,             // the only state in which the mic may be live
     STATION_STATE_BACKOFF,           // lost the server or WiFi; retrying
+    STATION_STATE_UPDATE,            // update mode: WiFi and the OTA page only; audio and Mumble never started
 } station_state_t;
 
 // ---------------------------------------------------------------- config (NVS, docs/ui.md §6)
@@ -64,6 +65,7 @@ typedef enum {
     STATION_CMD_DISCARD_CONFIG,      // drop staged fields
     STATION_CMD_WIFI_SCAN,
     STATION_CMD_RECONNECT,
+    STATION_CMD_UPDATE_MODE,         // arg 1: persist the flag and restart into update mode; 0: clear it and restart
 } station_cmd_kind_t;
 
 typedef struct {
@@ -130,4 +132,6 @@ typedef struct {
     char     reason[48];                          // why the last WiFi or server failure happened; empty when fine
     uint32_t mem_internal_free;                   // bytes; 0 = unknown (filled by the platform at publish)
     uint32_t mem_psram_free;
+    bool     update_mode;                         // this boot is an update-mode boot (docs/architecture.md, OTA)
+    char     version[32];                         // the running firmware's version, stamped by the platform
 } station_snapshot_t;

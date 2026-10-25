@@ -2,9 +2,9 @@
 # station_core.c is the logic, free of ESP-IDF, host-tested in host/.
 # The rest is the device glue: NVS, WiFi, the esp-tls transport, the task.
 idf_component_register(
-    SRCS "station_core.c" "station_bridge.c" "station_esp.c" "station_nvs.c" "station_transport_esp.c" "station_udp_esp.c"
+    SRCS "station_core.c" "station_bridge.c" "station_esp.c" "station_nvs.c" "station_transport_esp.c" "station_udp_esp.c" "station_ota_esp.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "."
     REQUIRES contracts audio mumble ui nvs_flash
-    PRIV_REQUIRES esp_wifi esp_netif esp_event esp-tls mbedtls esp_timer esp_ringbuf lwip
+    PRIV_REQUIRES esp_wifi esp_netif esp_event esp-tls mbedtls esp_timer esp_ringbuf lwip esp_http_server app_update esp_app_format
 )

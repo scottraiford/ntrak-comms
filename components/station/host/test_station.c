@@ -22,18 +22,23 @@ static void m_mic(void *c, bool on) { (void)c; mic_state = on; n_mic_calls++; }
 static uint32_t last_bitrate; static int n_bitrate;
 static void m_bitrate(void *c, uint32_t b) { (void)c; last_bitrate = b; n_bitrate++; }
 static void m_save(void *c, const station_config_t *cfg) { (void)c; (void)cfg; n_save++; }
+static int n_update_mode, n_ota_serve, n_healthy; static bool last_update_on;
+static void m_update_mode(void *c, bool on) { (void)c; n_update_mode++; last_update_on = on; }
+static void m_ota_serve(void *c) { (void)c; n_ota_serve++; }
+static void m_healthy(void *c) { (void)c; n_healthy++; }
 
 #define MAX_EV 128
 static station_evt_t evs[MAX_EV]; static int ev_n;
 static void m_publish(void *c, const station_evt_t *ev, const station_snapshot_t *snap) { (void)c; (void)snap; CHECK(ev_n < MAX_EV); evs[ev_n++] = *ev; }
 static int count(station_evt_kind_t k) { int n = 0; for (int i = 0; i < ev_n; i++) if (evs[i].kind == k) n++; return n; }
 static const station_evt_t *last(station_evt_kind_t k) { for (int i = ev_n - 1; i >= 0; i--) if (evs[i].kind == k) return &evs[i]; return NULL; }
-static void reset_log(void) { ev_n = 0; n_bitrate = 0; last_bitrate = 0; n_wifi_connect = n_scan = n_srv_connect = n_srv_disconnect = n_join = n_resolve = n_save = n_mic_calls = 0; mic_state = false; }
+static void reset_log(void) { ev_n = 0; n_bitrate = 0; last_bitrate = 0; n_wifi_connect = n_scan = n_srv_connect = n_srv_disconnect = n_join = n_resolve = n_save = n_mic_calls = n_update_mode = n_ota_serve = n_healthy = 0; mic_state = false; }
 
 static const station_ops_t ops = {
     .now_ms = now_ms, .wifi_connect = m_wifi_connect, .wifi_scan = m_scan, .server_connect = m_srv_connect,
     .server_disconnect = m_srv_disconnect, .server_join = m_join, .resolve_channels = m_resolve,
     .mic_enable = m_mic, .set_bitrate = m_bitrate, .config_save = m_save, .publish = m_publish,
+    .update_mode = m_update_mode, .ota_serve = m_ota_serve, .app_healthy = m_healthy,
 };
 
 static station_config_t configured(void)
@@ -290,6 +295,52 @@ int main(void)
     s = ready_station();
     station_core_on_talker(s, "Scott"); station_core_on_talker(s, "Scott"); station_core_on_talker(s, NULL);
     CHECK(count(STATION_EVT_TALKER_CHANGED) == 2);
+    station_core_destroy(s);
+
+    // ---- rollback: the image is declared healthy once per boot, on the first ServerSync ----
+    reset_log();
+    c = configured();
+    s = station_core_create(&ops, &c);
+    station_core_on_wifi_up(s, "10.0.0.7");
+    CHECK(n_healthy == 0);
+    station_core_on_server_connected(s);
+    CHECK(n_healthy == 1);
+    station_core_on_server_lost(s, -2, NULL);
+    clock_ms += STATION_BACKOFF_MIN_MS; station_core_tick(s);
+    station_core_on_server_connected(s);
+    CHECK(n_healthy == 1);                                               // not again
+    station_core_destroy(s);
+
+    // ---- update mode: WiFi, then the page; never the server, never a join ----
+    reset_log();
+    c = configured();
+    s = station_core_create(&ops, &c);
+    station_core_set_update_mode(s, true);
+    CHECK(station_core_snapshot(s)->update_mode && n_wifi_connect == 1);
+    station_core_on_wifi_up(s, "10.0.0.7");
+    CHECK(station_core_snapshot(s)->state == STATION_STATE_UPDATE);
+    CHECK(!strcmp(station_core_snapshot(s)->reason, "http://10.0.0.7/ota"));
+    CHECK(n_ota_serve == 1 && n_srv_connect == 0);
+    cmd(s, STATION_CMD_SPLASH_DONE, 0);
+    CHECK(count(STATION_EVT_OPEN_CONFIG) == 0);                          // the splash stays, showing the URL
+    cmd(s, STATION_CMD_BUTTON_DOWN, 0);
+    CHECK(n_join == 0 && !mic_state);
+    station_core_on_wifi_down(s, false, "signal lost");                   // WiFi comes and goes: the page comes back with it
+    CHECK(station_core_snapshot(s)->state == STATION_STATE_BACKOFF);
+    clock_ms += STATION_BACKOFF_MIN_MS; station_core_tick(s);
+    CHECK(n_wifi_connect == 2 && n_srv_connect == 0);
+    station_core_on_wifi_up(s, "10.0.0.8");
+    CHECK(station_core_snapshot(s)->state == STATION_STATE_UPDATE && n_ota_serve == 2);
+    CHECK(!strcmp(station_core_snapshot(s)->reason, "http://10.0.0.8/ota"));
+    station_cmd_t um = { .kind = STATION_CMD_UPDATE_MODE, .arg = 0 };
+    station_core_command(s, &um);
+    CHECK(n_update_mode == 1 && !last_update_on);                         // the platform restarts
+    station_core_destroy(s);
+
+    // ---- entering update mode from a running station is the platform's restart ----
+    s = ready_station();
+    um.arg = 1; station_core_command(s, &um);
+    CHECK(n_update_mode == 1 && last_update_on);
     station_core_destroy(s);
     DONE();
 }

@@ -194,6 +194,12 @@ its SDL keypad device there before its hotkeys, the Mac app queues SDL text-inpu
 from its event watch. The device has no caller, so the linker drops the function: the firmware
 image is byte-identical with or without it.
 
+**Update mode** (`docs/architecture.md`, "OTA"): the root pane's fourth entry is `Enable update`,
+which restarts the station into a boot with no audio and no Mumble; the splash then reads
+`Update mode - http://<ip>/ota`, the root pane shows `Upload at http://<ip>/ota` on its own line
+(the URL must not wrap), and the entry reads `Disable update`. The Audio pane shows the running
+firmware version. Both are in the tour (`splash-update`, `config-root-update`).
+
 **The root pane shows memory**: "Memory: 203 KB + 7.7 MB PSRAM free" - free internal heap and
 free PSRAM, stamped by the device glue at every publish (`heap_caps_get_free_size`) and refreshed
 by a `STATION_EVT_STATUS` the station task emits every 5 s, so the figure moves while you watch

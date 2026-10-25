@@ -8,3 +8,4 @@ managed_components/
 .venv/
 build-host/
 stations.csv
+ota_signing_key.pem

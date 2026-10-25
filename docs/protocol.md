@@ -36,10 +36,11 @@ certificates are not.
 **Measured 2026-10-25** on the real build. IDF reports **341,760 bytes of DIRAM** for this
 configuration (the rest of the 512 KB is cache and ROM-reserved). With **everything linked** -
 WiFi, lwIP, esp-tls/mbedTLS, NVS, LVGL 9.6, the Mumble client with UDP, the station, libopus,
-and `bsp` with the esp_lcd panel, touch, SPI, I2C and I2S drivers - the firmware uses **135 KB
-of it statically, leaving 206 KB** for every heap allocation and task stack. (The bare scaffold
-used 57 KB; WiFi, mbedTLS and LVGL's statics were 65 KB; the display and bus drivers 13 KB.)
-The app binary is 1.41 MB, 53% of a 3 MB OTA slot free.
+and `bsp` with the esp_lcd panel, touch, SPI, I2C and I2S drivers, plus the OTA page server -
+the firmware uses **122 KB of it statically, leaving 220 KB** for every heap allocation and
+task stack. (The bare scaffold used 57 KB; WiFi, mbedTLS and LVGL's statics were 65 KB; the
+display and bus drivers 13 KB. An earlier figure of 135 KB was measured against a stale
+`sdkconfig` that lacked later defaults; regenerating it is what gave the 13 KB back.) The signed app image is 1.64 MB, 48% of a 3 MB OTA slot free.
 `sizeof(mumble_client_t)` on the Xtensa target is **12,608 bytes** and lands in PSRAM.
 
 Everything below is an estimate except the two rows marked measured. ESP32-S3 at 240 MHz, no

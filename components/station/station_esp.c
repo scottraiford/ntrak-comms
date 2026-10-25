@@ -8,6 +8,10 @@
 #include "station/station_core.h"
 #include "station/station_bridge.h"
 #include "station_nvs.h"
+#include "station_ota_esp.h"
+#include "esp_ota_ops.h"
+#include "esp_app_desc.h"
+#include "esp_system.h"
 #include "station_transport_esp.h"
 #include "station_udp_esp.h"
 #include "audio/audio.h"
@@ -29,6 +33,12 @@
 #include <string.h>
 
 static const char *TAG = "station";
+
+// Rollback: a freshly updated image boots PENDING_VERIFY and has this long to
+// reach the server before the station restarts into the previous image.
+#define ROLLBACK_GRACE_MS (5 * 60 * 1000)
+static bool update_mode, rollback_pending;
+static char station_name[32];
 
 #define TX_RING_PACKETS 8
 #define RX_RING_PACKETS 16
@@ -219,8 +229,29 @@ static void op_publish(void *ctx, const station_evt_t *ev, const station_snapsho
     memcpy(contracts->snapshot, snap, sizeof *snap);
     contracts->snapshot->mem_internal_free = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     contracts->snapshot->mem_psram_free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    snprintf(contracts->snapshot->version, sizeof contracts->snapshot->version, "%s", esp_app_get_description()->version);
     xSemaphoreGive(contracts->snapshot_mutex);
     if (xQueueSend(contracts->evt_q, ev, 0) != pdTRUE) ESP_LOGW(TAG, "event queue full, dropped %d", ev->kind);
+}
+
+static void op_update_mode(void *ctx, bool on)
+{
+    (void)ctx;
+    esp_err_t err = station_nvs_set_update_flag(on);
+    ESP_LOGW(TAG, "restarting %s update mode (%s)", on ? "into" : "out of", esp_err_to_name(err));
+    vTaskDelay(pdMS_TO_TICKS(300));                  // let the log and the last UI event out
+    esp_restart();
+}
+
+static void op_ota_serve(void *ctx) { (void)ctx; station_ota_start(station_name); }
+
+// First ServerSync of this boot: a pending image has proven itself.
+static void op_app_healthy(void *ctx)
+{
+    (void)ctx;
+    if (!rollback_pending) return;
+    rollback_pending = false;
+    ESP_LOGW(TAG, "image confirmed: %s", esp_err_to_name(esp_ota_mark_app_valid_cancel_rollback()));
 }
 
 static station_ops_t ops = {
@@ -229,6 +260,7 @@ static station_ops_t ops = {
     .server_join = station_bridge_server_join, .resolve_channels = station_bridge_resolve_channels,
     .mic_enable = op_mic_enable, .set_bitrate = op_set_bitrate, .config_save = op_config_save, .publish = op_publish,
     .alloc = psram_zalloc,
+    .update_mode = op_update_mode, .ota_serve = op_ota_serve, .app_healthy = op_app_healthy,
 };
 
 // ---------------------------------------------------------------- the task
@@ -259,10 +291,16 @@ static void station_task(void *arg)
             case PLAT_SCAN_DONE: station_core_on_scan(core, scan_buf, scan_n); break;
             }
         }
-        if (!station_bridge_poll(bridge, 20)) vTaskDelay(pdMS_TO_TICKS(20));
-        bridge_tx();
+        if (bridge) {
+            if (!station_bridge_poll(bridge, 20)) vTaskDelay(pdMS_TO_TICKS(20));
+            bridge_tx();
+        } else vTaskDelay(pdMS_TO_TICKS(20));            // update mode: no client to poll
         station_core_tick(core);
         uint32_t t = now_ms(NULL);
+        if (rollback_pending && t > ROLLBACK_GRACE_MS) {
+            ESP_LOGE(TAG, "no server sync in %d s on a pending image: restarting to roll back", ROLLBACK_GRACE_MS / 1000);
+            esp_restart();
+        }
         if (t - last_status >= 5000) { last_status = t; station_core_publish_status(core); }   // memory figures for the UI
     }
 }
@@ -289,25 +327,40 @@ esp_err_t station_init(contracts_t *c)
     station_config_t cfg;
     station_nvs_load(&cfg);
     ESP_LOGI(TAG, "station \"%s\", server %s:%u, wifi \"%s\"", cfg.name, cfg.host, cfg.port, cfg.wifi_ssid);
+    snprintf(station_name, sizeof station_name, "%s", cfg.name);
     apply_audio_settings(&cfg);
+
+    update_mode = station_nvs_update_flag();
+    if (update_mode) ESP_LOGW(TAG, "update mode: audio and the Mumble client stay off this boot");
+    esp_ota_img_states_t st;
+    if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY) {
+        rollback_pending = true;
+        ESP_LOGW(TAG, "first boot of this image: it must reach the server within %d s or roll back", ROLLBACK_GRACE_MS / 1000);
+    }
 
     esp_err_t err = wifi_init();
     if (err != ESP_OK) return err;
-    transport = station_transport_esp_new();
-    udp = station_udp_esp_new();
-    if (!transport || !udp) return ESP_ERR_NO_MEM;
-
     // The core is created first (it calls no server op until WiFi is up), then the
-    // bridge that the server ops reach through ops.ctx.
-    station_bridge_io_t io = { .voice_rx = voice_rx, .now_ms = bridge_now_ms, .log = on_mumble_log, .log_level = 2, .alloc = psram_zalloc };
-    bridge = station_bridge_create(NULL, transport, udp, &io);
-    if (!bridge) return ESP_ERR_NO_MEM;
-    ops.ctx = bridge;
+    // bridge that the server ops reach through ops.ctx. In update mode there is
+    // no bridge: the core never calls a server op, and the client's memory is
+    // what the update page runs in.
+    if (!update_mode) {
+        transport = station_transport_esp_new();
+        udp = station_udp_esp_new();
+        if (!transport || !udp) return ESP_ERR_NO_MEM;
+        station_bridge_io_t io = { .voice_rx = voice_rx, .now_ms = bridge_now_ms, .log = on_mumble_log, .log_level = 2, .alloc = psram_zalloc };
+        bridge = station_bridge_create(NULL, transport, udp, &io);
+        if (!bridge) return ESP_ERR_NO_MEM;
+        ops.ctx = bridge;
+    }
     core = station_core_create(&ops, &cfg);      // starts the boot flow: WiFi during the splash
     if (!core) return ESP_ERR_NO_MEM;
-    station_bridge_set_core(bridge, core);
+    station_core_set_update_mode(core, update_mode);
+    if (bridge) station_bridge_set_core(bridge, core);
     return ESP_OK;
 }
+
+bool station_update_mode(void) { return update_mode; }
 
 esp_err_t station_start(void)
 {

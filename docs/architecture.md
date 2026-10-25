@@ -170,6 +170,8 @@ BOOT ▶ WIFI_CONNECTING ▶ TLS_HANDSHAKE ▶ AUTHENTICATING ▶ SYNCING ▶ RE
           └───────────────────┴───────────────┴──────────────┴─────────┘
                                       ▼
                                   BACKOFF ──(timer)──▶ WIFI_CONNECTING
+
+update-mode boot:  BOOT ▶ WIFI_CONNECTING ▶ UPDATE  (serves /ota; no server, no audio)
 ```
 
 `READY` is the only state where the mic may be live. Backoff is exponential with jitter and no
@@ -231,6 +233,42 @@ mixer, sidetone, volume, the PTT tail packet) runs against the vendored libopus 
 and the task) is device-only.
 `bsp` and `ui` cannot be, and should not try.
 
+## OTA: update mode is a boot, not a state
+
+Six units on a wall get new firmware over WiFi. The design that fits the memory budget
+is to make updating a **separate kind of boot** rather than a mode a running station enters:
+
+- **Entering.** `Configuration > Enable update` sends `STATION_CMD_UPDATE_MODE`; the device glue
+  writes a one-byte flag to NVS (`station/update`) and restarts. The Mac app re-executes itself
+  with `--update-mode`, which is the same thing.
+- **The update-mode boot.** `station_init` reads the flag; `main` then skips `audio_start`, the
+  glue never creates the Mumble bridge, and the core is told `station_core_set_update_mode`.
+  WiFi comes up as usual, and instead of connecting to the server the core enters
+  `STATION_STATE_UPDATE` with the page's address as its reason - the splash reads
+  `Update mode - http://192.168.26.41/ota` - and calls `ota_serve`, which starts
+  `esp_http_server` on port 80 (`station_ota_esp.c`). Nothing was torn down to make room: the
+  audio task's 32 KB stack, the I2S buffers and the TLS session simply never existed this boot,
+  and the server, its 8 KB task and its 4 KB flash buffer live in that space. The swipe still
+  opens configuration, where the entry now reads `Disable update`: clear the flag, restart.
+- **The upload.** `GET /ota` is a page with a file picker; `POST /ota` streams the image into
+  the inactive slot through `esp_ota_begin/write/end`. `make ota HOST=<ip>` does the same with
+  `curl`. On success the flag is cleared and the station restarts into the new image; on any
+  failure the running firmware is untouched and the page says why.
+- **Signed images.** `CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT` + RSA-3072: the build appends a
+  signature block (`make ota-key` makes the key once; it is gitignored and must be backed up),
+  and `esp_ota_end` rejects an image whose signature does not verify against the public key in
+  the *running* app's own signature block. So the key that signed what a station runs is the
+  only key it accepts, from the first USB flash onward; changing keys means a USB flash. Secure
+  Boot proper (which burns eFuses and cannot be undone) is not enabled.
+- **Rollback.** `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`: a new image boots once as
+  PENDING_VERIFY. The core calls `app_healthy` on its first ServerSync and the glue marks the
+  image valid; if five minutes pass without one, the glue restarts and the bootloader boots the
+  previous image. A broken build therefore costs one reboot, not a ladder.
+
+Costs: ~50 KB of flash for the HTTP server and OTA code, and 0 bytes of internal RAM in a
+normal boot (`station_ota_esp.c` has no static state beyond a handle). The partition table has
+had two 3 MB slots since the scaffold; the signed image is 1.6 MB.
+
 ## What `main` does
 
 Nothing but ordering, and it should stay short enough to read in one screen:
@@ -239,7 +277,8 @@ Nothing but ordering, and it should stay short enough to read in one screen:
 bsp_init()                  PMIC rails, I2C, expander, ES7210 off the bus, ES8388 up, LCD, touch
 contracts_init()            ring buffers, queues
 station_init()              NVS config load, state machine, hands handles to the others
-audio_start()  mumble_start()  ui_start()
+audio_start()               skipped in an update-mode boot (station_update_mode())
+ui_start()  station_start()
 ```
 
 If `main` grows a decision, it belongs in `station`.
