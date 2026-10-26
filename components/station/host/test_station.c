@@ -388,6 +388,25 @@ int main(void)
         }
     }
 
+    // ---- WiFi but no server: no connection attempts; configuration opens, saying why ----
+    reset_log();
+    c = configured();
+    c.host[0] = 0;
+    s = station_core_create(&ops, &c);
+    CHECK(n_wifi_connect == 1);
+    station_core_on_wifi_up(s, "10.0.0.7");
+    CHECK(n_srv_connect == 0 && station_core_snapshot(s)->state == STATION_STATE_UNCONFIGURED);
+    CHECK(!strcmp(station_core_snapshot(s)->reason, "no server set"));
+    cmd(s, STATION_CMD_SPLASH_DONE, 0);
+    CHECK(count(STATION_EVT_OPEN_CONFIG) == 1);
+    clock_ms += STATION_BACKOFF_MAX_MS; station_core_tick(s);
+    CHECK(n_srv_connect == 0);                                          // nothing scheduled to retry
+    f = (station_cmd_t){ .kind = STATION_CMD_SET_FIELD, .field = STATION_FIELD_HOST }; strcpy(f.str, "192.168.8.1");
+    station_core_command(s, &f);
+    cmd(s, STATION_CMD_SAVE_CONFIG, 0);
+    CHECK(n_srv_connect == 1 && station_core_snapshot(s)->state == STATION_STATE_CONNECTING);   // setting it connects
+    station_core_destroy(s);
+
     // ---- volume: the Initial volume setting at boot, then live, clamped, never saved ----
     reset_log(); n_volume = 0;
     c = configured();

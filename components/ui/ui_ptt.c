@@ -110,10 +110,12 @@ static void draw_speaker(lv_event_t *e)
     }
 }
 
+// A percentage of the track, resolved by LVGL's layout: reading the track's height here
+// gave 0 when the screen had not been laid out yet, so the bar stayed empty until the
+// first drag (bench, 2026-10-26).
 static void show_volume(void)
 {
-    int32_t h = lv_obj_get_content_height(vol_track);
-    lv_obj_set_height(vol_fill, h * (volume < 0 ? 0 : volume) / 100);
+    lv_obj_set_height(vol_fill, LV_PCT(volume < 0 ? 0 : volume));
     lv_obj_invalidate(vol_icon);
 }
 

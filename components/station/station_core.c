@@ -105,13 +105,25 @@ static void enter_update(station_core_t *s)
     if (s->ops.ota_serve) s->ops.ota_serve(s->ops.ctx);
 }
 
+// WiFi is up: the server, unless there is none to connect to.
+static void connect_server(station_core_t *s)
+{
+    if (!s->snap.config.host[0]) {                    // nothing to retry: say so, and configuration opens
+        set_reason(s, "no server set");
+        set_state(s, STATION_STATE_UNCONFIGURED);
+        if (s->splash_done) emit(s, STATION_EVT_OPEN_CONFIG, 0);
+        return;
+    }
+    set_state(s, STATION_STATE_CONNECTING);
+    s->ops.server_connect(s->ops.ctx, &s->snap.config);
+}
+
 static void start_connecting(station_core_t *s)
 {
     if (!s->snap.config.wifi_ssid[0]) { set_state(s, STATION_STATE_UNCONFIGURED); return; }
     if (s->wifi_up) {
         if (s->update_mode) { enter_update(s); return; }
-        set_state(s, STATION_STATE_CONNECTING);
-        s->ops.server_connect(s->ops.ctx, &s->snap.config);
+        connect_server(s);
     } else {
         set_state(s, STATION_STATE_WIFI_CONNECTING);
         s->ops.wifi_connect(s->ops.ctx, s->snap.config.wifi_ssid, s->snap.config.wifi_psk);
@@ -166,8 +178,7 @@ void station_core_on_wifi_up(station_core_t *s, const char *ip)
     strncpy(s->snap.ip, ip ? ip : "", sizeof s->snap.ip - 1);
     if (s->snap.state == STATION_STATE_WIFI_CONNECTING || s->snap.state == STATION_STATE_WIFI_FAILED) {
         if (s->update_mode) { enter_update(s); return; }
-        set_state(s, STATION_STATE_CONNECTING);
-        s->ops.server_connect(s->ops.ctx, &s->snap.config);
+        connect_server(s);
     }
 }
 
