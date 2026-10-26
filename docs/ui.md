@@ -82,6 +82,12 @@ A station **hears only the channel it has joined**.
   makes that the easy target while the other three stay reachable.
 - If the finger is **still down when the grow animation completes**, transmission begins.
 - **Any press on the joined (grown) button transmits** for as long as it is held.
+- **PTT mode** (decided 2026-10-26; Audio configuration, *PTT mode*): **Latching, the default** -
+  the first tap on a button whose channel is not joined joins it; a tap on the joined button
+  starts transmitting and the next tap stops it; a tap on another button while transmitting
+  stops and joins that channel. **Momentary** keeps the press-and-hold behaviour above:
+  transmit while held, starting when the grow animation completes if the first press is held.
+  The thick pale border on the joined button shows transmission in both modes.
 - **Two-finger swipe** opens the configuration UI.
 - **One-finger vertical swipe, anywhere on the screen**, sets the earpiece volume (decided
   2026-10-26): up is louder. A bar on the right edge shows the volume at all times, under a
@@ -160,7 +166,7 @@ The data model (`station_nvs.c`):
 | `station` | `name` | str | root pane; Mumble username |
 | `station` | `host`, `port`, `cert_fp` | str, u16, str | Audio configuration pane |
 | `ch0`..`ch3` | `label`, `channel`, `color` | str, str (path, ≤63), u8 | `color` indexes the palette |
-| `audio` | `bitrate`, `init_vol`, `sidetone_db` | u32, u8, i8 | init_vol: the volume at boot, 0..100 (the PTT drag is never stored); sidetone: -60 = off, never above 0 |
+| `audio` | `bitrate`, `init_vol`, `sidetone_db`, `ptt_mode` | u32, u8, i8, u8 | init_vol: the volume at boot, 0..100 (the PTT drag is never stored); sidetone: -60 = off, never above 0; ptt_mode: 0 latching (default), 1 momentary |
 | `system` | `ntp`, `tz`, `syslog`, `syslog_port` | str, str, str, u16 | SNTP fallback server, POSIX TZ, syslog destination (empty = off) |
 | `station` | `update` | u8 | set by `Enable remote configuration`; the next boot serves the page, and leaving the mode clears it |
 | `station` | `chans` | blob | the server's channel paths as last seen, '\n'-joined, for the page and the touch list in that mode |
@@ -217,6 +223,9 @@ no audio and no Mumble that serves the configuration page; the splash then reads
 (the URL must not wrap; the station name gives way to it), and the entry reads `Disable remote
 configuration`. The Audio pane shows the running firmware version. Both are in the tour
 (`splash-update`, `config-root-update`).
+
+**Choice fields** (`STATION_KIND_CHOICE`, e.g. PTT mode) list their options from the schema on a
+generic pane (`PANE_CHOICE`) and as a select on the web page.
 
 **The panes render from the schema.** `contracts/station_schema.c` lists every field with its
 label, group, kind and limits; the root list is the schema's groups, the Channel pane shows the

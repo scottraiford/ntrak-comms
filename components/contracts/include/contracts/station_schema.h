@@ -19,6 +19,7 @@ typedef enum {
     STATION_KIND_CHANNEL,    // text, offered the server's channel paths
     STATION_KIND_PALETTE,    // index into station_palette
     STATION_KIND_DB,         // integer min..max in dB, offered station_db_presets
+    STATION_KIND_CHOICE,     // an index 0..n_choices-1 into `choices`
 } station_kind_t;
 
 typedef struct {
@@ -31,6 +32,8 @@ typedef struct {
     int32_t         min, max;   // NUMBER, DB, PALETTE
     uint16_t        max_len;    // strings, excluding the terminator
     const char     *help;       // one line, or NULL
+    const char *const *choices; // CHOICE: the options' names, in index order
+    uint8_t         n_choices;
 } station_schema_t;
 
 typedef struct { const char *id; const char *title; } station_group_t;

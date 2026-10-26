@@ -60,6 +60,9 @@ static int button_for(const station_core_t *s, const char *path)
     return -1;
 }
 
+// Latching: a tap on the joined button toggles transmission; the first tap on another only joins.
+static bool latching(const station_core_t *s) { return s->snap.config.ptt_mode != STATION_PTT_MOMENTARY; }
+
 static void set_reason(station_core_t *s, const char *r)
 {
     strncpy(s->snap.reason, r ? r : "", sizeof s->snap.reason - 1);
@@ -258,7 +261,7 @@ void station_core_on_self_channel(station_core_t *s, const char *channel)
         s->joining = -1;
         if (j == idx) {
             emit(s, STATION_EVT_JOINED, j);
-            if (s->held[j] && s->grown[j]) mic(s, true);     // the gate: confirmed AND grown AND still held
+            if (!latching(s) && s->held[j] && s->grown[j]) mic(s, true);     // momentary: confirmed AND grown AND still held
         } else {
             emit(s, STATION_EVT_JOIN_DENIED, j);
         }
@@ -295,6 +298,7 @@ static void save_config(station_core_t *s)
     for (int i = 0; i < STATION_BUTTONS; i++)
         if (strcmp(old->buttons[i].channel, new->buttons[i].channel)) channels_changed = true;
 
+    if (old->ptt_mode != new->ptt_mode) mic(s, false);         // a latched transmission must not outlive its mode
     s->snap.config = *new;
     s->ops.config_save(s->ops.ctx, &s->snap.config);
     apply_bitrate(s);
@@ -332,8 +336,9 @@ void station_core_command(station_core_t *s, const station_cmd_t *cmd)
     case STATION_CMD_BUTTON_DOWN:
         s->held[i] = true;
         if (s->snap.state != STATION_STATE_READY || !s->snap.button_available[i]) break;
-        if (s->snap.joined == i) { mic(s, true); break; }          // already there: transmit now
+        if (s->snap.joined == i) { mic(s, latching(s) ? !s->mic_on : true); break; }   // already there: transmit (or, latched, toggle)
         if (s->joining >= 0) break;                                  // one join at a time
+        mic(s, false);                                               // never keep transmitting into a channel being left
         s->joining = i;
         s->grown[i] = false;
         s->join_deadline = now(s) + STATION_JOIN_TIMEOUT_MS;
@@ -343,12 +348,12 @@ void station_core_command(station_core_t *s, const station_cmd_t *cmd)
 
     case STATION_CMD_BUTTON_UP:
         s->held[i] = false;
-        if (s->mic_on && s->snap.joined == i) mic(s, false);
+        if (!latching(s) && s->mic_on && s->snap.joined == i) mic(s, false);   // latched: the next tap ends it
         break;
 
     case STATION_CMD_GROW_DONE:
         s->grown[i] = true;
-        if (s->snap.joined == i && s->held[i] && s->joining < 0) mic(s, true);
+        if (!latching(s) && s->snap.joined == i && s->held[i] && s->joining < 0) mic(s, true);
         break;
 
     case STATION_CMD_SET_FIELD:

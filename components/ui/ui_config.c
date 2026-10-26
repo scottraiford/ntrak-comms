@@ -13,7 +13,7 @@
 #include <time.h>
 
 enum { PANE_ROOT, PANE_WIFI, PANE_WIFI_SCAN, PANE_CHANNELS, PANE_CHANNEL, PANE_PALETTE,
-       PANE_GROUP, PANE_KEYBOARD, PANE_SIDETONE, PANE_CHANNEL_LIST };   // PANE_GROUP: index = station_groups() index
+       PANE_GROUP, PANE_KEYBOARD, PANE_SIDETONE, PANE_CHANNEL_LIST, PANE_CHOICE };   // PANE_GROUP: index = station_groups() index
 
 // Sidetone presets (contracts/station_schema.c): your own voice in the earpiece; -60 dB is off.
 static const char *sidetone_name(int db)
@@ -61,7 +61,8 @@ static const char *field_name(int f)
 static bool field_numeric(int f)
 {
     const station_schema_t *e = station_schema_find((station_field_t)f);
-    return e && (e->kind == STATION_KIND_NUMBER || e->kind == STATION_KIND_DB || e->kind == STATION_KIND_PALETTE);
+    return e && (e->kind == STATION_KIND_NUMBER || e->kind == STATION_KIND_DB || e->kind == STATION_KIND_PALETTE ||
+                 e->kind == STATION_KIND_CHOICE);
 }
 
 static void field_get(const station_config_t *c, int f, int i, char *out, size_t cap)
@@ -304,6 +305,7 @@ static void field_cb(lv_event_t *e)
     case STATION_KIND_CHANNEL: push(PANE_CHANNEL_LIST, i, 0); break;
     case STATION_KIND_PALETTE: push(PANE_PALETTE, i, 0); break;
     case STATION_KIND_DB:      push(PANE_SIDETONE, 0, 0); break;
+    case STATION_KIND_CHOICE:  push(PANE_CHOICE, i, field); break;
     default:                   push(PANE_KEYBOARD, i, field); break;
     }
 }
@@ -323,6 +325,23 @@ static void palette_cb(lv_event_t *e)
 {
     edit.buttons[top()->index].color = (uint8_t)(intptr_t)lv_event_get_user_data(e);
     pop();
+}
+
+// A choice field: the option picked becomes the field's index value.
+static void choice_cb(lv_event_t *e)
+{
+    frame_t *fr = top();
+    station_config_set_field(&edit, fr->field, fr->index, NULL, (int32_t)(intptr_t)lv_event_get_user_data(e));
+    pop();
+}
+
+static const char *choice_name(int field, int index)
+{
+    const station_schema_t *sc = station_schema_find((station_field_t)field);
+    char v[8];
+    field_get(&edit, field, index, v, sizeof v);
+    int k = atoi(v);
+    return sc && k >= 0 && k < sc->n_choices ? sc->choices[k] : v[0] ? "?" : "";
 }
 
 static void sidetone_cb(lv_event_t *e)
@@ -397,6 +416,12 @@ static void render_info(void)
         lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
         lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         preview_button(row, fr->index, 96, 64);
+        break;
+    }
+    case PANE_CHOICE: {
+        const station_schema_t *sc = station_schema_find((station_field_t)fr->field);
+        if (sc) { snprintf(buf, sizeof buf, "%s: %s", sc->label, choice_name(fr->field, fr->index)); info_line("%s", buf); }
+        if (sc && sc->help) info_line("%s", sc->help);
         break;
     }
     case PANE_SIDETONE:
@@ -501,6 +526,7 @@ static void render_list(void)
         for (size_t k = 0; k < n; k++) {
             if (sc[k].per_button || fr->index >= (int)ng || strcmp(sc[k].group, g[fr->index].id)) continue;
             if (sc[k].kind == STATION_KIND_DB) { item_kv(sc[k].label, sidetone_name(edit.sidetone_db), field_cb, sc[k].field); continue; }
+            if (sc[k].kind == STATION_KIND_CHOICE) { item_kv(sc[k].label, choice_name(sc[k].field, 0), field_cb, sc[k].field); continue; }
             field_get(&edit, sc[k].field, 0, v, sizeof v);
             item_kv(sc[k].label, v, field_cb, sc[k].field);
         }
@@ -515,6 +541,17 @@ static void render_list(void)
         }
         item("Custom name...", channel_list_cb, -1);
         break;
+    case PANE_CHOICE: {
+        const station_schema_t *sc = station_schema_find((station_field_t)fr->field);
+        char v[8];
+        field_get(&edit, fr->field, fr->index, v, sizeof v);
+        for (int k = 0; sc && k < sc->n_choices; k++) {
+            char text[48];
+            snprintf(text, sizeof text, "%s%s", sc->choices[k], k == atoi(v) ? "   (current)" : "");
+            item(text, choice_cb, k);
+        }
+        break;
+    }
     case PANE_SIDETONE:
         for (int k = 0; k < STATION_DB_PRESETS; k++) {
             char text[32];
@@ -570,6 +607,7 @@ static const char *pane_title(const frame_t *fr)
     }
     case PANE_KEYBOARD: return field_name(fr->field);
     case PANE_SIDETONE: return "Sidetone";
+    case PANE_CHOICE: { const station_schema_t *sc = station_schema_find((station_field_t)fr->field); return sc ? sc->label : ""; }
     case PANE_CHANNEL_LIST: return "Channel";
     }
     return "";
@@ -686,6 +724,6 @@ void ui_config_update(const station_evt_t *ev)
 void ui_config_debug_goto(int pane, int index)
 {
     int field = 0;
-    if (pane == PANE_KEYBOARD) field = index, index = 0;
+    if (pane == PANE_KEYBOARD || pane == PANE_CHOICE) field = index, index = 0;
     push(pane, index, field);
 }

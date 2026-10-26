@@ -319,6 +319,7 @@ static void s_channel(void)      { ui_config_debug_goto(4, 2); shot("config-chan
 static void s_palette(void)      { ui_config_debug_goto(5, 2); shot("config-palette"); }
 static void s_audio(void)        { ui_debug_close_config(); ui_open_config(); ui_config_debug_goto(6, 2); shot("config-audio"); }
 static void s_sidetone(void)     { ui_config_debug_goto(8, 0); shot("config-sidetone"); }
+static void s_pttmode(void)      { ui_debug_close_config(); ui_open_config(); ui_config_debug_goto(6, 2); ui_config_debug_goto(10, STATION_FIELD_PTT_MODE); shot("config-ptt-mode"); }
 static void s_system(void)       { ui_debug_close_config(); ui_open_config(); ui_config_debug_goto(6, 3); shot("config-system"); }
 static void s_configure(void)    { snprintf(fs.staged.wifi_ssid, 33, "NTRAK-Layout"); station_cmd_t c = { .kind = STATION_CMD_SAVE_CONFIG }; fs_send(NULL, &c); ui_debug_close_config(); shot("splash-connecting"); }
 static void s_ptt_idle(void)     { shot("ptt-idle"); }
@@ -347,7 +348,7 @@ static void s_done(void)
 static const step_t tour[] = {
     { 500, s_splash_early }, { 2600, s_splash_mid }, { 2800, s_splash_tap }, { 3000, s_splash_tapped }, { 5300, s_config_root }, { 5500, s_wifi }, { 5600, s_wifi_failed }, { 5700, s_scan },
     { 6800, s_scan_shot }, { 7000, s_keyboard }, { 7100, s_typed }, { 7300, s_channels }, { 7500, s_channel }, { 7700, s_palette },
-    { 7900, s_audio }, { 8000, s_sidetone }, { 8050, s_system }, { 8100, s_configure }, { 10800, s_ptt_idle }, { 11000, s_press1 }, { 11200, s_growing },
+    { 7900, s_audio }, { 8000, s_sidetone }, { 8030, s_pttmode }, { 8050, s_system }, { 8100, s_configure }, { 10800, s_ptt_idle }, { 11000, s_press1 }, { 11200, s_growing },
     { 11900, s_transmitting }, { 12300, s_joined_idle },
     { 12350, v1_down }, { 12400, v1_m1 }, { 12450, v1_m2 }, { 12500, v1_up }, { 12560, v1_shot },
     { 12600, v2_down }, { 12650, v2_m1 }, { 12700, v2_m2 }, { 12750, v2_up }, { 12810, v2_shot },

@@ -48,7 +48,7 @@ static const station_ops_t ops = {
 
 static station_config_t configured(void)
 {
-    station_config_t c = { .port = 64738, .bitrate = 32000 };
+    station_config_t c = { .port = 64738, .bitrate = 32000, .ptt_mode = STATION_PTT_MOMENTARY };   // the press-and-hold tests; latching has its own below
     strcpy(c.wifi_ssid, "layout"); strcpy(c.wifi_psk, "rails"); strcpy(c.host, "10.0.0.1"); strcpy(c.name, "tower");
     const char *ch[] = { "Lobby", "Red", "Blue", "Missing" };
     for (int i = 0; i < STATION_BUTTONS; i++) strcpy(c.buttons[i].channel, ch[i]);
@@ -376,7 +376,7 @@ int main(void)
             station_config_t cfg = { 0 };
             char out[96];
             int idx = sc[i].per_button ? STATION_BUTTONS - 1 : 0;
-            if (sc[i].kind == STATION_KIND_NUMBER || sc[i].kind == STATION_KIND_DB || sc[i].kind == STATION_KIND_PALETTE) {
+            if (sc[i].kind == STATION_KIND_NUMBER || sc[i].kind == STATION_KIND_DB || sc[i].kind == STATION_KIND_PALETTE || sc[i].kind == STATION_KIND_CHOICE) {
                 CHECK(station_config_set_field(&cfg, sc[i].field, idx, NULL, sc[i].max));
                 CHECK(station_config_get_field(&cfg, sc[i].field, idx, out, sizeof out) && atoi(out) == sc[i].max);
             } else {
@@ -386,6 +386,43 @@ int main(void)
                 CHECK(station_config_get_field(&cfg, sc[i].field, idx, out, sizeof out) && !strcmp(out, v));   // max_len fits the struct
             }
         }
+    }
+
+    // ---- latching PTT (the default): first tap joins, next tap transmits, next stops ----
+    {
+        reset_log();
+        station_config_t lc = configured();
+        lc.ptt_mode = STATION_PTT_LATCHING;
+        station_core_t *ls = station_core_create(&ops, &lc);
+        station_core_on_wifi_up(ls, "10.0.0.7");
+        station_core_on_server_connected(ls);
+        bool all[STATION_BUTTONS] = { true, true, true, true };
+        station_core_on_channels(ls, all);
+        station_core_on_self_channel(ls, "Lobby");                       // joined button 0 at sync
+        reset_log();
+        cmd(ls, STATION_CMD_BUTTON_DOWN, 1); cmd(ls, STATION_CMD_BUTTON_UP, 1);   // a tap on Red: join only
+        CHECK(n_join == 1 && !mic_state);
+        cmd(ls, STATION_CMD_GROW_DONE, 1);
+        station_core_on_self_channel(ls, "Red");
+        CHECK(station_core_snapshot(ls)->joined == 1 && !mic_state);      // joined, not transmitting
+        cmd(ls, STATION_CMD_BUTTON_DOWN, 1);
+        CHECK(mic_state);                                                 // a tap: on
+        cmd(ls, STATION_CMD_BUTTON_UP, 1);
+        CHECK(mic_state);                                                 // the release does not end it
+        cmd(ls, STATION_CMD_BUTTON_DOWN, 1); cmd(ls, STATION_CMD_BUTTON_UP, 1);
+        CHECK(!mic_state);                                                // the next tap does
+        cmd(ls, STATION_CMD_BUTTON_DOWN, 1); cmd(ls, STATION_CMD_BUTTON_UP, 1);
+        CHECK(mic_state);
+        cmd(ls, STATION_CMD_BUTTON_DOWN, 2); cmd(ls, STATION_CMD_BUTTON_UP, 2);   // another channel while latched on
+        CHECK(!mic_state && n_join == 2);                                 // off first, then only a join
+        cmd(ls, STATION_CMD_GROW_DONE, 2);
+        station_core_on_self_channel(ls, "Blue");
+        CHECK(!mic_state);
+        cmd(ls, STATION_CMD_BUTTON_DOWN, 2);
+        CHECK(mic_state);
+        station_core_on_server_lost(ls, -2, NULL);
+        CHECK(!mic_state);                                                // a lost server ends a latched transmission
+        station_core_destroy(ls);
     }
 
     // ---- WiFi but no server: no connection attempts; configuration opens, saying why ----

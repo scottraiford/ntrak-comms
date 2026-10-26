@@ -76,6 +76,7 @@ esp_err_t station_nvs_load(station_config_t *cfg)
         nvs_get_u32(h, "bitrate", &cfg->bitrate);
         nvs_get_i8(h, "sidetone_db", &cfg->sidetone_db);
         nvs_get_u8(h, "init_vol", &cfg->initial_volume);
+        nvs_get_u8(h, "ptt_mode", &cfg->ptt_mode);
         nvs_close(h);
     }
     if (nvs_open("system", NVS_READONLY, &h) == ESP_OK) {
@@ -116,6 +117,7 @@ esp_err_t station_nvs_save(const station_config_t *cfg)
     if ((err = nvs_open("audio", NVS_READWRITE, &h)) != ESP_OK) return err;
     nvs_set_u32(h, "bitrate", cfg->bitrate);
     nvs_set_u8(h, "init_vol", cfg->initial_volume);
+    nvs_set_u8(h, "ptt_mode", cfg->ptt_mode);
     nvs_erase_key(h, "volume");                 // the old live-volume key; Initial volume replaces it
     nvs_set_i8(h, "sidetone_db", cfg->sidetone_db);
     nvs_commit(h); nvs_close(h);
