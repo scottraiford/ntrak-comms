@@ -52,6 +52,15 @@ void audio_pipeline_set_bitrate(audio_pipeline_t *p, int bitrate);      // appli
 void audio_pipeline_condition(audio_pipeline_t *p, int16_t *mic);
 #define AP_MIC_HPF_HZ 200
 
+// Echo suppression by ducking: while far-end audio has played in the last AP_DUCK_HOLD_MS (it
+// reaches the mic through the earpiece, after the playback DMA's ~60 ms), the transmitted mic is
+// cut by AP_DUCK_DB - unless the mic is louder than that far-end audio by AP_DUCK_TALK_DB, which
+// is the local talker, not the echo. Sidetone is not ducked. Ramped per sample, never clicks.
+#define AP_DUCK_DB        24
+#define AP_DUCK_HOLD_MS  200
+#define AP_DUCK_TALK_DB    0
+bool audio_pipeline_ducking(const audio_pipeline_t *p);   // the last captured frame was ducked
+
 bool audio_pipeline_capture(audio_pipeline_t *p, const int16_t *mic, audio_packet_t *out);
 
 // One packet from the server (session, sequence, Opus data).

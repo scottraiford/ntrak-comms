@@ -203,5 +203,36 @@ int main(void)
         CHECK(gain[2] > -0.5 && gain[2] < 0.5);                        // speech: untouched
         audio_pipeline_destroy(hp);
     }
+    // ---- ducking: echo of the far end is cut, the local talker and a quiet channel are not ----
+    {
+        make_tone(440, 8000);
+        audio_pipeline_t *far = make(-60, 100);                       // the far end's encoder
+        audio_pipeline_set_mic_muted(far, false);
+        audio_pipeline_t *st = make(-60, 100);                        // the station: plays the far end, sends its mic
+        audio_pipeline_set_mic_muted(st, false);
+        OpusDecoder *chk; int e; chk = opus_decoder_create(RATE, 1, &e);
+        static int16_t mic[F], dec[F * 6];
+        audio_packet_t q;
+        double sent[3];                                               // echo, local talker, no far end
+        for (int phase = 0; phase < 3; phase++) {
+            double sq = 0; int cnt = 0;
+            for (int f = 0; f < 30; f++) {
+                if (phase < 2 && audio_pipeline_capture(far, tone + (size_t)(f % 60) * F, &q)) { q.session = 99; audio_pipeline_receive(st, &q, (uint32_t)(f * 20 + phase * 1000)); }
+                // the mic: the far end's tone 20 dB down (echo), or a local voice at full level
+                for (int i = 0; i < F; i++) mic[i] = phase == 1 ? (int16_t)(12000 * sin(2 * M_PI * 700 * i / (double)RATE)) : (int16_t)(tone[(f % 60) * F + i] / 10);
+                if (audio_pipeline_capture(st, mic, &q) && f >= 10) {
+                    int n = opus_decode(chk, q.data, q.len, dec, F * 6, 0);
+                    for (int i = 0; i < n; i++) { sq += (double)dec[i] * dec[i]; cnt++; }
+                }
+                audio_pipeline_render(st, mic, out, (uint32_t)(f * 20 + phase * 1000));
+            }
+            sent[phase] = 10 * log10(sq / (cnt ? cnt : 1) / (32768.0 * 32768.0) + 1e-12);
+            if (phase == 1) for (int f = 0; f < 20; f++) audio_pipeline_render(st, mic, out, (uint32_t)(1700 + f * 20));   // let the far end go quiet
+        }
+        CHECK(sent[0] < sent[2] - 15);                                // the echo leaves 15+ dB quieter than without a far end
+        CHECK(sent[1] > sent[2] + 5);                                 // the local talker still goes through, at full level
+        opus_decoder_destroy(chk);
+        audio_pipeline_destroy(far); audio_pipeline_destroy(st);
+    }
     DONE();
 }

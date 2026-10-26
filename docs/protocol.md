@@ -194,6 +194,21 @@ after queueing a packet, and the wait returns at once. The jitter buffer holds *
 ring: 3 descriptors instead of 4 is -20 ms, at the cost of 20 ms less tolerance for a stall
 (a flash erase stalls both cores' caches for tens of milliseconds).
 
+## Echo (bench, 2026-10-26)
+
+Two stations latched on in one channel echoed: each earpiece leaks into its own mic (acoustically,
+most in a handset, and through the TRRS plug's shared ground) and the station sends it back. Two
+fixes, no acoustic echo canceller:
+
+- **The ES8388's ALC boosts at most +11.5 dB** (ADCCONTROL10 MAXGAIN 011, was +23.5 dB). In pauses
+  it pulled the leaked far end up towards its target level.
+- **Ducking** (`audio_pipeline_capture`): while far-end audio has played in the last 200 ms - the
+  echo arrives after the playback DMA's ~60 ms - the transmitted mic is cut by 24 dB, unless it is
+  louder than that far-end audio, which is the local talker. The far end's level is a peak
+  decaying 1 dB per frame. Sidetone is not ducked. Cost: two passes over the frame. Talking over
+  each other partly cuts the quieter one out, which suits push-to-talk. `test_pipeline` checks
+  echo leaves 15+ dB quieter and a local talker goes through.
+
 ## The server's bandwidth limit
 
 `ServerSync.max_bandwidth` is the most a client may send in bits per second **including packet

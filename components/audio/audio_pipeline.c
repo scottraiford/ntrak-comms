@@ -25,6 +25,12 @@ struct audio_pipeline {
     int32_t  vol_q8, side_q8;
     int32_t  side_ramp;             // 0..256: the sidetone's gate, ramped one step per sample so it never clicks
     float    hpf_b[2][3], hpf_a[2][2], hpf_z[2][2];   // two biquad sections, transposed direct form II
+    int16_t *duck_buf;              // the ducked copy of the mic that is encoded
+    int64_t  far_sq;                // the far-end mix's energy, the latest rendered frame
+    int64_t  far_hold_sq;           // the loudest far-end frame still within AP_DUCK_HOLD_MS
+    int      far_hold_frames;       // frames left in that hold
+    int32_t  duck_q8, duck_gain;    // the ducked gain (Q8) and the gain now, ramped
+    bool     ducked;
     int      fifo_samples, prefill_samples, max_decode, units_per_frame, samples_per_unit;
 };
 
@@ -58,8 +64,11 @@ audio_pipeline_t *audio_pipeline_create(const audio_codec_ops_t *codec, const au
 
     p->enc = p->ops.enc_create(cfg->sample_rate, cfg->bitrate, cfg->complexity, alloc_fast);
     p->tmp = alloc_fast((size_t)p->max_decode * sizeof(int16_t));
+    p->duck_buf = alloc_fast((size_t)cfg->frame_samples * sizeof(int16_t));
+    p->duck_q8 = (int32_t)(256.0f * powf(10.0f, -AP_DUCK_DB / 20.0f));
+    p->duck_gain = 256;
     p->mix = alloc_fast((size_t)cfg->frame_samples * sizeof(int32_t));
-    bool ok = p->enc && p->tmp && p->mix;
+    bool ok = p->enc && p->tmp && p->mix && p->duck_buf;
     for (int i = 0; i < AP_MAX_TALKERS; i++) {
         p->t[i].dec = p->ops.dec_create(cfg->sample_rate, alloc_fast);
         p->t[i].fifo = alloc_slow((size_t)p->fifo_samples * sizeof(int16_t));
@@ -79,6 +88,7 @@ void audio_pipeline_destroy(audio_pipeline_t *p)
     }
     free(p->tmp);
     free(p->mix);
+    free(p->duck_buf);
     free(p);
 }
 
@@ -121,7 +131,19 @@ bool audio_pipeline_capture(audio_pipeline_t *p, const int16_t *mic, audio_packe
         p->tail_sent = true;                 // one closing frame carries the terminator bit
         last = true;
     }
-    int n = p->ops.enc_encode(p->enc, mic, p->cfg.frame_samples, out->data, AUDIO_MAX_ENCODED_BYTES);
+    // Ducking: the far end has played recently and the mic is not clearly louder - it is echo.
+    int F = p->cfg.frame_samples;
+    int64_t mic_sq = 0;
+    for (int i = 0; i < F; i++) mic_sq += (int64_t)mic[i] * mic[i];
+    const double talk = pow(10.0, AP_DUCK_TALK_DB / 10.0);
+    p->ducked = p->far_hold_frames > 0 && (double)mic_sq < talk * (double)p->far_hold_sq;
+    int32_t target = p->ducked ? p->duck_q8 : 256;
+    for (int i = 0; i < F; i++) {
+        if (p->duck_gain < target) p->duck_gain++;
+        else if (p->duck_gain > target) p->duck_gain--;
+        p->duck_buf[i] = (int16_t)((mic[i] * p->duck_gain) >> 8);
+    }
+    int n = p->ops.enc_encode(p->enc, p->duck_buf, F, out->data, AUDIO_MAX_ENCODED_BYTES);
     if (n <= 0) return false;
     out->session = 0;
     out->sequence = p->seq;
@@ -222,6 +244,15 @@ void audio_pipeline_render(audio_pipeline_t *p, const int16_t *mic, int16_t *out
         }
         if (t->count == 0 && (t->ending || (uint32_t)(now - t->last_rx) > AP_TALKER_TIMEOUT_MS)) slot_free(t);
     }
+    // The far end's level for ducking, before sidetone joins the mix; held for AP_DUCK_HOLD_MS.
+    p->far_sq = 0;
+    for (int k = 0; k < F; k++) p->far_sq += (int64_t)p->mix[k] * p->mix[k];
+    // A peak that decays 1 dB per frame, so a loud word does not hold the bar high for long.
+    const int64_t floor_sq = (int64_t)F * 33 * 33;                      // ~ -60 dBFS: silence is not far-end audio
+    if (p->far_sq > floor_sq) p->far_hold_frames = AP_DUCK_HOLD_MS * p->cfg.sample_rate / 1000 / F;
+    else if (p->far_hold_frames > 0) p->far_hold_frames--;
+    p->far_hold_sq = p->far_hold_frames > 0 ? (p->far_sq > p->far_hold_sq * 79 / 100 ? p->far_sq : p->far_hold_sq * 79 / 100) : 0;
+
     // Sidetone only while transmitting: hearing yourself is the sign you are on the
     // air. The gate ramps over 256 samples (~11 ms at 24 kHz) at each edge.
     int32_t target = p->muted ? 0 : 256;
@@ -234,6 +265,8 @@ void audio_pipeline_render(audio_pipeline_t *p, const int16_t *mic, int16_t *out
     } else p->side_ramp = target;
     for (int k = 0; k < F; k++) out[k] = clip16((p->mix[k] * p->vol_q8) >> 8);
 }
+
+bool audio_pipeline_ducking(const audio_pipeline_t *p) { return p->ducked; }
 
 int audio_pipeline_active_talkers(const audio_pipeline_t *p)
 {

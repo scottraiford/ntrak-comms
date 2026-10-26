@@ -38,14 +38,14 @@ static uint32_t now_ms(void)          { return (uint32_t)(esp_timer_get_time() /
 // Bring-up aid: every 5 s, what came in on each I2S slot, what went out, and how
 // long the frame's work took. Both capture slots, because which one the ES8388
 // puts the headset mic on is a bench question.
-typedef struct { uint32_t frames, bad_reads; int64_t sq_l, sq_r, sq_out; int peak_l, peak_r, peak_out; int64_t enc_max, work_max; } diag_t;
+typedef struct { uint32_t frames, bad_reads, ducked; int64_t sq_l, sq_r, sq_out; int peak_l, peak_r, peak_out; int64_t enc_max, work_max; } diag_t;
 static diag_t dg;
 static int dbfs(int64_t sq, uint32_t n) { if (!n || !sq) return -99; return (int)(10.0 * log10((double)sq / n / (32768.0 * 32768.0))); }
 static void diag_log(bool muted)
 {
     uint32_t n = dg.frames * AUDIO_FRAME;
-    ESP_LOGI(TAG, "diag: %lu frames, %lu bad reads | in L %d dBFS (peak %d) R %d dBFS (peak %d) | out %d dBFS (peak %d) | mic %s | encode max %lld us, frame work max %lld us",
-             (unsigned long)dg.frames, (unsigned long)dg.bad_reads, dbfs(dg.sq_l, n), dg.peak_l, dbfs(dg.sq_r, n), dg.peak_r,
+    ESP_LOGI(TAG, "diag: %lu frames, %lu bad reads, %lu ducked | in L %d dBFS (peak %d) R %d dBFS (peak %d) | out %d dBFS (peak %d) | mic %s | encode max %lld us, frame work max %lld us",
+             (unsigned long)dg.frames, (unsigned long)dg.bad_reads, (unsigned long)dg.ducked, dbfs(dg.sq_l, n), dg.peak_l, dbfs(dg.sq_r, n), dg.peak_r,
              dbfs(dg.sq_out, n), dg.peak_out, muted ? "closed" : "OPEN", dg.enc_max, dg.work_max);
     memset(&dg, 0, sizeof dg);
 }
@@ -93,6 +93,7 @@ static void audio_task(void *arg)
         audio_packet_t pkt;
         int64_t t_enc = esp_timer_get_time();
         bool got = audio_pipeline_capture(pipe_, mic, &pkt);
+        if (got && audio_pipeline_ducking(pipe_)) dg.ducked++;
         if (esp_timer_get_time() - t_enc > dg.enc_max) dg.enc_max = esp_timer_get_time() - t_enc;
         if (got) {
             if (xRingbufferSend(contracts->tx_ring, &pkt, sizeof pkt, 0) != pdTRUE) ESP_LOGD(TAG, "tx ring full");
