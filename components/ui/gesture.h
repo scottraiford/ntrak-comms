@@ -25,3 +25,17 @@ void      gesture_init(gesture_state_t *g);
 // device should report. Returns a swipe when one completes.
 gesture_t gesture_feed(gesture_state_t *g, const touch_point_t *pts, int n,
                        uint32_t now_ms, gesture_out_t *out);
+
+// One finger on the PTT screen: a press, a volume drag, or nothing. Nothing is
+// sent until the finger has either stayed put for PRESS_DECIDE_MS (a press),
+// moved PRESS_MOVE_PX mostly vertically (volume) or mostly sideways (ignored),
+// or lifted (a tap, sent as a press and a release). A volume swipe that starts
+// on a button therefore never joins its channel or opens the mic.
+typedef enum { PRESS_PENDING = 0, PRESS_BUTTON, PRESS_VOLUME, PRESS_IGNORE } press_kind_t;
+#define PRESS_DECIDE_MS   120
+#define PRESS_MOVE_PX      24
+#define VOLUME_TRAVEL_PX  200      // a drag this long spans the whole 0..100 range
+
+press_kind_t gesture_classify_press(int dx, int dy, uint32_t elapsed_ms);
+// The volume for a drag dy pixels down (negative = up = louder) from v0, clamped.
+int          gesture_volume_from_drag(int v0, int dy);

@@ -88,7 +88,7 @@ static uint32_t key_ring[32];
 static _Atomic unsigned key_w, key_r;
 static void key_push(uint32_t k) { if (key_w - key_r < 32) key_ring[key_w++ % 32] = k; }
 
-static _Atomic int a_mic_muted = 1, a_volume = 80, a_sidetone = -12, a_bitrate = 32000, a_swipe, a_wifi_pending, a_scan_pending;
+static _Atomic int a_mic_muted = 1, a_volume = STATION_VOLUME_BOOT, a_sidetone = -12, a_bitrate = 32000, a_swipe, a_wifi_pending, a_scan_pending;
 
 // ---------------------------------------------------------------- paths
 
@@ -128,7 +128,7 @@ static bool resource(const char *name, char *out, size_t cap)
 static const char *CSV_HEADER =
     "station,name,wifi_ssid,wifi_psk,host,port,cert_fp,"
     "b1_label,b1_channel,b1_color,b2_label,b2_channel,b2_color,"
-    "b3_label,b3_channel,b3_color,b4_label,b4_channel,b4_color,bitrate,volume,sidetone_db,"
+    "b3_label,b3_channel,b3_color,b4_label,b4_channel,b4_color,bitrate,sidetone_db,"
     "ntp_server,timezone,syslog_host,syslog_port";
 
 // Splits a CSV line in place; a field in double quotes may hold commas (the time zone does).
@@ -167,7 +167,7 @@ static bool column_field(const char *col, int *field, int *index)
     static const struct { const char *col; int field; } plain[] = {
         { "name", STATION_FIELD_NAME }, { "wifi_ssid", STATION_FIELD_WIFI_SSID }, { "wifi_psk", STATION_FIELD_WIFI_PSK },
         { "host", STATION_FIELD_HOST }, { "port", STATION_FIELD_PORT }, { "cert_fp", STATION_FIELD_CERT_FP },
-        { "bitrate", STATION_FIELD_BITRATE }, { "volume", STATION_FIELD_VOLUME }, { "sidetone_db", STATION_FIELD_SIDETONE },
+        { "bitrate", STATION_FIELD_BITRATE }, { "sidetone_db", STATION_FIELD_SIDETONE },
         { "ntp_server", STATION_FIELD_NTP_SERVER }, { "timezone", STATION_FIELD_TIMEZONE },
         { "syslog_host", STATION_FIELD_SYSLOG_HOST }, { "syslog_port", STATION_FIELD_SYSLOG_PORT },
     };
@@ -193,7 +193,7 @@ static void cfg_row(const station_config_t *c, const char *station, char *out, s
 {
     static const char *cols[] = { "name", "wifi_ssid", "wifi_psk", "host", "port", "cert_fp",
         "b1_label", "b1_channel", "b1_color", "b2_label", "b2_channel", "b2_color",
-        "b3_label", "b3_channel", "b3_color", "b4_label", "b4_channel", "b4_color", "bitrate", "volume", "sidetone_db",
+        "b3_label", "b3_channel", "b3_color", "b4_label", "b4_channel", "b4_color", "bitrate", "sidetone_db",
         "ntp_server", "timezone", "syslog_host", "syslog_port" };
     size_t n = (size_t)snprintf(out, cap, "%s", station);
     for (size_t k = 0; k < sizeof cols / sizeof cols[0] && n < cap; k++) {
@@ -251,7 +251,7 @@ static void cfg_defaults(station_config_t *c)
 {
     memset(c, 0, sizeof *c);
     snprintf(c->name, sizeof c->name, "mac-station");
-    c->port = 64738; c->bitrate = 32000; c->volume = 80; c->sidetone_db = -12;
+    c->port = 64738; c->bitrate = 32000; c->sidetone_db = -12;
     for (int i = 0; i < STATION_BUTTONS; i++) { snprintf(c->buttons[i].label, 16, "Button %d", i + 1); c->buttons[i].color = (uint8_t)(i * 2); }
 }
 
@@ -309,6 +309,7 @@ static void op_ota_serve(void *c)
         fprintf(stderr, "remote configuration: port %u is taken - another copy of the app? (--port N picks another)\n", web_port);
 }
 static void op_mic(void *c, bool on) { (void)c; a_mic_muted = !on; }
+static void op_volume(void *c, uint8_t v) { (void)c; a_volume = v; }
 static void op_bitrate(void *c, uint32_t b) { (void)c; a_bitrate = (int)b; fprintf(stderr, "encoder bitrate %u bps\n", (unsigned)b); }
 // Syslog over UDP, like the device; `nc -ul 514` on this Mac shows the lines.
 static int syslog_fd = -1; static struct sockaddr_in syslog_addr; static char syslog_host[64]; static uint16_t syslog_port;
@@ -330,7 +331,7 @@ static void op_save(void *c, const station_config_t *cfg)
 {
     (void)c;
     csv_save(csv_path, station_id, cfg);
-    a_volume = cfg->volume; a_sidetone = cfg->sidetone_db;
+    a_sidetone = cfg->sidetone_db;
     char line[512]; station_syslog_ctx_t sc = syslog_ctx();
     pthread_mutex_lock(&snap_m); size_t n = station_syslog_config(line, sizeof line, &prev_cfg, cfg, &snap_shared, &sc); pthread_mutex_unlock(&snap_m);
     if (strcmp(prev_cfg.timezone, cfg->timezone)) apply_timezone(cfg->timezone);
@@ -507,7 +508,7 @@ int main(int argc, char **argv)
     if (server) snprintf(cfg.host, sizeof cfg.host, "%s", server);
     snprintf(cfg.wifi_ssid, sizeof cfg.wifi_ssid, "mac");     // the Mac has a network; the core proceeds to the server
     find_local_ip();
-    a_volume = cfg.volume; a_sidetone = cfg.sidetone_db; a_bitrate = (int)cfg.bitrate;
+    a_sidetone = cfg.sidetone_db; a_bitrate = (int)cfg.bitrate;
 
     static uint8_t logo[SPLASH_LOGO_BYTES];
     char logo_path[1100];
@@ -524,7 +525,7 @@ int main(int argc, char **argv)
     mq_init(&cap_ring, F * sizeof(int16_t), 4);
 
     audio_pipeline_cfg_t pc = { .sample_rate = RATE, .frame_samples = F, .bitrate = (int)cfg.bitrate, .complexity = 2,   // AUDIO_COMPLEXITY on the device
-                                .sidetone_db = cfg.sidetone_db, .volume = cfg.volume };
+                                .sidetone_db = cfg.sidetone_db, .volume = STATION_VOLUME_BOOT };
     pipe_ = audio_pipeline_create(&audio_codec_libopus, &pc, malloc, malloc);
     if (!pipe_) { fprintf(stderr, "audio pipeline failed\n"); return 1; }
 
@@ -547,7 +548,7 @@ int main(int argc, char **argv)
         .server_connect = station_bridge_server_connect, .server_disconnect = station_bridge_server_disconnect,
         .server_join = station_bridge_server_join, .resolve_channels = station_bridge_resolve_channels,
         .mic_enable = op_mic, .set_bitrate = op_bitrate, .config_save = op_save, .publish = op_publish,
-        .update_mode = op_update_mode, .ota_serve = op_ota_serve,
+        .update_mode = op_update_mode, .ota_serve = op_ota_serve, .set_volume = op_volume,
     };
     prev_cfg = cfg;
     apply_timezone(cfg.timezone);

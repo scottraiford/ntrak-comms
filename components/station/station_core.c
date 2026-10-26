@@ -140,6 +140,8 @@ station_core_t *station_core_create(const station_ops_t *ops, const station_conf
     s->joining = -1;
     s->backoff_ms = STATION_BACKOFF_MIN_MS;
     s->snap.state = STATION_STATE_BOOT;
+    s->snap.volume = STATION_VOLUME_BOOT;
+    if (s->ops.set_volume) s->ops.set_volume(s->ops.ctx, s->snap.volume);
     apply_bitrate(s);
     start_connecting(s);
     return s;
@@ -357,6 +359,13 @@ void station_core_command(station_core_t *s, const station_cmd_t *cmd)
         s->retry_pending = false;
         start_connecting(s);
         break;
+    case STATION_CMD_SET_VOLUME: {
+        uint8_t v = (uint8_t)(cmd->arg < 0 ? 0 : cmd->arg > 100 ? 100 : cmd->arg);
+        if (v == s->snap.volume) break;
+        s->snap.volume = v;                                      // published with the next event; the UI draws its own copy
+        if (s->ops.set_volume) s->ops.set_volume(s->ops.ctx, v);
+        break;
+    }
     case STATION_CMD_UPDATE_MODE:
         if (s->ops.update_mode) s->ops.update_mode(s->ops.ctx, cmd->arg != 0);   // the platform restarts; nothing to do here
         break;

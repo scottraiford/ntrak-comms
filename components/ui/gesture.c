@@ -81,3 +81,17 @@ gesture_t gesture_feed(gesture_state_t *g, const touch_point_t *pts, int n,
     }
     return result;
 }
+
+press_kind_t gesture_classify_press(int dx, int dy, uint32_t elapsed_ms)
+{
+    int ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
+    if (ay >= PRESS_MOVE_PX && ay >= ax) return PRESS_VOLUME;
+    if (ax >= PRESS_MOVE_PX) return PRESS_IGNORE;
+    return elapsed_ms >= PRESS_DECIDE_MS ? PRESS_BUTTON : PRESS_PENDING;
+}
+
+int gesture_volume_from_drag(int v0, int dy)
+{
+    int v = v0 - dy * 100 / VOLUME_TRAVEL_PX;
+    return v < 0 ? 0 : v > 100 ? 100 : v;
+}

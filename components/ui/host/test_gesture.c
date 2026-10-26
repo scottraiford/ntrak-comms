@@ -74,5 +74,19 @@ int main(void)
     gesture_init(&g);
     feed(2, 100, 200, 140, 200, 0); feed(2, 100, 120, 140, 120, 200);
     CHECK(feed(0, 0, 0, 0, 0, 300) == GESTURE_SWIPE_UP);
+
+    // One finger on the PTT screen: press, volume drag, or nothing.
+    CHECK(gesture_classify_press(0, 0, 50) == PRESS_PENDING);       // undecided: nothing sent yet
+    CHECK(gesture_classify_press(0, 0, 120) == PRESS_BUTTON);       // held still: a press
+    CHECK(gesture_classify_press(6, -8, 130) == PRESS_BUTTON);      // a fingertip's jitter is still a press
+    CHECK(gesture_classify_press(0, -30, 40) == PRESS_VOLUME);      // up
+    CHECK(gesture_classify_press(3, 24, 40) == PRESS_VOLUME);       // down, at the threshold
+    CHECK(gesture_classify_press(30, 5, 40) == PRESS_IGNORE);       // sideways: no press, no volume
+    CHECK(gesture_classify_press(30, 40, 40) == PRESS_VOLUME);      // mostly vertical wins
+    CHECK(gesture_classify_press(40, -30, 40) == PRESS_IGNORE);     // mostly sideways
+    CHECK(gesture_volume_from_drag(75, -50) == 100);                // up 50 px: +25, clamped
+    CHECK(gesture_volume_from_drag(75, 20) == 65);                  // down 20 px: -10
+    CHECK(gesture_volume_from_drag(75, 400) == 0);                  // far down: muted, not negative
+    CHECK(gesture_volume_from_drag(0, -VOLUME_TRAVEL_PX) == 100);   // the full travel spans the range
     DONE();
 }

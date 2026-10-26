@@ -26,7 +26,8 @@ static void m_mic(void *c, bool on) { (void)c; mic_state = on; n_mic_calls++; }
 static uint32_t last_bitrate; static int n_bitrate;
 static void m_bitrate(void *c, uint32_t b) { (void)c; last_bitrate = b; n_bitrate++; }
 static void m_save(void *c, const station_config_t *cfg) { (void)c; (void)cfg; n_save++; }
-static int n_update_mode, n_ota_serve, n_healthy; static bool last_update_on;
+static int n_update_mode, n_ota_serve, n_healthy, n_volume; static bool last_update_on; static uint8_t last_volume;
+static void m_volume(void *c, uint8_t v) { (void)c; n_volume++; last_volume = v; }
 static void m_update_mode(void *c, bool on) { (void)c; n_update_mode++; last_update_on = on; }
 static void m_ota_serve(void *c) { (void)c; n_ota_serve++; }
 static void m_healthy(void *c) { (void)c; n_healthy++; }
@@ -42,7 +43,7 @@ static const station_ops_t ops = {
     .now_ms = now_ms, .wifi_connect = m_wifi_connect, .wifi_scan = m_scan, .server_connect = m_srv_connect,
     .server_disconnect = m_srv_disconnect, .server_join = m_join, .resolve_channels = m_resolve,
     .mic_enable = m_mic, .set_bitrate = m_bitrate, .config_save = m_save, .publish = m_publish,
-    .update_mode = m_update_mode, .ota_serve = m_ota_serve, .app_healthy = m_healthy,
+    .update_mode = m_update_mode, .ota_serve = m_ota_serve, .app_healthy = m_healthy, .set_volume = m_volume,
 };
 
 static station_config_t configured(void)
@@ -387,6 +388,20 @@ int main(void)
         }
     }
 
+    // ---- volume: 75 at every boot, set live, clamped, never saved ----
+    reset_log(); n_volume = 0;
+    c = configured();
+    s = station_core_create(&ops, &c);
+    CHECK(n_volume == 1 && last_volume == STATION_VOLUME_BOOT && station_core_snapshot(s)->volume == 75);
+    station_cmd_t vc = { .kind = STATION_CMD_SET_VOLUME, .arg = 30 };
+    station_core_command(s, &vc);
+    CHECK(n_volume == 2 && last_volume == 30 && station_core_snapshot(s)->volume == 30 && n_save == 0);
+    station_core_command(s, &vc);                                       // unchanged: nothing to do
+    CHECK(n_volume == 2);
+    vc.arg = 250; station_core_command(s, &vc); CHECK(last_volume == 100);
+    vc.arg = -5;  station_core_command(s, &vc); CHECK(last_volume == 0 && station_core_snapshot(s)->volume == 0);
+    station_core_destroy(s);
+
     // ---- syslog lines: RFC 5424 framing, key="value" messages, escaping, the clock ----
     {
         station_snapshot_t sn = { 0 };
@@ -409,9 +424,9 @@ int main(void)
         ev = (station_evt_t){ .kind = STATION_EVT_STATUS };
         CHECK(station_syslog_event(line, sizeof line, &ev, &sn, &ctx) == 0);   // ticks are not logged
         station_config_t a = sn.config, b = sn.config;
-        b.volume = 77; snprintf(b.wifi_psk, sizeof b.wifi_psk, "secret"); snprintf(b.buttons[2].label, 16, "Yard");
+        b.bitrate = 24000; snprintf(b.wifi_psk, sizeof b.wifi_psk, "secret"); snprintf(b.buttons[2].label, 16, "Yard");
         station_syslog_config(line, sizeof line, &a, &b, &sn, &ctx);
-        CHECK(!strcmp(line, "<133>1 2025-01-01T00:00:00Z Yard-tower ntrak-comms - config - wifi_psk=\"***\" b3_label=\"Yard\" volume=77"));
+        CHECK(!strcmp(line, "<133>1 2025-01-01T00:00:00Z Yard-tower ntrak-comms - config - wifi_psk=\"***\" b3_label=\"Yard\" bitrate=24000"));
         CHECK(station_syslog_config(line, sizeof line, &a, &a, &sn, &ctx) == 0);
     }
     DONE();

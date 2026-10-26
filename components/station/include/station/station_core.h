@@ -28,6 +28,7 @@ typedef struct {
     void (*update_mode)(void *ctx, bool on);                           // persist the flag, then restart (the device reboots)
     void (*ota_serve)(void *ctx);                                      // update mode, WiFi up: start serving the OTA page; idempotent
     void (*app_healthy)(void *ctx);                                    // first ServerSync of this boot: the image may cancel rollback
+    void (*set_volume)(void *ctx, uint8_t volume);                     // the earpiece, live; called with the boot volume at create
 } station_ops_t;
 
 typedef struct station_core station_core_t;

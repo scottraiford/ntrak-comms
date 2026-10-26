@@ -18,7 +18,6 @@ static const station_schema_t schema[] = {
     { STATION_FIELD_PORT,           "port",      "Port",         "audio",    STATION_KIND_NUMBER,   false, 1, 65535,      0, "Mumble's default is 64738" },
     { STATION_FIELD_CERT_FP,        "cert_fp",   "Certificate",  "audio",    STATION_KIND_TEXT,     false, 0, 0,          64, "SHA-256 of the server's certificate, hex; empty accepts any" },
     { STATION_FIELD_BITRATE,        "bitrate",   "Bitrate",      "audio",    STATION_KIND_NUMBER,   false, 6000, 128000,  0, "bits per second; the server's limit caps it" },
-    { STATION_FIELD_VOLUME,         "volume",    "Volume",       "audio",    STATION_KIND_NUMBER,   false, 0, 100,        0, NULL },
     { STATION_FIELD_SIDETONE,       "sidetone_db", "Sidetone",     "audio",    STATION_KIND_DB,       false, -60, 0,        0, "Your own voice in the earpiece while transmitting; -60 is off" },
     { STATION_FIELD_NTP_SERVER,     "ntp_server",  "NTP server",   "system",   STATION_KIND_TEXT,     false, 0, 0,          63, "Tried after the one DHCP offers, if any" },
     { STATION_FIELD_TIMEZONE,       "timezone",    "Time zone",    "system",   STATION_KIND_TEXT,     false, 0, 0,          47, "POSIX TZ, e.g. EST5EDT,M3.2.0,M11.1.0" },

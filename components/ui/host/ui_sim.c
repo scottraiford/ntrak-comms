@@ -35,6 +35,7 @@ typedef struct {
     uint32_t t_next;                 // when the next state transition fires
     int      pending_join;           // button being joined, -1 none
     uint32_t t_join, t_scan;
+    int      downs;                  // BUTTON_DOWNs received: a volume drag must add none
 } fake_t;
 static fake_t fs;
 
@@ -72,6 +73,7 @@ static void fs_send(void *ctx, const station_cmd_t *c)
         fs_decide_after_splash(now);
         break;
     case STATION_CMD_BUTTON_DOWN:
+        fs.downs++;
         fs.held[c->index] = true;
         if (fs.snap.joined == c->index) { fs.snap.transmitting = true; emit(STATION_EVT_TRANSMITTING, 1); break; }
         if (!fs.snap.button_available[c->index]) break;
@@ -108,6 +110,9 @@ static void fs_send(void *ctx, const station_cmd_t *c)
         break;
     case STATION_CMD_RECONNECT:
         fs_start_connecting(now);
+        break;
+    case STATION_CMD_SET_VOLUME:
+        fs.snap.volume = (uint8_t)c->arg;
         break;
     case STATION_CMD_UPDATE_MODE:                   // the device restarts; here the boot flow just runs again
         fs.snap.update_mode = c->arg != 0;
@@ -177,7 +182,8 @@ static void fs_init(bool configured)
     station_config_t *c = &fs.snap.config;
     snprintf(c->name, sizeof c->name, "Yard tower");
     snprintf(c->host, sizeof c->host, "192.168.1.1");
-    c->port = 64738; c->bitrate = 32000; c->volume = 80; c->sidetone_db = -12;
+    c->port = 64738; c->bitrate = 32000; c->sidetone_db = -12;
+    fs.snap.volume = STATION_VOLUME_BOOT;
     snprintf(c->ntp_server, sizeof c->ntp_server, "pool.ntp.org"); snprintf(c->timezone, sizeof c->timezone, "EST5EDT,M3.2.0,M11.1.0");
     snprintf(c->syslog_host, sizeof c->syslog_host, "192.168.8.1"); c->syslog_port = 514;
     const char *labels[] = { "Dispatch", "Yard", "Mainline East", "Helpers" };
@@ -262,6 +268,37 @@ static void sdl_mouse(Uint32 type, int x, int y)
 }
 static void s_splash_tap(void)   { sdl_mouse(SDL_MOUSEMOTION, 160, 110); sdl_mouse(SDL_MOUSEBUTTONDOWN, 160, 110); }
 static void s_splash_tapped(void) { sdl_mouse(SDL_MOUSEBUTTONUP, 160, 110); shot("config-from-splash-logo-tap"); }
+// Volume drags on the PTT screen, through LVGL's real input path. Each starts on a button;
+// none may press it (fs.downs is checked after each).
+static int downs_before;
+static void vol_check(const char *name, int want)
+{
+    shot(name);
+    printf("%s: volume %d (want %d), button presses during the drag: %d\n", name, fs.snap.volume, want, fs.downs - downs_before);
+}
+static void v1_down(void) { downs_before = fs.downs; sdl_mouse(SDL_MOUSEMOTION, 100, 60); sdl_mouse(SDL_MOUSEBUTTONDOWN, 100, 60); }
+static void v1_m1(void)   { sdl_mouse(SDL_MOUSEMOTION, 100, 100); }
+static void v1_m2(void)   { sdl_mouse(SDL_MOUSEMOTION, 100, 170); }
+static void v1_up(void)   { sdl_mouse(SDL_MOUSEBUTTONUP, 100, 170); }
+static void v1_shot(void) { vol_check("ptt-volume-low", 20); }
+static void v2_down(void) { downs_before = fs.downs; sdl_mouse(SDL_MOUSEMOTION, 200, 80); sdl_mouse(SDL_MOUSEBUTTONDOWN, 200, 80); }
+static void v2_m1(void)   { sdl_mouse(SDL_MOUSEMOTION, 200, 140); }
+static void v2_m2(void)   { sdl_mouse(SDL_MOUSEMOTION, 200, 200); }
+static void v2_up(void)   { sdl_mouse(SDL_MOUSEBUTTONUP, 200, 200); }
+static void v2_shot(void) { vol_check("ptt-volume-muted", 0); }
+static void v3_down(void) { downs_before = fs.downs; sdl_mouse(SDL_MOUSEMOTION, 305, 220); sdl_mouse(SDL_MOUSEBUTTONDOWN, 305, 220); }   /* on the strip */
+static void v3_m1(void)   { sdl_mouse(SDL_MOUSEMOTION, 305, 160); }
+static void v3_m2(void)   { sdl_mouse(SDL_MOUSEMOTION, 305, 50); }
+static void v3_up(void)   { sdl_mouse(SDL_MOUSEBUTTONUP, 305, 50); }
+static void v3_shot(void) { vol_check("ptt-volume-high", 85); }
+static void v4_down(void) { downs_before = fs.downs; sdl_mouse(SDL_MOUSEMOTION, 220, 100); sdl_mouse(SDL_MOUSEBUTTONDOWN, 220, 100); }
+static void v4_m1(void)   { sdl_mouse(SDL_MOUSEMOTION, 220, 135); }
+static void v4_m2(void)   { sdl_mouse(SDL_MOUSEMOTION, 220, 170); }
+static void v4_up(void)   { sdl_mouse(SDL_MOUSEBUTTONUP, 220, 170); }
+static void v4_shot(void) { vol_check("ptt-volume-mid", 50); }
+// A still press on a button is still a press, after the decision time.
+static void p_down(void)  { downs_before = fs.downs; sdl_mouse(SDL_MOUSEMOTION, 100, 60); sdl_mouse(SDL_MOUSEBUTTONDOWN, 100, 60); }
+static void p_up(void)    { sdl_mouse(SDL_MOUSEBUTTONUP, 100, 60); printf("still press: button presses %d (want 1)\n", fs.downs - downs_before); }
 static void s_config_root(void)  { shot("config-root"); }
 static void s_wifi(void)         { ui_config_debug_goto(1, 0); shot("config-wifi"); }
 // A wrong password, as the device glue would report it: the reason shows on both panes, then put things back.
@@ -311,9 +348,14 @@ static const step_t tour[] = {
     { 500, s_splash_early }, { 2600, s_splash_mid }, { 2800, s_splash_tap }, { 3000, s_splash_tapped }, { 5300, s_config_root }, { 5500, s_wifi }, { 5600, s_wifi_failed }, { 5700, s_scan },
     { 6800, s_scan_shot }, { 7000, s_keyboard }, { 7100, s_typed }, { 7300, s_channels }, { 7500, s_channel }, { 7700, s_palette },
     { 7900, s_audio }, { 8000, s_sidetone }, { 8050, s_system }, { 8100, s_configure }, { 10800, s_ptt_idle }, { 11000, s_press1 }, { 11200, s_growing },
-    { 11900, s_transmitting }, { 12300, s_joined_idle }, { 12500, s_press2 }, { 12700, s_switching }, { 13400, s_switched },
-    { 13600, s_chanlist }, { 13750, s_audio_limited }, { 13900, s_deny }, { 14200, s_denied }, { 14600, s_reconnecting },
-    { 15000, s_update_on }, { 16500, s_update_splash }, { 16700, s_update_root }, { 16900, s_done },
+    { 11900, s_transmitting }, { 12300, s_joined_idle },
+    { 12350, v1_down }, { 12400, v1_m1 }, { 12450, v1_m2 }, { 12500, v1_up }, { 12560, v1_shot },
+    { 12600, v2_down }, { 12650, v2_m1 }, { 12700, v2_m2 }, { 12750, v2_up }, { 12810, v2_shot },
+    { 12850, v3_down }, { 12900, v3_m1 }, { 12950, v3_m2 }, { 13000, v3_up }, { 13060, v3_shot },
+    { 13100, v4_down }, { 13150, v4_m1 }, { 13200, v4_m2 }, { 13250, v4_up }, { 13310, v4_shot },
+    { 13350, p_down }, { 13650, p_up }, { 14000, s_press2 }, { 14200, s_switching }, { 14900, s_switched },
+    { 15100, s_chanlist }, { 15250, s_audio_limited }, { 15400, s_deny }, { 15700, s_denied }, { 16100, s_reconnecting },
+    { 16500, s_update_on }, { 18000, s_update_splash }, { 18200, s_update_root }, { 18400, s_done },
 };
 
 // ---------------------------------------------------------------- main

@@ -18,7 +18,6 @@ bool station_config_set_field(station_config_t *c, int field, int index, const c
     case STATION_FIELD_BUTTON_CHANNEL: put(c->buttons[i].channel, sizeof c->buttons[i].channel, str); return true;
     case STATION_FIELD_BUTTON_COLOR:   c->buttons[i].color = (uint8_t)arg; return true;
     case STATION_FIELD_BITRATE:        c->bitrate = (uint32_t)arg; return true;
-    case STATION_FIELD_VOLUME:         c->volume = (uint8_t)(arg < 0 ? 0 : arg > 100 ? 100 : arg); return true;
     case STATION_FIELD_SIDETONE:       c->sidetone_db = (int8_t)(arg < -60 ? -60 : arg > 0 ? 0 : arg); return true;
     case STATION_FIELD_NTP_SERVER:     put(c->ntp_server, sizeof c->ntp_server, str); return true;
     case STATION_FIELD_TIMEZONE:       put(c->timezone, sizeof c->timezone, str); return true;
@@ -43,7 +42,6 @@ bool station_config_get_field(const station_config_t *c, int field, int index, c
     case STATION_FIELD_BUTTON_CHANNEL: snprintf(out, cap, "%s", c->buttons[i].channel); return true;
     case STATION_FIELD_BUTTON_COLOR:   snprintf(out, cap, "%u", c->buttons[i].color); return true;
     case STATION_FIELD_BITRATE:        snprintf(out, cap, "%u", (unsigned)c->bitrate); return true;
-    case STATION_FIELD_VOLUME:         snprintf(out, cap, "%u", c->volume); return true;
     case STATION_FIELD_SIDETONE:       snprintf(out, cap, "%d", c->sidetone_db); return true;
     case STATION_FIELD_NTP_SERVER:     snprintf(out, cap, "%s", c->ntp_server); return true;
     case STATION_FIELD_TIMEZONE:       snprintf(out, cap, "%s", c->timezone); return true;

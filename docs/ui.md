@@ -83,6 +83,11 @@ A station **hears only the channel it has joined**.
 - If the finger is **still down when the grow animation completes**, transmission begins.
 - **Any press on the joined (grown) button transmits** for as long as it is held.
 - **Two-finger swipe** opens the configuration UI.
+- **One-finger vertical swipe, anywhere on the screen**, sets the earpiece volume (decided
+  2026-10-26): up is louder. A bar on the right edge shows the volume at all times, under a
+  speaker icon in the top-right corner whose arcs grow out from the speaker with the level -
+  none and a mute cross at zero, then one, two, three arcs, three at 100%. The volume is not
+  saved: every boot starts at 75%.
 
 Label text, Mumble channel name and color for each button come from the configuration UI.
 
@@ -131,7 +136,7 @@ anywhere in the tree, so a flat server works without paths. Up to 16 channels ar
 ### Audio configuration
 
 The **station name**; the Mumble **server address, port and certificate**; **bitrate** (the pane's
-information area shows the server's limit when it caps the configured value); **volume**;
+information area shows the server's limit when it caps the configured value);
 **sidetone** (Off / Low -18 dB / Medium -12 dB / High -6 dB, chosen from a list); and any other
 parameter the Mumble client exposes.
 
@@ -153,7 +158,7 @@ The data model (`station_nvs.c`):
 | `station` | `name` | str | root pane; Mumble username |
 | `station` | `host`, `port`, `cert_fp` | str, u16, str | Audio configuration pane |
 | `ch0`..`ch3` | `label`, `channel`, `color` | str, str (path, ≤63), u8 | `color` indexes the palette |
-| `audio` | `bitrate`, `volume`, `sidetone_db` | u32, u8, i8 | sidetone: -60 = off, never above 0 |
+| `audio` | `bitrate`, `sidetone_db` | u32, i8 | sidetone: -60 = off, never above 0. Volume is not stored (75% at boot); an old `volume` key is erased on the next save |
 | `system` | `ntp`, `tz`, `syslog`, `syslog_port` | str, str, str, u16 | SNTP fallback server, POSIX TZ, syslog destination (empty = off) |
 | `station` | `update` | u8 | set by `Enable remote configuration`; the next boot serves the page, and leaving the mode clears it |
 | `station` | `chans` | blob | the server's channel paths as last seen, '\n'-joined, for the page and the touch list in that mode |
@@ -218,6 +223,21 @@ field's kind choosing its editor (keyboard, channel list, palette, sidetone pres
 in the schema is a new root entry and pane. The WiFi pane keeps its hand-made Scan / Custom SSID /
 Password flow. The web page
 builds its form from the same table over `/api/schema`.
+
+**Volume on the PTT screen.** A 30 px strip on the right holds the speaker icon (drawn, not a
+font glyph: a cone and body, then chords tracing concentric arcs - `lv_draw_arc` wrapping through
+0 degrees rendered broken at this size) and a 10 px bar. The grid of buttons takes the remaining
+290 px. Arcs: 1-33% one, 34-66% two, 67-100% three; 0 a red cross. A one-finger press is held back
+until it is classified (`gesture_classify_press`, unit-tested): still for 120 ms is a button press;
+24 px of mostly vertical movement first is a volume drag (200 px spans the full range) and no
+button is pressed; mostly sideways is nothing; a lift before either is a tap, sent as a press and a
+release. So a volume swipe starting on a button never joins its channel or opens the mic, at the
+cost of a press starting up to 120 ms later - on the device on top of the gesture filter's 80 ms
+wait for a second finger. Once a press is decided, sliding off the button keeps it pressed (LVGL's
+press lock, on by default) until the finger lifts. The UI keeps its own copy of the volume and sends
+`STATION_CMD_SET_VOLUME` as it changes; the core applies it live (`set_volume` op) and never
+saves it. The tour drags from a button, the gap and the strip (`ptt-volume-*`) and checks that no
+drag pressed a button and that a still press still does.
 
 **The root pane shows the clock** (`Clock: Mon Oct 26 01:02`, local time to the minute, refreshed
 by the status tick; `not set` until SNTP has run) above the memory line; the information area

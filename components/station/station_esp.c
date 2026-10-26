@@ -313,7 +313,6 @@ static void op_set_bitrate(void *ctx, uint32_t b) { (void)ctx; audio_set_bitrate
 
 static void apply_audio_settings(const station_config_t *cfg)
 {
-    audio_set_volume(cfg->volume);
     audio_set_sidetone_db(cfg->sidetone_db);
 }
 
@@ -379,6 +378,8 @@ static void op_app_healthy(void *ctx)
     station_log_event(SYSLOG_NOTICE, "rollback", "event=\"confirmed\"");
 }
 
+static void op_set_volume(void *ctx, uint8_t v) { (void)ctx; audio_set_volume(v); }
+
 static station_ops_t ops = {
     .now_ms = now_ms, .wifi_connect = op_wifi_connect, .wifi_scan = op_wifi_scan,
     .server_connect = station_bridge_server_connect, .server_disconnect = station_bridge_server_disconnect,
@@ -386,6 +387,7 @@ static station_ops_t ops = {
     .mic_enable = op_mic_enable, .set_bitrate = op_set_bitrate, .config_save = op_config_save, .publish = op_publish,
     .alloc = psram_zalloc,
     .update_mode = op_update_mode, .ota_serve = op_ota_serve, .app_healthy = op_app_healthy,
+    .set_volume = op_set_volume,
 };
 
 // ---------------------------------------------------------------- the task

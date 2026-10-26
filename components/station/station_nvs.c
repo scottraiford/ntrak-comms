@@ -31,7 +31,6 @@ void station_nvs_defaults(station_config_t *cfg)
     snprintf(cfg->name, sizeof cfg->name, "station-%02x%02x", mac[4], mac[5]);
     cfg->port = 64738;
     cfg->bitrate = 32000;
-    cfg->volume = 80;
     cfg->sidetone_db = -12;            // "Medium" in the UI presets
     snprintf(cfg->ntp_server, sizeof cfg->ntp_server, "pool.ntp.org");
     snprintf(cfg->timezone, sizeof cfg->timezone, "EST5EDT,M3.2.0,M11.1.0");
@@ -74,7 +73,6 @@ esp_err_t station_nvs_load(station_config_t *cfg)
     }
     if (nvs_open("audio", NVS_READONLY, &h) == ESP_OK) {
         nvs_get_u32(h, "bitrate", &cfg->bitrate);
-        nvs_get_u8(h, "volume", &cfg->volume);
         nvs_get_i8(h, "sidetone_db", &cfg->sidetone_db);
         nvs_close(h);
     }
@@ -115,7 +113,7 @@ esp_err_t station_nvs_save(const station_config_t *cfg)
 
     if ((err = nvs_open("audio", NVS_READWRITE, &h)) != ESP_OK) return err;
     nvs_set_u32(h, "bitrate", cfg->bitrate);
-    nvs_set_u8(h, "volume", cfg->volume);
+    nvs_erase_key(h, "volume");                 // a setting no longer: the PTT screen's drag, from 75 each boot
     nvs_set_i8(h, "sidetone_db", cfg->sidetone_db);
     nvs_commit(h); nvs_close(h);
 

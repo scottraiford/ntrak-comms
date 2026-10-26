@@ -20,7 +20,7 @@ static const contracts_t *contracts;
 static bsp_audio_t        io;
 static audio_pipeline_t  *pipe_;
 static volatile bool      want_muted = true;      // mic closed until the station opens it
-static volatile uint8_t   want_volume = 80;
+static volatile uint8_t   want_volume = STATION_VOLUME_BOOT;
 static volatile int       want_sidetone = -15;
 static volatile uint32_t  want_bitrate = 32000;
 
