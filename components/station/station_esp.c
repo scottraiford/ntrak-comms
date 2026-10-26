@@ -311,9 +311,9 @@ static void station_task(void *arg)
 esp_err_t station_init(contracts_t *c)
 {
     contracts = c;
-    // 32 deep: a pane's Save is up to eight commands in one burst, on top of
-    // whatever is already queued. Storage in PSRAM; these are task-level only.
-    c->cmd_q = xQueueCreateWithCaps(32, sizeof(station_cmd_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    // 64 deep: a remote-configuration save is 25 commands in one burst, a pane's
+    // Save up to eight, on top of whatever is queued. Storage in PSRAM; task-level only.
+    c->cmd_q = xQueueCreateWithCaps(64, sizeof(station_cmd_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     c->evt_q = xQueueCreateWithCaps(32, sizeof(station_evt_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     c->tx_ring = xRingbufferCreateWithCaps(TX_RING_PACKETS * (sizeof(audio_packet_t) + 8), RINGBUF_TYPE_NOSPLIT, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     c->rx_ring = xRingbufferCreateWithCaps(RX_RING_PACKETS * (sizeof(audio_packet_t) + 8), RINGBUF_TYPE_NOSPLIT, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);

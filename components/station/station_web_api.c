@@ -120,6 +120,17 @@ char *station_web_state_json(const station_snapshot_t *s, const station_web_io_t
     return finish(root);
 }
 
+// A whole form is up to 25 commands in one burst, more than any queue holds;
+// the station task drains it within milliseconds, so a full queue is waited on.
+static bool send_retry(const station_web_io_t *io, const station_cmd_t *cmd)
+{
+    for (int tries = 0; tries < 100; tries++) {
+        if (io->send(io->ctx, cmd)) return true;
+        io->sleep_ms(10);
+    }
+    return false;
+}
+
 // One SET_FIELD per value the body carries; absent keys are left alone.
 static int apply_value(const station_web_io_t *io, const station_schema_t *f, int index, const cJSON *v)
 {
@@ -132,7 +143,7 @@ static int apply_value(const station_web_io_t *io, const station_schema_t *f, in
         if (!cJSON_IsString(v)) return 0;
         snprintf(cmd.str, sizeof cmd.str, "%.*s", (int)f->max_len, v->valuestring);
     }
-    return io->send(io->ctx, &cmd) ? 1 : -2;
+    return send_retry(io, &cmd) ? 1 : -2;
 }
 
 int station_web_apply_json(const station_web_io_t *io, const char *body)
@@ -155,7 +166,7 @@ int station_web_apply_json(const station_web_io_t *io, const char *body)
     cJSON_Delete(in);
     if (applied < 0) return applied;
     station_cmd_t save = { .kind = STATION_CMD_SAVE_CONFIG };
-    return io->send(io->ctx, &save) ? applied : -2;
+    return send_retry(io, &save) ? applied : -2;
 }
 
 void station_web_scan(const station_web_io_t *io, int wait_ms)

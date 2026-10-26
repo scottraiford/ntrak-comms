@@ -269,6 +269,7 @@ static void op_update_mode(void *c, bool on)
 }
 // The page on port 8080 (80 needs root), the same HTML and API as the device.
 #define MAC_WEB_PORT 8080
+static uint16_t web_port = MAC_WEB_PORT;                // --port
 static void web_snapshot(void *c, station_snapshot_t *out) { (void)c; pthread_mutex_lock(&snap_m); *out = snap_shared; pthread_mutex_unlock(&snap_m); }
 static bool web_send(void *c, const station_cmd_t *cmd) { (void)c; return mq_push(&cmd_q, cmd); }
 static void web_sleep_ms(int ms) { usleep((useconds_t)ms * 1000); }
@@ -282,7 +283,8 @@ static void op_ota_serve(void *c)
     }
     station_web_io_t io = { .snapshot = web_snapshot, .send = web_send, .sleep_ms = web_sleep_ms,
                             .version = NTRAK_VERSION, .built = __DATE__, .partition = "mac" };
-    station_web_mac_start(&io, index_path, logo_path, MAC_WEB_PORT);
+    if (station_web_mac_start(&io, index_path, logo_path, web_port) != 0)
+        fprintf(stderr, "remote configuration: port %u is taken - another copy of the app? (--port N picks another)\n", web_port);
 }
 static void op_mic(void *c, bool on) { (void)c; a_mic_muted = !on; }
 static void op_bitrate(void *c, uint32_t b) { (void)c; a_bitrate = (int)b; fprintf(stderr, "encoder bitrate %u bps\n", (unsigned)b); }
@@ -442,7 +444,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--logo") && i + 1 < argc) logo_arg = argv[++i];
         else if (!strcmp(argv[i], "--exit-after") && i + 1 < argc) exit_after = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--update-mode")) update_mode = true;
-        else { fprintf(stderr, "usage: ntrak-comms [--csv FILE] [--station ID] [--server HOST] [--zoom N] [--logo FILE] [--exit-after S] [--update-mode]\n"); return 2; }
+        else if (!strcmp(argv[i], "--port") && i + 1 < argc) web_port = (uint16_t)atoi(argv[++i]);
+        else { fprintf(stderr, "usage: ntrak-comms [--csv FILE] [--station ID] [--server HOST] [--zoom N] [--logo FILE] [--exit-after S] [--update-mode] [--port N]\n"); return 2; }
     }
     if (!isatty(2)) {                                        // launched from Finder: keep a log
         char log[700]; snprintf(log, sizeof log, "%s/ntrak-comms.log", data_dir);
@@ -467,7 +470,7 @@ int main(int argc, char **argv)
     if (!lf || fread(logo, 1, sizeof logo, lf) != sizeof logo) { fprintf(stderr, "cannot read %s\n", logo_path); return 1; }
     fclose(lf);
 
-    mq_init(&cmd_q, sizeof(station_cmd_t), 16);
+    mq_init(&cmd_q, sizeof(station_cmd_t), 64);      // a remote save is 25 commands in one burst
     mq_init(&evt_q, sizeof(station_evt_t), 32);
     mq_init(&tx_q, sizeof(audio_packet_t), 8);
     mq_init(&rx_q, sizeof(audio_packet_t), 16);
@@ -500,7 +503,7 @@ int main(int argc, char **argv)
         .update_mode = op_update_mode, .ota_serve = op_ota_serve,
     };
     core = station_core_create(&ops, &cfg);                 // publishes BOOT/WIFI_CONNECTING into evt_q
-    station_core_set_update_mode(core, update_mode, MAC_WEB_PORT);
+    station_core_set_update_mode(core, update_mode, web_port);
     station_bridge_set_core(bridge, core);
 
     ui_sink_t sink = { .send = ui_send };
