@@ -33,6 +33,7 @@ esp_err_t bsp_audio_init(bsp_audio_t *out, int sample_rate);
 
 // The Module Audio's STM32 reports TRRS insertion over I2C; polled.
 bool bsp_headset_present(void);
+const char *bsp_audio_input_select(int which);   // bring-up: 0 LIN1/RIN1, 1 LIN2/RIN2, 2 differential
 
 // Onboard AW88298 speaker. Alert tones only - an open-air speaker beside the
 // mic brings AEC back, which this design exists to avoid.

@@ -36,13 +36,14 @@ static const char *TAG = "bsp";
 #define PIN_LCD_CS     3
 #define PIN_TOUCH_INT 21     // AW9523B INTN, driven by the FT6336U's INT on P1_2; we poll instead
 
-// Module Audio on the M-Bus (M5Module_Audio.cpp, ESP32-S3 branch, via the
-// CoreS3 M-Bus table). GPIO0 is a strapping pin; it carries BCK after boot,
-// as M5's own library does. The module's PIN SWITCH must be in position B
-// ("CoreS3 only"): it wires the ES8388's SCLK to bus pin 24 (G0) and MCLK to
-// pin 22 (G7). In position A the two are swapped - then swap these two defines.
-#define PIN_I2S_BCK    0
-#define PIN_I2S_MCLK   7
+// Module Audio on the M-Bus. Bench, 2026-10-26: with the module's PIN SWITCH where the first
+// unit has it, the ES8388's bit clock is on bus pin 22 (G7) and MCLK on pin 24 (G0) - the
+// opposite of M5Module_Audio.cpp's ESP32-S3 branch. With them the other way round every ADC
+// sample read exactly zero and nothing was heard. The switch swaps these two pins, so a module
+// with it in the other position needs these two defines exchanged. G0 is a strapping pin; it
+// carries MCLK after boot.
+#define PIN_I2S_BCK    7
+#define PIN_I2S_MCLK   0
 #define PIN_I2S_WS     6
 #define PIN_I2S_DOUT  13     // shared with the onboard AW88298's input: harmless, it only listens
 #define PIN_I2S_DIN   14     // shared with the onboard ES7210's output: see ALDO2 below
@@ -156,14 +157,16 @@ static esp_err_t pmic_init(void)
     if (id != 0x4A) { ESP_LOGE(TAG, "AXP2101 id 0x%02x, expected 0x4A", id); return ESP_ERR_NOT_FOUND; }
 
     bit8(axp, 0x23, 0x1F, false);                 // DCDC1-5 under-voltage power-off disabled
-    // LDO enables. M5 writes 0xBF: ALDO1-4, BLDO1-2, DLDO1. We leave ALDO2
-    // (bit 1, the ES7210's 3.3 V) OFF so the onboard mic ADC stays unpowered
-    // and cannot drive the I2S DIN the Module Audio's ES8388 uses.
-    // UNVERIFIED: that an unpowered ES7210 leaves DIN floating rather than
-    // clamped, and that ALDO2 feeds nothing else.
-    wr8(axp, 0x90, 0xBD);
+    // LDO enables, as M5 writes them: 0xBF, ALDO1-4, BLDO1-2, DLDO1. An earlier
+    // version left ALDO2 (the ES7210's 3.3 V) off to keep the onboard mic ADC off
+    // G14; on the bench the ES8388's data never reached G14 that way - every
+    // input read exact zeros with the noise gate off - consistent with the
+    // unpowered ES7210 clamping the line. Powered and never configured, it is
+    // expected to leave its output alone, as M5's Module Audio examples rely on.
+    // Input arrived with it on (and the clocks right); whether off would also work is untested.
+    wr8(axp, 0x90, 0xBF);
     wr8(axp, 0x92, 18 - 5);                       // ALDO1 1.8 V  (AW88298)
-    wr8(axp, 0x93, 33 - 5);                       // ALDO2 3.3 V  (ES7210) - value set, enable left off
+    wr8(axp, 0x93, 33 - 5);                       // ALDO2 3.3 V  (ES7210)
     wr8(axp, 0x94, 33 - 5);                       // ALDO3 3.3 V  (camera; harmless on the SE)
     wr8(axp, 0x95, 33 - 5);                       // ALDO4 3.3 V  (TF card)
     wr8(axp, 0x27, 0x00);                         // power key: 1 s on, 4 s off
@@ -202,13 +205,14 @@ static const uint8_t es8388_init[][2] = {
     { 0x2E, 0x12 }, { 0x2F, 0x12 }, { 0x30, 0x00 }, { 0x31, 0x00 }, { 0x02, 0x00 },
 };
 
-// ADCCONTROL5 / DACCONTROL2 MCLK:LRCK ratio codes from es8388.cpp setSampleRate.
+// ADCCONTROL5 / DACCONTROL2: the MCLK:LRCK ratio. es8388.cpp's setSampleRate table assumes a
+// fixed ~12.288 MHz MCLK (its 24 kHz entry is MCLK/512); our I2S driver makes MCLK = 256 x fs
+// for every rate, so the ratio is always 256, code 0x02. The table's 0x04 ran the codec at half
+// the link's rate and the ADC produced nothing (bench, 2026-10-26).
 static uint8_t es8388_ratio(int rate)
 {
-    switch (rate) {
-    case 8000: return 0x0A; case 16000: return 0x06; case 24000: return 0x04;
-    case 32000: return 0x03; case 48000: return 0x02; default: return 0x02;
-    }
+    (void)rate;
+    return 0x02;
 }
 
 #define MIC_GAIN_STEPS 6     // 3 dB per step: 18 dB. UNVERIFIED: a headset electret into LIN1 may want 12-24 dB
@@ -217,10 +221,16 @@ static esp_err_t module_audio_init(int sample_rate)
 {
     // The helper MCU: route the TRRS headset mic in, the TRS mic jack out,
     // CTIA wiring. 0x11 is CLOSED after every power-up (library README).
-    esp_err_t err = wr8(stm, STM_HEADSET_MIC, 1);
+    // Order matters: on the bench, writing 0x00 or 0x10 after 0x11 left the headset mic
+    // closed again, so the headset mic goes last and is read back.
+    // Firmware 0x01 has no 0x11 (bench: it reads back stale); its 0x00 is the mic bias the
+    // headset's electret needs, as M5's examples set it. On, until a bench says otherwise.
+    esp_err_t err = wr8(stm, STM_MIC_JACK, 1);
     if (err != ESP_OK) { ESP_LOGE(TAG, "Module Audio helper not answering at 0x%02x", ADDR_STM32); return err; }
-    wr8(stm, STM_MIC_JACK, 0);
     wr8(stm, STM_HP_MODE, 0);
+    vTaskDelay(pdMS_TO_TICKS(20));
+    wr8(stm, STM_HEADSET_MIC, 1);
+    vTaskDelay(pdMS_TO_TICKS(20));
     // The published helper firmware source (2025-02) has no 0x11 handler; the
     // library that added it is newer. A module whose firmware predates it ignores
     // the write, and the headset mic never reaches the codec: update the module's
@@ -260,6 +270,19 @@ static void module_audio_dump(void)
     uint8_t mic = 0, mode = 0, hsmic = 0, ins = 0;
     rd8(stm, STM_MIC_JACK, &mic); rd8(stm, STM_HP_MODE, &mode); rd8(stm, STM_HEADSET_MIC, &hsmic); rd8(stm, STM_HP_INSERTED, &ins);
     ESP_LOGI(TAG, "helper: TRS mic %u, mode %s, headset mic %u, plug %s", mic, mode ? "OMTP" : "CTIA", hsmic, ins ? "inserted" : "out");
+}
+
+// Bring-up experiment: which ES8388 input the headset mic reaches. 0 = LIN1/RIN1, 1 = LIN2/RIN2,
+// 2 = differential (LIN1-RIN1). The noise gate is off while this runs so an idle ADC shows its
+// noise floor rather than exact zeros.
+const char *bsp_audio_input_select(int which)
+{
+    static const uint8_t sel[3] = { 0x00, 0x50, 0xF0 };      // ADCCONTROL2: LINSEL[7:6] RINSEL[5:4]
+    static const char *name[3] = { "LIN1/RIN1", "LIN2/RIN2", "differential" };
+    which %= 3;
+    wr8(codec, 0x16, 0xC2);                                  // ADCCONTROL14: noise gate off
+    wr8(codec, 0x0A, sel[which]);
+    return name[which];
 }
 
 bool bsp_headset_present(void)
