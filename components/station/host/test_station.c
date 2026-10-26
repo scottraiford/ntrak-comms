@@ -388,11 +388,12 @@ int main(void)
         }
     }
 
-    // ---- volume: 75 at every boot, set live, clamped, never saved ----
+    // ---- volume: the Initial volume setting at boot, then live, clamped, never saved ----
     reset_log(); n_volume = 0;
     c = configured();
+    c.initial_volume = 60;
     s = station_core_create(&ops, &c);
-    CHECK(n_volume == 1 && last_volume == STATION_VOLUME_BOOT && station_core_snapshot(s)->volume == 75);
+    CHECK(n_volume == 1 && last_volume == 60 && station_core_snapshot(s)->volume == 60);
     station_cmd_t vc = { .kind = STATION_CMD_SET_VOLUME, .arg = 30 };
     station_core_command(s, &vc);
     CHECK(n_volume == 2 && last_volume == 30 && station_core_snapshot(s)->volume == 30 && n_save == 0);
@@ -400,6 +401,12 @@ int main(void)
     CHECK(n_volume == 2);
     vc.arg = 250; station_core_command(s, &vc); CHECK(last_volume == 100);
     vc.arg = -5;  station_core_command(s, &vc); CHECK(last_volume == 0 && station_core_snapshot(s)->volume == 0);
+    CHECK(station_core_snapshot(s)->config.initial_volume == 60);         // the drag never touches the setting
+    station_cmd_t iv = { .kind = STATION_CMD_SET_FIELD, .field = STATION_FIELD_INITIAL_VOLUME, .arg = 90 };
+    station_core_command(s, &iv);
+    vc = (station_cmd_t){ .kind = STATION_CMD_SAVE_CONFIG }; station_core_command(s, &vc);
+    CHECK(n_save == 1 && station_core_snapshot(s)->config.initial_volume == 90);
+    CHECK(station_core_snapshot(s)->volume == 0 && n_volume == 4);       // saved, but not applied until the next boot
     station_core_destroy(s);
 
     // ---- syslog lines: RFC 5424 framing, key="value" messages, escaping, the clock ----

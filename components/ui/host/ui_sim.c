@@ -182,8 +182,8 @@ static void fs_init(bool configured)
     station_config_t *c = &fs.snap.config;
     snprintf(c->name, sizeof c->name, "Yard tower");
     snprintf(c->host, sizeof c->host, "192.168.1.1");
-    c->port = 64738; c->bitrate = 32000; c->sidetone_db = -12;
-    fs.snap.volume = STATION_VOLUME_BOOT;
+    c->port = 64738; c->bitrate = 32000; c->sidetone_db = -12; c->initial_volume = STATION_VOLUME_BOOT;
+    fs.snap.volume = c->initial_volume;
     snprintf(c->ntp_server, sizeof c->ntp_server, "pool.ntp.org"); snprintf(c->timezone, sizeof c->timezone, "EST5EDT,M3.2.0,M11.1.0");
     snprintf(c->syslog_host, sizeof c->syslog_host, "192.168.8.1"); c->syslog_port = 514;
     const char *labels[] = { "Dispatch", "Yard", "Mainline East", "Helpers" };

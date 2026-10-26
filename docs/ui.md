@@ -86,8 +86,9 @@ A station **hears only the channel it has joined**.
 - **One-finger vertical swipe, anywhere on the screen**, sets the earpiece volume (decided
   2026-10-26): up is louder. A bar on the right edge shows the volume at all times, under a
   speaker icon in the top-right corner whose arcs grow out from the speaker with the level -
-  none and a mute cross at zero, then one, two, three arcs, three at 100%. The volume is not
-  saved: every boot starts at 75%.
+  none and a mute cross at zero, then one, two, three arcs, three at 100%. The drag is not
+  saved: every boot starts at the **Initial volume** setting (Audio configuration, default 75%),
+  and saving a new Initial volume does not change the current volume until the next boot.
 
 Label text, Mumble channel name and color for each button come from the configuration UI.
 
@@ -136,7 +137,8 @@ anywhere in the tree, so a flat server works without paths. Up to 16 channels ar
 ### Audio configuration
 
 The **station name**; the Mumble **server address, port and certificate**; **bitrate** (the pane's
-information area shows the server's limit when it caps the configured value);
+information area shows the server's limit when it caps the configured value); **initial volume**
+(the earpiece volume at boot; the PTT screen's drag changes it live and is not saved);
 **sidetone** (Off / Low -18 dB / Medium -12 dB / High -6 dB, chosen from a list); and any other
 parameter the Mumble client exposes.
 
@@ -158,7 +160,7 @@ The data model (`station_nvs.c`):
 | `station` | `name` | str | root pane; Mumble username |
 | `station` | `host`, `port`, `cert_fp` | str, u16, str | Audio configuration pane |
 | `ch0`..`ch3` | `label`, `channel`, `color` | str, str (path, ≤63), u8 | `color` indexes the palette |
-| `audio` | `bitrate`, `sidetone_db` | u32, i8 | sidetone: -60 = off, never above 0. Volume is not stored (75% at boot); an old `volume` key is erased on the next save |
+| `audio` | `bitrate`, `init_vol`, `sidetone_db` | u32, u8, i8 | init_vol: the volume at boot, 0..100 (the PTT drag is never stored); sidetone: -60 = off, never above 0 |
 | `system` | `ntp`, `tz`, `syslog`, `syslog_port` | str, str, str, u16 | SNTP fallback server, POSIX TZ, syslog destination (empty = off) |
 | `station` | `update` | u8 | set by `Enable remote configuration`; the next boot serves the page, and leaving the mode clears it |
 | `station` | `chans` | blob | the server's channel paths as last seen, '\n'-joined, for the page and the touch list in that mode |
@@ -236,7 +238,8 @@ cost of a press starting up to 120 ms later - on the device on top of the gestur
 wait for a second finger. Once a press is decided, sliding off the button keeps it pressed (LVGL's
 press lock, on by default) until the finger lifts. The UI keeps its own copy of the volume and sends
 `STATION_CMD_SET_VOLUME` as it changes; the core applies it live (`set_volume` op) and never
-saves it. The tour drags from a button, the gap and the strip (`ptt-volume-*`) and checks that no
+saves it. At boot the core applies `config.initial_volume`; a saved change to that setting is
+stored and applied at the next boot, never to the running volume. The tour drags from a button, the gap and the strip (`ptt-volume-*`) and checks that no
 drag pressed a button and that a still press still does.
 
 **The root pane shows the clock** (`Clock: Mon Oct 26 01:02`, local time to the minute, refreshed

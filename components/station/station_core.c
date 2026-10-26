@@ -140,7 +140,7 @@ station_core_t *station_core_create(const station_ops_t *ops, const station_conf
     s->joining = -1;
     s->backoff_ms = STATION_BACKOFF_MIN_MS;
     s->snap.state = STATION_STATE_BOOT;
-    s->snap.volume = STATION_VOLUME_BOOT;
+    s->snap.volume = cfg->initial_volume > 100 ? 100 : cfg->initial_volume;   // saving a new Initial volume does not touch this
     if (s->ops.set_volume) s->ops.set_volume(s->ops.ctx, s->snap.volume);
     apply_bitrate(s);
     start_connecting(s);

@@ -35,6 +35,7 @@ FIELDS = {
     "port":        ("station", "port",        "u16",    n(1, 65535)),
     "cert_fp":     ("station", "cert_fp",     "string", fp),
     "bitrate":     ("audio",   "bitrate",     "u32",    n(6000, 128000)),
+    "initial_volume": ("audio", "init_vol",   "u8",     n(0, 100)),
     "sidetone_db": ("audio",   "sidetone_db", "i8",     n(-60, 0)),
     "ntp_server":  ("system",  "ntp",         "string", s(63)),
     "timezone":    ("system",  "tz",          "string", s(47)),   # POSIX TZ; quote it in the CSV, it holds commas

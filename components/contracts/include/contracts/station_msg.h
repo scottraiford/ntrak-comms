@@ -8,7 +8,7 @@
 #include <stdint.h>
 
 #define STATION_BUTTONS   4
-#define STATION_VOLUME_BOOT 75      // every boot starts here; the PTT screen's drag changes it, nothing saves it
+#define STATION_VOLUME_BOOT 75      // the Initial volume setting's default
 #define STATION_STR_MAX  65   // the longest field (cert_fp, 64 hex) plus its terminator
 #define STATION_SCAN_MAX 12
 #define STATION_CHANNELS_MAX 16
@@ -43,6 +43,7 @@ typedef struct {
     char     cert_fp[65];            // SHA-256 hex, empty = accept any
     station_button_cfg_t buttons[STATION_BUTTONS];
     uint32_t bitrate;
+    uint8_t  initial_volume;         // 0..100, the earpiece volume at boot; the PTT drag changes it live, unsaved
     int8_t   sidetone_db;
     char     ntp_server[64];         // SNTP fallback when DHCP offers none
     char     timezone[48];           // POSIX TZ string for the clock
@@ -54,7 +55,7 @@ typedef enum {
     STATION_FIELD_WIFI_SSID = 0, STATION_FIELD_WIFI_PSK,
     STATION_FIELD_NAME, STATION_FIELD_HOST, STATION_FIELD_PORT, STATION_FIELD_CERT_FP,
     STATION_FIELD_BUTTON_LABEL, STATION_FIELD_BUTTON_CHANNEL, STATION_FIELD_BUTTON_COLOR,
-    STATION_FIELD_BITRATE, STATION_FIELD_SIDETONE,
+    STATION_FIELD_BITRATE, STATION_FIELD_INITIAL_VOLUME, STATION_FIELD_SIDETONE,
     STATION_FIELD_NTP_SERVER, STATION_FIELD_TIMEZONE, STATION_FIELD_SYSLOG_HOST, STATION_FIELD_SYSLOG_PORT,
     STATION_FIELD_COUNT,             // one past the last field; the schema covers 0..COUNT-1
 } station_field_t;
@@ -141,5 +142,5 @@ typedef struct {
     uint32_t mem_psram_free;
     bool     update_mode;                         // this boot is an update-mode boot (docs/architecture.md, OTA)
     char     version[32];
-    uint8_t  volume;                              // live earpiece volume 0..100; STATION_VOLUME_BOOT at every boot                         // the running firmware's version, stamped by the platform
+    uint8_t  volume;                              // live earpiece volume 0..100: config.initial_volume at boot, then the PTT drag                         // the running firmware's version, stamped by the platform
 } station_snapshot_t;

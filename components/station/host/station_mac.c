@@ -128,7 +128,7 @@ static bool resource(const char *name, char *out, size_t cap)
 static const char *CSV_HEADER =
     "station,name,wifi_ssid,wifi_psk,host,port,cert_fp,"
     "b1_label,b1_channel,b1_color,b2_label,b2_channel,b2_color,"
-    "b3_label,b3_channel,b3_color,b4_label,b4_channel,b4_color,bitrate,sidetone_db,"
+    "b3_label,b3_channel,b3_color,b4_label,b4_channel,b4_color,bitrate,initial_volume,sidetone_db,"
     "ntp_server,timezone,syslog_host,syslog_port";
 
 // Splits a CSV line in place; a field in double quotes may hold commas (the time zone does).
@@ -167,7 +167,7 @@ static bool column_field(const char *col, int *field, int *index)
     static const struct { const char *col; int field; } plain[] = {
         { "name", STATION_FIELD_NAME }, { "wifi_ssid", STATION_FIELD_WIFI_SSID }, { "wifi_psk", STATION_FIELD_WIFI_PSK },
         { "host", STATION_FIELD_HOST }, { "port", STATION_FIELD_PORT }, { "cert_fp", STATION_FIELD_CERT_FP },
-        { "bitrate", STATION_FIELD_BITRATE }, { "sidetone_db", STATION_FIELD_SIDETONE },
+        { "bitrate", STATION_FIELD_BITRATE }, { "initial_volume", STATION_FIELD_INITIAL_VOLUME }, { "sidetone_db", STATION_FIELD_SIDETONE },
         { "ntp_server", STATION_FIELD_NTP_SERVER }, { "timezone", STATION_FIELD_TIMEZONE },
         { "syslog_host", STATION_FIELD_SYSLOG_HOST }, { "syslog_port", STATION_FIELD_SYSLOG_PORT },
     };
@@ -193,7 +193,7 @@ static void cfg_row(const station_config_t *c, const char *station, char *out, s
 {
     static const char *cols[] = { "name", "wifi_ssid", "wifi_psk", "host", "port", "cert_fp",
         "b1_label", "b1_channel", "b1_color", "b2_label", "b2_channel", "b2_color",
-        "b3_label", "b3_channel", "b3_color", "b4_label", "b4_channel", "b4_color", "bitrate", "sidetone_db",
+        "b3_label", "b3_channel", "b3_color", "b4_label", "b4_channel", "b4_color", "bitrate", "initial_volume", "sidetone_db",
         "ntp_server", "timezone", "syslog_host", "syslog_port" };
     size_t n = (size_t)snprintf(out, cap, "%s", station);
     for (size_t k = 0; k < sizeof cols / sizeof cols[0] && n < cap; k++) {
@@ -251,7 +251,7 @@ static void cfg_defaults(station_config_t *c)
 {
     memset(c, 0, sizeof *c);
     snprintf(c->name, sizeof c->name, "mac-station");
-    c->port = 64738; c->bitrate = 32000; c->sidetone_db = -12;
+    c->port = 64738; c->bitrate = 32000; c->sidetone_db = -12; c->initial_volume = STATION_VOLUME_BOOT;
     for (int i = 0; i < STATION_BUTTONS; i++) { snprintf(c->buttons[i].label, 16, "Button %d", i + 1); c->buttons[i].color = (uint8_t)(i * 2); }
 }
 

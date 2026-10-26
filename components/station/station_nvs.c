@@ -32,6 +32,7 @@ void station_nvs_defaults(station_config_t *cfg)
     cfg->port = 64738;
     cfg->bitrate = 32000;
     cfg->sidetone_db = -12;            // "Medium" in the UI presets
+    cfg->initial_volume = STATION_VOLUME_BOOT;
     snprintf(cfg->ntp_server, sizeof cfg->ntp_server, "pool.ntp.org");
     snprintf(cfg->timezone, sizeof cfg->timezone, "EST5EDT,M3.2.0,M11.1.0");
     cfg->syslog_port = 514;
@@ -74,6 +75,7 @@ esp_err_t station_nvs_load(station_config_t *cfg)
     if (nvs_open("audio", NVS_READONLY, &h) == ESP_OK) {
         nvs_get_u32(h, "bitrate", &cfg->bitrate);
         nvs_get_i8(h, "sidetone_db", &cfg->sidetone_db);
+        nvs_get_u8(h, "init_vol", &cfg->initial_volume);
         nvs_close(h);
     }
     if (nvs_open("system", NVS_READONLY, &h) == ESP_OK) {
@@ -113,7 +115,8 @@ esp_err_t station_nvs_save(const station_config_t *cfg)
 
     if ((err = nvs_open("audio", NVS_READWRITE, &h)) != ESP_OK) return err;
     nvs_set_u32(h, "bitrate", cfg->bitrate);
-    nvs_erase_key(h, "volume");                 // a setting no longer: the PTT screen's drag, from 75 each boot
+    nvs_set_u8(h, "init_vol", cfg->initial_volume);
+    nvs_erase_key(h, "volume");                 // the old live-volume key; Initial volume replaces it
     nvs_set_i8(h, "sidetone_db", cfg->sidetone_db);
     nvs_commit(h); nvs_close(h);
 

@@ -128,7 +128,7 @@ one ground between headphone return and mic return, and a sloppy path couples fa
 transmit at ~-30 dB, which makes **the far end hear its own echo**. Target better than -40 dB.
 
 A rewired handset earpiece is typically a 150-300 Ω dynamic element rather than a 32 Ω driver,
-so it reads quieter at the same drive. The PTT screen's volume drag covers it (75% at every boot).
+so it reads quieter at the same drive. The Initial volume setting and the PTT screen's volume drag cover it.
 
 ## Per-station BOM
 
