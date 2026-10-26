@@ -36,14 +36,14 @@ static const char *TAG = "bsp";
 #define PIN_LCD_CS     3
 #define PIN_TOUCH_INT 21     // AW9523B INTN, driven by the FT6336U's INT on P1_2; we poll instead
 
-// Module Audio on the M-Bus. Bench, 2026-10-26: with the module's PIN SWITCH where the first
-// unit has it, the ES8388's bit clock is on bus pin 22 (G7) and MCLK on pin 24 (G0) - the
-// opposite of M5Module_Audio.cpp's ESP32-S3 branch. With them the other way round every ADC
-// sample read exactly zero and nothing was heard. The switch swaps these two pins, so a module
-// with it in the other position needs these two defines exchanged. G0 is a strapping pin; it
-// carries MCLK after boot.
-#define PIN_I2S_BCK    7
-#define PIN_I2S_MCLK   0
+// Module Audio on the M-Bus, with its PIN SWITCH at B on every station (decided 2026-10-26):
+// bit clock on bus pin 24 (G0), MCLK on pin 22 (G7), as M5Module_Audio.cpp's ESP32-S3 branch
+// has it. The switch exchanges those two pins: the first bench unit arrived at A, where the
+// clocks are the other way round - every ADC sample read exactly zero and nothing played until
+// the firmware matched it. A module left at A needs these two defines exchanged. G0 is a
+// strapping pin; it carries the bit clock after boot.
+#define PIN_I2S_BCK    0
+#define PIN_I2S_MCLK   7
 #define PIN_I2S_WS     6
 #define PIN_I2S_DOUT  13     // shared with the onboard AW88298's input: harmless, it only listens
 #define PIN_I2S_DIN   14     // shared with the onboard ES7210's output: see ALDO2 below

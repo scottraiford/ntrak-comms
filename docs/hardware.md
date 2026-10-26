@@ -63,7 +63,7 @@ back after a power cut without anyone pressing its button.
 | LCD | ILI9342**C or E** on SPI2: SCLK G36, MOSI G37, CS G3, DC G35 (M5GFX multiplexes it with MISO; we never read), 40 MHz, BGR, inverted. M5GFX: the family shipped first with the C and later with the E, whose command set differs and which must not get the C's list. Both lists are in the file; `CONFIG_NTRAK_LCD_ILI9342E` picks (default C). M5GFX detects by read-back through D9h, which needs the D/C-as-MISO trick esp_lcd lacks. |
 | Touch | FT6336U at 0x38, FT5x06 register map, 320x240. No reset line anywhere. |
 | Onboard audio | ES7210 (0x40) and AW88298 (0x36) on I2S1: MCLK G0, BCK G34, WS G33, DIN G14, DOUT G13. |
-| **Module Audio I2S** | **Bench, 2026-10-26:** bit clock **G7**, MCLK **G0**, WS **G6**, DOUT **G13**, DIN **G14**, with the PIN SWITCH where the first unit has it. That is the reverse of the library's ESP32-S3 branch (SCLK = bus pin 24 = G0); with it, every ADC sample read zero and nothing played. The switch exchanges bus pins 22 and 24, so a module set the other way needs `PIN_I2S_BCK`/`MCLK` exchanged - set all six modules the same. |
+| **Module Audio I2S** | **PIN SWITCH at B on every station** (decided 2026-10-26): bit clock **G0**, MCLK **G7**, WS **G6**, DOUT **G13**, DIN **G14** - the library's ESP32-S3 branch. The switch exchanges bus pins 22 and 24. The first unit arrived at **A**: there the clocks are reversed, every ADC sample read exactly zero and nothing played until the firmware matched (bench). A module left at A needs `PIN_I2S_BCK`/`MCLK` exchanged; check the switch before fitting a module. |
 | ES8388 (0x10) | Full init list transcribed; **ratio code 0x02** (MCLK/256: the I2S driver makes MCLK = 256 x fs; the library's 0x04 for 24 kHz assumes a fixed 12.288 MHz MCLK); 16-bit I2S. |
 | Module helper STM32 (0x33) | 0x00 TRS mic jack (persisted in the helper's flash), 0x10 CTIA = 0 / OMTP = 1 (persisted), **0x11 headset mic - resets to CLOSED at power-up**, 0x20 jack inserted (RO), 0x30/0x40 RGB LEDs, 0xFE firmware version, 0xE0 UID. **Caveat:** the published helper firmware source (hex dated 2025-02) handles only 0x00/0x10/0x30; the library that uses 0x11 is newer. `bsp_init` logs 0xFE and reads 0x11 back; a module that ignores the write needs its helper firmware updated (M5Module-Audio-Internal-FW, IAP over I2C) before the headset mic can work. |
 
@@ -90,7 +90,7 @@ In this order; each step resolves an `UNVERIFIED` in `bsp_cores3.c`. Stop at the
 5. **Module helper.** "Module Audio helper not answering" means no 5 V, or the module is not
    seated. The log line shows the helper's firmware version and whether 0x11 read back open;
    "NOT open" means the helper firmware predates the headset-mic register - update it.
-   Also confirm the module's PIN SWITCH is at B.
+   Confirm the module's PIN SWITCH is at **B** (the first unit arrived at A).
 6. **Display.** Splash visible? Blank, washed out or wrongly toned with the backlight on: the
    unit may carry the ILI9342E - set `CONFIG_NTRAK_LCD_ILI9342E=y` and rebuild. Blank with no
    backlight: DLDO1 (measure), LCD_RST on P1_1. Mirrored or rotated:
