@@ -243,6 +243,25 @@ static esp_err_t module_audio_init(int sample_rate)
     return ESP_OK;
 }
 
+// Bring-up aid: what the ES8388 and the helper actually hold after init, so a
+// write that did not stick shows up in the log rather than as silence.
+static void module_audio_dump(void)
+{
+    char line[200];
+    for (int base = 0; base < 0x35; base += 16) {
+        int n = snprintf(line, sizeof line, "ES8388 %02x:", base);
+        for (int r = base; r < base + 16 && r < 0x35; r++) {
+            uint8_t v = 0;
+            if (rd8(codec, (uint8_t)r, &v) != ESP_OK) n += snprintf(line + n, sizeof line - n, " --");
+            else n += snprintf(line + n, sizeof line - n, " %02x", v);
+        }
+        ESP_LOGI(TAG, "%s", line);
+    }
+    uint8_t mic = 0, mode = 0, hsmic = 0, ins = 0;
+    rd8(stm, STM_MIC_JACK, &mic); rd8(stm, STM_HP_MODE, &mode); rd8(stm, STM_HEADSET_MIC, &hsmic); rd8(stm, STM_HP_INSERTED, &ins);
+    ESP_LOGI(TAG, "helper: TRS mic %u, mode %s, headset mic %u, plug %s", mic, mode ? "OMTP" : "CTIA", hsmic, ins ? "inserted" : "out");
+}
+
 bool bsp_headset_present(void)
 {
     uint8_t v = 0;
@@ -289,6 +308,7 @@ esp_err_t bsp_init(void)
     bsp_speaker_set_muted(true);                              // the onboard amp stays silent
     err = module_audio_init(24000);
     if (err != ESP_OK) ESP_LOGW(TAG, "Module Audio not initialised: %s", esp_err_to_name(err));
+    else module_audio_dump();
     return err;
 }
 

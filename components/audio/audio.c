@@ -10,6 +10,8 @@
 #include "freertos/ringbuf.h"
 #include "freertos/task.h"
 
+#include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 static const char *TAG = "audio";
@@ -32,6 +34,21 @@ void audio_set_bitrate(uint32_t b)    { want_bitrate = b; }
 static void *alloc_internal(size_t n) { return heap_caps_malloc(n, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); }
 static void *alloc_psram(size_t n)    { return heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); }
 static uint32_t now_ms(void)          { return (uint32_t)(esp_timer_get_time() / 1000); }
+
+// Bring-up aid: every 5 s, what came in on each I2S slot, what went out, and how
+// long the frame's work took. Both capture slots, because which one the ES8388
+// puts the headset mic on is a bench question.
+typedef struct { uint32_t frames, bad_reads; int64_t sq_l, sq_r, sq_out; int peak_l, peak_r, peak_out; int64_t enc_max, work_max; } diag_t;
+static diag_t dg;
+static int dbfs(int64_t sq, uint32_t n) { if (!n || !sq) return -99; return (int)(10.0 * log10((double)sq / n / (32768.0 * 32768.0))); }
+static void diag_log(bool muted)
+{
+    uint32_t n = dg.frames * AUDIO_FRAME;
+    ESP_LOGI(TAG, "diag: %lu frames, %lu bad reads | in L %d dBFS (peak %d) R %d dBFS (peak %d) | out %d dBFS (peak %d) | mic %s | encode max %lld us, frame work max %lld us",
+             (unsigned long)dg.frames, (unsigned long)dg.bad_reads, dbfs(dg.sq_l, n), dg.peak_l, dbfs(dg.sq_r, n), dg.peak_r,
+             dbfs(dg.sq_out, n), dg.peak_out, muted ? "closed" : "OPEN", dg.enc_max, dg.work_max);
+    memset(&dg, 0, sizeof dg);
+}
 
 // The ES8388 is a stereo codec on stereo I2S slots: capture takes the left
 // slot, playback writes the same frame to both.
@@ -57,8 +74,15 @@ static void audio_task(void *arg)
 
     for (;;) {
         // Paced by the ADC: one read per 20 ms frame.
-        if (i2s_channel_read(io.rx, in, stereo_bytes, &n, portMAX_DELAY) != ESP_OK || n != stereo_bytes) continue;
-        for (int i = 0; i < AUDIO_FRAME; i++) mic[i] = in[2 * i];
+        if (i2s_channel_read(io.rx, in, stereo_bytes, &n, portMAX_DELAY) != ESP_OK || n != stereo_bytes) { dg.bad_reads++; continue; }
+        int64_t t_work = esp_timer_get_time();
+        for (int i = 0; i < AUDIO_FRAME; i++) {
+            mic[i] = in[2 * i];
+            int l = in[2 * i], r = in[2 * i + 1];
+            dg.sq_l += (int64_t)l * l; dg.sq_r += (int64_t)r * r;
+            if (abs(l) > dg.peak_l) dg.peak_l = abs(l);
+            if (abs(r) > dg.peak_r) dg.peak_r = abs(r);
+        }
 
         if (muted != want_muted) { muted = want_muted; audio_pipeline_set_mic_muted(pipe_, muted); }
         if (volume != want_volume) { volume = want_volume; audio_pipeline_set_volume(pipe_, volume); }
@@ -66,7 +90,10 @@ static void audio_task(void *arg)
         if (bitrate != want_bitrate) { bitrate = want_bitrate; audio_pipeline_set_bitrate(pipe_, (int)bitrate); }
 
         audio_packet_t pkt;
-        if (audio_pipeline_capture(pipe_, mic, &pkt)) {
+        int64_t t_enc = esp_timer_get_time();
+        bool got = audio_pipeline_capture(pipe_, mic, &pkt);
+        if (esp_timer_get_time() - t_enc > dg.enc_max) dg.enc_max = esp_timer_get_time() - t_enc;
+        if (got) {
             if (xRingbufferSend(contracts->tx_ring, &pkt, sizeof pkt, 0) != pdTRUE) ESP_LOGD(TAG, "tx ring full");
             else if (contracts->tx_wake) contracts->tx_wake();
         }
@@ -80,7 +107,13 @@ static void audio_task(void *arg)
         }
 
         audio_pipeline_render(pipe_, mic, mix, t);
-        for (int i = 0; i < AUDIO_FRAME; i++) out[2 * i] = out[2 * i + 1] = mix[i];
+        for (int i = 0; i < AUDIO_FRAME; i++) {
+            out[2 * i] = out[2 * i + 1] = mix[i];
+            dg.sq_out += (int64_t)mix[i] * mix[i];
+            if (abs(mix[i]) > dg.peak_out) dg.peak_out = abs(mix[i]);
+        }
+        if (esp_timer_get_time() - t_work > dg.work_max) dg.work_max = esp_timer_get_time() - t_work;
+        if (++dg.frames >= 250) diag_log(muted);
         i2s_channel_write(io.tx, out, stereo_bytes, &n, portMAX_DELAY);
     }
 }
