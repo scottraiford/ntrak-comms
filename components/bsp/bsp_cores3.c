@@ -200,7 +200,7 @@ static esp_err_t backlight(uint8_t brightness_0_255)
 // volume (0x1A/0x1B) at 0 dB, not -2.5, and OUT1, the headphone pair (0x2E/0x2F), at
 // ES8388_OUT1_VOL, not the library's 0x12 = -18 dB, where a headset was too quiet. OUT1 is
 // -45 dB + 1.5 dB per step: 0x1E is 0 dB, 0x21 the maximum, +4.5 dB.
-#define ES8388_OUT1_VOL 0x1E
+#define ES8388_OUT1_VOL 0x21          // +4.5 dB, the maximum (bench: 0 dB was still quiet)
 static const uint8_t es8388_init[][2] = {
     { 0x08, 0x00 }, { 0x02, 0xFF }, { 0x2B, 0x80 }, { 0x00, 0x05 }, { 0x01, 0x40 },
     { 0x03, 0x00 }, { 0x0A, 0x00 }, { 0x0B, 0x00 }, { 0x09, 0x88 },
