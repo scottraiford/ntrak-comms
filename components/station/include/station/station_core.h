@@ -48,7 +48,8 @@ void            station_core_destroy(station_core_t *s);
 // Update mode (docs/architecture.md, OTA): once WiFi is up the core goes to
 // STATION_STATE_UPDATE with the page's URL as the reason and calls ota_serve,
 // instead of connecting to the server. Call right after create, before WiFi is up.
-void            station_core_set_update_mode(station_core_t *s, bool on);
+// `port` is where the platform serves the page; 80 is left out of the address.
+void            station_core_set_update_mode(station_core_t *s, bool on, uint16_t port);
 
 void station_core_command(station_core_t *s, const station_cmd_t *cmd);
 void station_core_tick(station_core_t *s);          // backoff and join timeouts

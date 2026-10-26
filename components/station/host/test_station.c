@@ -318,7 +318,7 @@ int main(void)
     reset_log();
     c = configured();
     s = station_core_create(&ops, &c);
-    station_core_set_update_mode(s, true);
+    station_core_set_update_mode(s, true, 80);
     CHECK(station_core_snapshot(s)->update_mode && n_wifi_connect == 1);
     station_core_on_wifi_up(s, "10.0.0.7");
     CHECK(station_core_snapshot(s)->state == STATION_STATE_UPDATE);
@@ -350,14 +350,14 @@ int main(void)
     reset_log();
     c = configured();
     s = station_core_create(&ops, &c);
-    station_core_set_update_mode(s, true);
+    station_core_set_update_mode(s, true, 8080);
     station_core_on_wifi_up(s, "10.0.0.7");
     f = (station_cmd_t){ .kind = STATION_CMD_SET_FIELD, .field = STATION_FIELD_WIFI_SSID }; strcpy(f.str, "other");
     station_core_command(s, &f);
     cmd(s, STATION_CMD_SAVE_CONFIG, 0);
     CHECK(n_save == 1 && !strcmp(station_core_snapshot(s)->config.wifi_ssid, "other"));
     CHECK(n_wifi_connect == 1 && n_srv_connect == 0 && station_core_snapshot(s)->state == STATION_STATE_UPDATE);
-    CHECK(!strcmp(station_core_snapshot(s)->reason, "http://10.0.0.7/"));
+    CHECK(!strcmp(station_core_snapshot(s)->reason, "http://10.0.0.7:8080/"));   // a port other than 80 is shown
     station_core_destroy(s);
 
     // ---- the schema describes every field, with unique keys, and each entry round-trips ----

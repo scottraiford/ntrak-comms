@@ -14,6 +14,7 @@
 #include "ui/ui_core.h"
 #include "station/station_core.h"
 #include "station/station_bridge.h"
+#include "station_web_mac.h"
 #include "contracts/station_config.h"
 #include "audio_pipeline.h"
 #include "transport_openssl.h"
@@ -114,6 +115,8 @@ static bool resource(const char *name, char *out, size_t cap)
     snprintf(out, cap, "%s/../Resources/%s", exe_dir, name);
     if (access(out, R_OK) == 0) return true;
     snprintf(out, cap, "components/ui/%s", name);
+    if (access(out, R_OK) == 0) return true;
+    snprintf(out, cap, "components/station/web/%s", name);
     return access(out, R_OK) == 0;
 }
 
@@ -264,7 +267,23 @@ static void op_update_mode(void *c, bool on)
     execv(exe_path[0] ? exe_path : g_argv[0], args);
     fprintf(stderr, "execv failed: %s\n", strerror(errno));
 }
-static void op_ota_serve(void *c) { (void)c; fprintf(stderr, "remote configuration: the Mac serves no page\n"); }
+// The page on port 8080 (80 needs root), the same HTML and API as the device.
+#define MAC_WEB_PORT 8080
+static void web_snapshot(void *c, station_snapshot_t *out) { (void)c; pthread_mutex_lock(&snap_m); *out = snap_shared; pthread_mutex_unlock(&snap_m); }
+static bool web_send(void *c, const station_cmd_t *cmd) { (void)c; return mq_push(&cmd_q, cmd); }
+static void web_sleep_ms(int ms) { usleep((useconds_t)ms * 1000); }
+static void op_ota_serve(void *c)
+{
+    (void)c;
+    static char index_path[1024], logo_path[1024];
+    if (!resource("index.html", index_path, sizeof index_path) || !resource("logo.jpg", logo_path, sizeof logo_path)) {
+        fprintf(stderr, "remote configuration: index.html / logo.jpg not found (run from the repo or the bundle)\n");
+        return;
+    }
+    station_web_io_t io = { .snapshot = web_snapshot, .send = web_send, .sleep_ms = web_sleep_ms,
+                            .version = NTRAK_VERSION, .built = __DATE__, .partition = "mac" };
+    station_web_mac_start(&io, index_path, logo_path, MAC_WEB_PORT);
+}
 static void op_mic(void *c, bool on) { (void)c; a_mic_muted = !on; }
 static void op_bitrate(void *c, uint32_t b) { (void)c; a_bitrate = (int)b; fprintf(stderr, "encoder bitrate %u bps\n", (unsigned)b); }
 static void op_save(void *c, const station_config_t *cfg)
@@ -481,7 +500,7 @@ int main(int argc, char **argv)
         .update_mode = op_update_mode, .ota_serve = op_ota_serve,
     };
     core = station_core_create(&ops, &cfg);                 // publishes BOOT/WIFI_CONNECTING into evt_q
-    station_core_set_update_mode(core, update_mode);
+    station_core_set_update_mode(core, update_mode, MAC_WEB_PORT);
     station_bridge_set_core(bridge, core);
 
     ui_sink_t sink = { .send = ui_send };

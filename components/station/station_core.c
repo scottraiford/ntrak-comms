@@ -10,6 +10,7 @@ struct station_core {
     station_config_t   staged;
     bool     splash_done, ever_ready, wifi_up, mic_on;
     bool     update_mode, healthy;
+    uint16_t web_port;
     bool     held[STATION_BUTTONS], grown[STATION_BUTTONS];
     int      joining;                    // button index, -1 none
     uint32_t join_deadline;
@@ -97,7 +98,8 @@ static void apply_bitrate(station_core_t *s)
 static void enter_update(station_core_t *s)
 {
     char url[sizeof s->snap.reason];
-    snprintf(url, sizeof url, "http://%s/", s->snap.ip);
+    if (s->web_port && s->web_port != 80) snprintf(url, sizeof url, "http://%s:%u/", s->snap.ip, s->web_port);
+    else snprintf(url, sizeof url, "http://%s/", s->snap.ip);
     set_reason(s, url);
     set_state(s, STATION_STATE_UPDATE);
     if (s->ops.ota_serve) s->ops.ota_serve(s->ops.ctx);
@@ -145,7 +147,7 @@ station_core_t *station_core_create(const station_ops_t *ops, const station_conf
 
 void station_core_destroy(station_core_t *s) { free(s); }
 
-void station_core_set_update_mode(station_core_t *s, bool on) { s->update_mode = on; s->snap.update_mode = on; }
+void station_core_set_update_mode(station_core_t *s, bool on, uint16_t port) { s->update_mode = on; s->snap.update_mode = on; s->web_port = port; }
 
 void station_core_publish_status(station_core_t *s) { emit(s, STATION_EVT_STATUS, 0); }
 

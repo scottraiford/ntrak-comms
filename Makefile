@@ -47,7 +47,8 @@ help:
 	@echo "  make host-voice  a talker and a listener station, real codec, through MUMBLE_SERVER"
 	@echo "  make ui-sim      run the UI in an SDL window (c: two-finger swipe, d: drop server, x: deny join)"
 	@echo "  make ui-shots    headless tour of every screen -> build-host/shots/*.png"
-	@echo "  make mac-app     the whole station as a macOS app (build-host/NTrak Comms.app); make mac-run opens it"
+	@echo "  make mac-app     the whole station as a macOS app (build-host/NTrak Comms.app); make mac-run opens it;"
+	@echo "                   its remote configuration page is http://localhost:8080/"
 	@echo "  make logo        regenerate the splash and web-page logo assets from assets/"
 	@echo ""
 	@echo "  PORT=$(if $(PORT),$(PORT),<none detected>)   IDF_PATH=$(IDF_PATH)"
@@ -263,14 +264,18 @@ ui-sim: $(HOST_BUILD)/ui_sim
 # ---- the Mac station: the whole thing minus hardware, as a program and an .app ----
 MAC_BIN  := $(HOST_BUILD)/ntrak-comms
 MAC_APP  := $(HOST_BUILD)/NTrak Comms.app
+CJSON_SRC := $(IDF_PATH)/components/json/cJSON/cJSON.c
 MAC_SRCS := components/station/host/station_mac.c components/station/station_core.c \
             components/station/station_bridge.c components/audio/audio_pipeline.c \
+            components/station/station_web_api.c components/station/host/station_web_mac.c $(CJSON_SRC) \
             components/audio/codec_libopus.c components/mumble/host/transport_openssl.c \
             components/mumble/host/udp_posix.c $(MUMBLE_SRCS) $(UI_SRCS)
 
 $(MAC_BIN): $(MAC_SRCS) $(LVGL_OBJS) $(OPUS_OBJS) components/ui/lv_conf.h | $(HOST_BUILD)
 	@test -n "$(OPENSSL_DIR)" || { echo "openssl@3 not found: brew install openssl@3"; exit 1; }
-	@$(HOST_CC) $(HOST_CFLAGS) $(MUMBLE_CFLAGS) $(UI_CFLAGS) $(LVGL_CFLAGS) -Icomponents/station/include \
+	@test -f "$(CJSON_SRC)" || { echo "cJSON not found at $(CJSON_SRC): the Mac build borrows it from ESP-IDF (IDF_PATH)"; exit 1; }
+	@$(HOST_CC) $(HOST_CFLAGS) $(MUMBLE_CFLAGS) $(UI_CFLAGS) $(LVGL_CFLAGS) -Icomponents/station/include -Icomponents/station \
+	   -I$(IDF_PATH)/components/json/cJSON -Wno-unused-function \
 	   -DNTRAK_VERSION='"$(shell git describe --tags --always --dirty 2>/dev/null || echo dev)"' \
 	   -Icomponents/audio -I$(OPUS_SRC_DIR)/include -I$(OPENSSL_DIR)/include -o $@ $(filter %.c,$^) \
 	   $(LVGL_OBJS) $(OPUS_OBJS) $(shell sdl2-config --libs) -L$(OPENSSL_DIR)/lib -lssl -lcrypto -lm -lpthread
@@ -283,7 +288,7 @@ mac: $(MAC_BIN)
 mac-app: $(MAC_BIN)
 	@rm -rf "$(MAC_APP)" && mkdir -p "$(MAC_APP)/Contents/MacOS" "$(MAC_APP)/Contents/Resources"
 	@cp $(MAC_BIN) "$(MAC_APP)/Contents/MacOS/ntrak-comms"
-	@cp components/ui/splash_logo.bin "$(MAC_APP)/Contents/Resources/"
+	@cp components/ui/splash_logo.bin components/station/web/index.html components/station/web/logo.jpg "$(MAC_APP)/Contents/Resources/"
 	@cp tools/mac/Info.plist "$(MAC_APP)/Contents/"
 	@.venv/bin/python tools/mac_icon.py $(HOST_BUILD)/mac/icon.iconset >/dev/null
 	@iconutil -c icns $(HOST_BUILD)/mac/icon.iconset -o "$(MAC_APP)/Contents/Resources/icon.icns"

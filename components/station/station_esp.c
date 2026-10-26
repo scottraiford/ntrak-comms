@@ -356,7 +356,7 @@ esp_err_t station_init(contracts_t *c)
     }
     core = station_core_create(&ops, &cfg);      // starts the boot flow: WiFi during the splash
     if (!core) return ESP_ERR_NO_MEM;
-    station_core_set_update_mode(core, update_mode);
+    station_core_set_update_mode(core, update_mode, 80);
     if (bridge) station_bridge_set_core(bridge, core);
     if (update_mode) {                              // the channel list as last seen, for the page and the touch UI
         station_channel_t *cached = heap_caps_calloc(STATION_CHANNELS_MAX, sizeof *cached, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);

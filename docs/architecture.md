@@ -227,8 +227,9 @@ device. Right-click, a two-finger trackpad swipe (which macOS delivers as horizo
 motion) or `c` is the two-finger swipe; while an on-screen keyboard is up, the Mac's keyboard
 types into it through `ui_key`. Configuration is a row of `stations.csv`
 (`~/.ntrak-comms/stations.csv` unless `--csv`), written back on Save; WiFi is a mock that is
-always up; `Enable update` re-executes the process with `--update-mode`. **Nothing in shared
-code changed for it**: the device build was byte-identical before and after it landed, and that
+always up; `Enable remote configuration` re-executes the process with `--update-mode` and serves
+the same page on `http://localhost:8080/` (`station_web_mac.c`, a small HTTP server over the
+shared `station_web_api.c`; 80 needs root). **Nothing in shared code changed for it**: the device build was byte-identical before and after it landed, and that
 is the standing rule for Mac-only changes.
 
 `audio` is host-tested the same way: `audio_pipeline.c` (per-talker jitter FIFOs with concealment,
@@ -251,7 +252,8 @@ station enters:
   `station_core_set_update_mode`. WiFi comes up as usual, and instead of connecting to the
   server the core enters `STATION_STATE_UPDATE` with the page's address as its reason - the
   splash reads `Remote config - http://192.168.26.41/` - and calls `ota_serve`, which starts
-  `esp_http_server` on port 80 (`station_web_esp.c`). Nothing was torn down to make room: the
+  `esp_http_server` on port 80 (`station_web_esp.c`; the JSON itself is `station_web_api.c`, which
+  the Mac app serves too). Nothing was torn down to make room: the
   audio task's 32 KB stack, the I2S buffers and the TLS session simply never existed this boot,
   and the server, its 8 KB task and its buffers live in that space. The swipe still opens
   configuration, where the entry now reads `Disable remote configuration`: clear the flag,
