@@ -12,8 +12,10 @@ static void *enc_create(int rate, int bitrate, int complexity, void *(*alloc)(si
     opus_encoder_ctl(e, OPUS_SET_BITRATE(bitrate));
     opus_encoder_ctl(e, OPUS_SET_COMPLEXITY(complexity));
     opus_encoder_ctl(e, OPUS_SET_SIGNAL(OPUS_SIGNAL_VOICE));
-    opus_encoder_ctl(e, OPUS_SET_INBAND_FEC(1));
-    opus_encoder_ctl(e, OPUS_SET_PACKET_LOSS_PERC(5));
+    // No in-band FEC: it costs ~22% of the encoder and nothing decodes it (our decoders never
+    // ask for the redundant frame, and loss on a LAN is rare). PLC covers a lost packet.
+    opus_encoder_ctl(e, OPUS_SET_INBAND_FEC(0));
+    opus_encoder_ctl(e, OPUS_SET_PACKET_LOSS_PERC(0));
     return e;
 }
 static int  enc_encode(void *e, const int16_t *pcm, int n, uint8_t *out, int cap) { return opus_encode(e, pcm, n, out, cap); }

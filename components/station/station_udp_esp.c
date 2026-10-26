@@ -42,6 +42,8 @@ static int u_recv(void *ctx, void *buf, size_t cap)
     return n == 0 ? 0 : -1;
 }
 
+int station_udp_esp_fd(const mumble_udp_t *m) { return m ? ((const udp_t *)m->ctx)->fd : -1; }
+
 mumble_udp_t *station_udp_esp_new(void)
 {
     udp_t *u = calloc(1, sizeof *u);

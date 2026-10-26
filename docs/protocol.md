@@ -78,7 +78,7 @@ levers if hardware disagrees, in order:
    is unaffected.
 3. libopus's pseudostack (`NONTHREADSAFE_PSEUDOSTACK`) with the scratch buffer in **PSRAM**:
    the task stack drops to ~16 KB and the 23.5 KB of scratch leaves internal RAM entirely,
-   -32 KB, at a CPU cost that only hardware can measure (the S3's 64 KB data cache would hold
+   -32 KB, at a CPU cost that only hardware can measure (the S3's 32 KB data cache would hold
    most of the working set). With the buffer internal instead it saves only ~4 KB. Either
    way build it with `ENABLE_HARDENING`: **the plain pseudostack has no bounds check** and an
    overflow silently corrupts the heap; hardened, `PUSH` calls `CELT_FATAL("pseudostack
@@ -144,8 +144,55 @@ header:
 3. **UDP crypto.** OCB2-AES128 in plain C (below); voice rides UDP when the server answers
    there and the TLS tunnel (`UDPTunnel`) otherwise, switching automatically.
 
-Mouth-to-ear on the LAN is expected at ~80-150 ms with 20 ms frames and the pipeline's jitter
-buffer (60 ms prefill, 200 ms depth, up to 120 ms of concealment) holding *encoded* packets.
+## CPU budget (2026-10-26)
+
+Estimated, not measured on the device: the vendored libopus timed on a Mac at each setting,
+scaled by a published ESP32-S3 measurement of the same library (fixed-point, 240 MHz, 16 kHz
+VOIP complexity 5 speech: 9.8 ms per 20 ms frame - the esphome/micro-opus encode benchmark).
+Expect +-30%; the S3's 16 KB instruction cache is shared with core 0's WiFi and LVGL code, which
+the benchmark did not have to contend with.
+
+| Core 1, per 20 ms frame | 160 MHz | **240 MHz** |
+|---|---|---|
+| Encode, 24 kHz hybrid, complexity 5, in-band FEC (the first configuration) | ~23 ms | ~15 ms |
+| Encode, complexity 5, no FEC | ~18 ms | ~12 ms |
+| **Encode, complexity 2, no FEC (now)** | ~13 ms | **~9 ms** |
+| Encode, complexity 0 | ~7 ms | ~5 ms |
+| Decode, one station's stream / one desktop client's 48 kHz stream | 3.4 / 4.5 ms | 2.2 / 3.0 ms |
+| Mixing, copies, rings, I2S | ~0.5 ms | ~0.3 ms |
+
+The first configuration overran the frame whenever the station transmitted, at the S3's
+default 160 MHz. Three changes fixed it: **240 MHz** (`sdkconfig.defaults`), **no in-band FEC**
+(it cost ~22% of the encoder and nothing decodes it - our decoders never request the redundant
+frame, and PLC covers a lost packet on a LAN), and **complexity 2** (`AUDIO_COMPLEXITY`; 5 cost
+~1.4x for little audible gain on speech). Now: ~12 ms transmitting with one remote talker, ~18
+ms in the rare worst case of transmitting over three desktop talkers. If hardware disagrees,
+complexity 0 halves the encoder again. An overrun no longer buzzes: the playback channel has
+`auto_clear_after_cb`, so a starved DMA buffer plays silence instead of its old contents.
+
+## Latency
+
+| Stage | |
+|---|---|
+| Capturing one frame | 20 ms |
+| Encoding (240 MHz, complexity 2) | ~9 ms |
+| Opus lookahead | 6.5 ms |
+| Waiting for the station task | ~0: audio signals an eventfd that the network wait selects on |
+| LAN, through the server | 2-10 ms |
+| Received datagram to the receive ring | ~0: the UDP socket is in the same select |
+| Waiting for the next audio frame | avg 10 ms |
+| Jitter prefill | **40 ms** (was 60) |
+| Decoding | ~2 ms |
+| Playback DMA ring (4 x 20 ms, kept full) | ~60 ms |
+| **Mouth to ear** | **~150-160 ms** (was ~190-210) |
+
+The station task used to block up to 20 ms in the TLS socket's `select`, so a captured packet
+waited for that timeout and a UDP datagram waited for it too. Now `station_transport_esp_watch`
+adds the UDP socket and an eventfd to that `select`; the audio task calls `contracts->tx_wake`
+after queueing a packet, and the wait returns at once. The jitter buffer holds *encoded* packets
+(40 ms prefill, 200 ms depth, up to 120 ms of concealment). The next lever is the playback DMA
+ring: 3 descriptors instead of 4 is -20 ms, at the cost of 20 ms less tolerance for a stall
+(a flash erase stalls both cores' caches for tens of milliseconds).
 
 ## The server's bandwidth limit
 
@@ -211,7 +258,7 @@ sync and on every live `ChannelState`/`ChannelRemove`, and availability is re-re
   exactly the code the device runs. Measured state, fixed-point: **encoder 15,268 B, decoder
   18,404 B** - a pool of 3 decoders plus the encoder is **68.8 KB**, against the 79 KB
   estimated. The binary library stays the fallback if CPU measurement on hardware says the S3
-  cannot keep up with fixed-point libopus at 24 kHz, complexity 5.
+  cannot keep up with fixed-point libopus at 24 kHz, complexity 2 ("CPU budget" above).
 - ~~The device transport~~ Built: esp-tls behind `mumble_transport_t`
   (`station_transport_esp.c`), lwIP UDP behind `mumble_udp_t` (`station_udp_esp.c`).
 - ~~M5Unified for board bring-up~~ Decided: a hand-written transcription of M5Unified, M5GFX and

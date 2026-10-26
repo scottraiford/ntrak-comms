@@ -21,6 +21,7 @@
 
 #define AUDIO_SAMPLE_RATE  24000      // super-wideband; docs/protocol.md
 #define AUDIO_FRAME        480        // 20 ms
+#define AUDIO_COMPLEXITY     2        // Opus encoder; 5 costs ~1.4x for little gain on speech (docs/protocol.md, "CPU budget")
 
 // Mumble servers do not mix: each talker is a separate stream with its own
 // stateful decoder. A fourth concurrent talker is dropped, not allocated for.

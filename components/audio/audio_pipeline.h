@@ -18,7 +18,7 @@
 
 #define AP_MAX_TALKERS       3
 #define AP_FIFO_MS         200      // per-talker PCM buffered
-#define AP_PREFILL_MS       60      // play once this much has arrived (the jitter margin)
+#define AP_PREFILL_MS       40      // play once this much has arrived (the jitter margin; a LAN needs little)
 #define AP_MAX_PACKET_MS   120      // Opus's largest packet
 #define AP_MAX_GAP_MS      120      // conceal a gap up to this; beyond it, resync
 #define AP_TALKER_TIMEOUT_MS 1000   // a silent slot is freed after this

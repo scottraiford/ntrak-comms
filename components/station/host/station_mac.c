@@ -523,7 +523,7 @@ int main(int argc, char **argv)
     mq_init(&rx_q, sizeof(audio_packet_t), 16);
     mq_init(&cap_ring, F * sizeof(int16_t), 4);
 
-    audio_pipeline_cfg_t pc = { .sample_rate = RATE, .frame_samples = F, .bitrate = (int)cfg.bitrate, .complexity = 5,
+    audio_pipeline_cfg_t pc = { .sample_rate = RATE, .frame_samples = F, .bitrate = (int)cfg.bitrate, .complexity = 2,   // AUDIO_COMPLEXITY on the device
                                 .sidetone_db = cfg.sidetone_db, .volume = cfg.volume };
     pipe_ = audio_pipeline_create(&audio_codec_libopus, &pc, malloc, malloc);
     if (!pipe_) { fprintf(stderr, "audio pipeline failed\n"); return 1; }

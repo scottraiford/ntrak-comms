@@ -413,6 +413,7 @@ esp_err_t bsp_audio_init(bsp_audio_t *out, int sample_rate)
     i2s_chan_config_t cc = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
     cc.dma_desc_num = 4;
     cc.dma_frame_num = 480;                                   // one 20 ms frame per descriptor
+    cc.auto_clear_after_cb = true;                            // an underrun plays silence, not the last buffer again
     esp_err_t err = i2s_new_channel(&cc, &tx, &rx);
     if (err != ESP_OK) return err;
     i2s_std_config_t sc = {

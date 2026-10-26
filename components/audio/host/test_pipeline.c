@@ -69,7 +69,7 @@ int main(void)
     audio_pipeline_set_mic_muted(enc, false);
     CHECK(audio_pipeline_capture(enc, tone, &pkts[5]) && !pkts[5].last && pkts[5].sequence == 10);
 
-    // ---- one talker, packets arriving one per frame: 60 ms prefill, then audio, then silence after `last` ----
+    // ---- one talker, packets arriving one per frame: 40 ms prefill, then audio, then silence after `last` ----
     audio_pipeline_destroy(enc); enc = make(-60, 100);
     n = encode_frames(enc, pkts, 12, 7);
     pkts[11].last = true;
@@ -79,7 +79,7 @@ int main(void)
         audio_pipeline_render(p, silence, out, (uint32_t)(i * 20));
         if (rms(out, F) > TONE_RMS * 0.3) { audible++; if (first_audible < 0) first_audible = i; }
     }
-    CHECK(first_audible == 2);                      // primed once 3 packets (60 ms) had arrived
+    CHECK(first_audible == 1);                      // primed once 2 packets (40 ms) had arrived
     CHECK(audible == 12);                           // every encoded frame came out, none dropped
     CHECK(audio_pipeline_active_talkers(p) == 0);   // freed after `last` drained
 

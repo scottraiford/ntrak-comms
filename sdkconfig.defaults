@@ -65,3 +65,7 @@ CONFIG_SECURE_BOOT_SIGNING_KEY="ota_signing_key.pem"
 # 42) first, the configured one as fallback; the clock slews after the first set.
 CONFIG_LWIP_DHCP_GET_NTP_SRV=y
 CONFIG_LWIP_SNTP_MAX_SERVERS=2
+
+# 240 MHz, not the S3's default 160: the Opus encoder on core 1 needs it
+# (docs/protocol.md, "CPU budget"). USB-powered, so the extra draw is free.
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y

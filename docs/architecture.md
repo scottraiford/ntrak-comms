@@ -99,8 +99,8 @@ priority 23 and the lwIP task at 18, both on core 0 - pinning audio to core 1 ke
 deadline off the core that WiFi can monopolise. This is the single most important scheduling
 decision in the firmware.
 
-One audio task handles **both** directions. Encode (~6 ms) and decode comfortably fit one 20 ms
-frame, and a single task avoids a queue hop and a second 32 KB stack. Split it only if
+One audio task handles **both** directions. Encode (~9 ms at 240 MHz, complexity 2) and decode
+(~2-3 ms per talker) fit one 20 ms frame (`docs/protocol.md`, "CPU budget"), and a single task avoids a queue hop and a second 32 KB stack. Split it only if
 measurement says to.
 
 **The planned `mumble` task collapsed into `station`** (2026-10-25, `station_esp.c`). The Mumble

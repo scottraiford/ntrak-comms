@@ -12,6 +12,8 @@
 #include "station_syslog.h"
 #include "station_log.h"
 #include "esp_netif_sntp.h"
+#include "esp_vfs_eventfd.h"
+#include <unistd.h>
 #include "lwip/sockets.h"
 #include "lwip/netdb.h"
 #include <time.h>
@@ -50,6 +52,8 @@ static char station_name[32];
 static uint32_t now_ms(void *ctx);        // defined with the ops below
 static contracts_t *contracts;
 static bool wifi_up_once, time_synced;
+static int tx_wake_fd = -1;               // audio -> station: a packet is queued
+static void tx_wake(void) { uint64_t one = 1; if (tx_wake_fd >= 0) write(tx_wake_fd, &one, sizeof one); }
 static _Atomic bool time_sync_pending;
 static char ntp_name[64];                 // SNTP keeps the pointer
 static station_config_t *prev_cfg;        // PSRAM: for the config-change log line
@@ -495,6 +499,10 @@ esp_err_t station_init(contracts_t *c)
         station_bridge_io_t io = { .voice_rx = voice_rx, .now_ms = bridge_now_ms, .log = on_mumble_log, .log_level = 2, .alloc = psram_zalloc };
         bridge = station_bridge_create(NULL, transport, udp, &io);
         if (!bridge) return ESP_ERR_NO_MEM;
+        esp_vfs_eventfd_config_t ec = ESP_VFS_EVENTD_CONFIG_DEFAULT();
+        if (esp_vfs_eventfd_register(&ec) == ESP_OK) tx_wake_fd = eventfd(0, 0);
+        station_transport_esp_watch(transport, tx_wake_fd, udp);   // the network wait ends on a queued packet or a datagram
+        c->tx_wake = tx_wake_fd >= 0 ? tx_wake : NULL;
         ops.ctx = bridge;
     }
     core = station_core_create(&ops, &cfg);      // starts the boot flow: WiFi during the splash

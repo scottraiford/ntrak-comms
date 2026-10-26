@@ -6,7 +6,7 @@ idf_component_register(
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "."
     REQUIRES contracts audio mumble ui nvs_flash
-    PRIV_REQUIRES esp_wifi esp_netif esp_event esp-tls mbedtls esp_timer esp_ringbuf lwip esp_http_server app_update esp_app_format json
+    PRIV_REQUIRES esp_wifi esp_netif esp_event esp-tls mbedtls esp_timer esp_ringbuf lwip esp_http_server app_update esp_app_format json vfs
     EMBED_TXTFILES "web/index.html"
     EMBED_FILES "web/logo.jpg"
 )

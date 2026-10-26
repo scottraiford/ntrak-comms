@@ -66,9 +66,10 @@ static void audio_task(void *arg)
         if (bitrate != want_bitrate) { bitrate = want_bitrate; audio_pipeline_set_bitrate(pipe_, (int)bitrate); }
 
         audio_packet_t pkt;
-        if (audio_pipeline_capture(pipe_, mic, &pkt) &&
-            xRingbufferSend(contracts->tx_ring, &pkt, sizeof pkt, 0) != pdTRUE)
-            ESP_LOGD(TAG, "tx ring full");
+        if (audio_pipeline_capture(pipe_, mic, &pkt)) {
+            if (xRingbufferSend(contracts->tx_ring, &pkt, sizeof pkt, 0) != pdTRUE) ESP_LOGD(TAG, "tx ring full");
+            else if (contracts->tx_wake) contracts->tx_wake();
+        }
 
         uint32_t t = now_ms();
         size_t sz;
@@ -92,7 +93,7 @@ esp_err_t audio_start(const contracts_t *c)
 
     audio_pipeline_cfg_t cfg = {
         .sample_rate = AUDIO_SAMPLE_RATE, .frame_samples = AUDIO_FRAME,
-        .bitrate = (int)want_bitrate, .complexity = 5,
+        .bitrate = (int)want_bitrate, .complexity = AUDIO_COMPLEXITY,
         .sidetone_db = want_sidetone, .volume = want_volume,
     };
     // Codec state and decode scratch internal; the three jitter FIFOs in PSRAM.

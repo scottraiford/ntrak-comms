@@ -22,4 +22,5 @@ typedef struct {
     QueueHandle_t   evt_q;     // station -> ui
     station_snapshot_t *snapshot;        // owned by station; ui copies it under the mutex
     SemaphoreHandle_t   snapshot_mutex;
+    void (*tx_wake)(void);     // audio calls it after queueing a packet: station's network wait returns at once
 } contracts_t;
