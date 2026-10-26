@@ -178,6 +178,8 @@ static void fs_init(bool configured)
     snprintf(c->name, sizeof c->name, "Yard tower");
     snprintf(c->host, sizeof c->host, "192.168.1.1");
     c->port = 64738; c->bitrate = 32000; c->volume = 80; c->sidetone_db = -12;
+    snprintf(c->ntp_server, sizeof c->ntp_server, "pool.ntp.org"); snprintf(c->timezone, sizeof c->timezone, "EST5EDT,M3.2.0,M11.1.0");
+    snprintf(c->syslog_host, sizeof c->syslog_host, "192.168.8.1"); c->syslog_port = 514;
     const char *labels[] = { "Dispatch", "Yard", "Mainline East", "Helpers" };
     const char *chans[] = { "Lobby", "Red", "Blue", "Nonexistent" };
     for (int i = 0; i < STATION_BUTTONS; i++) {
@@ -278,8 +280,9 @@ static void s_typed(void)        { for (const char *c = "rails!"; *c; c++) ui_ke
 static void s_channels(void)     { ui_debug_close_config(); ui_open_config(); ui_config_debug_goto(3, 0); shot("config-channels"); }
 static void s_channel(void)      { ui_config_debug_goto(4, 2); shot("config-channel"); }
 static void s_palette(void)      { ui_config_debug_goto(5, 2); shot("config-palette"); }
-static void s_audio(void)        { ui_debug_close_config(); ui_open_config(); ui_config_debug_goto(6, 0); shot("config-audio"); }
+static void s_audio(void)        { ui_debug_close_config(); ui_open_config(); ui_config_debug_goto(6, 2); shot("config-audio"); }
 static void s_sidetone(void)     { ui_config_debug_goto(8, 0); shot("config-sidetone"); }
+static void s_system(void)       { ui_debug_close_config(); ui_open_config(); ui_config_debug_goto(6, 3); shot("config-system"); }
 static void s_configure(void)    { snprintf(fs.staged.wifi_ssid, 33, "NTRAK-Layout"); station_cmd_t c = { .kind = STATION_CMD_SAVE_CONFIG }; fs_send(NULL, &c); ui_debug_close_config(); shot("splash-connecting"); }
 static void s_ptt_idle(void)     { shot("ptt-idle"); }
 static void s_press1(void)       { station_cmd_t c = { .kind = STATION_CMD_BUTTON_DOWN, .index = 1 }; fs_send(NULL, &c); }
@@ -289,7 +292,7 @@ static void s_joined_idle(void)  { shot("ptt-joined-idle"); }
 static void s_press2(void)       { station_cmd_t c = { .kind = STATION_CMD_BUTTON_DOWN, .index = 2 }; fs_send(NULL, &c); }
 static void s_switching(void)    { shot("ptt-switch-rows-growing"); }
 static void s_switched(void)     { shot("ptt-switch-rows-transmitting"); station_cmd_t u = { .kind = STATION_CMD_BUTTON_UP, .index = 2 }; fs_send(NULL, &u); }
-static void s_audio_limited(void) { ui_open_config(); ui_config_debug_goto(6, 0); shot("config-audio-limited"); ui_debug_close_config(); }
+static void s_audio_limited(void) { ui_open_config(); ui_config_debug_goto(6, 2); shot("config-audio-limited"); ui_debug_close_config(); }
 static void s_chanlist(void)     { ui_open_config(); ui_config_debug_goto(3, 0); ui_config_debug_goto(4, 2); ui_config_debug_goto(9, 2); shot("config-channel-list"); ui_debug_close_config(); }
 static void s_deny(void)         { fs.deny_next = true; station_cmd_t c = { .kind = STATION_CMD_BUTTON_DOWN, .index = 3 }; fs_send(NULL, &c); station_cmd_t u = { .kind = STATION_CMD_BUTTON_UP, .index = 3 }; fs_send(NULL, &u); }
 static void s_denied(void)       { shot("ptt-denied"); fs_drop_server(now_ms()); }
@@ -307,7 +310,7 @@ static void s_done(void)
 static const step_t tour[] = {
     { 500, s_splash_early }, { 2600, s_splash_mid }, { 2800, s_splash_tap }, { 3000, s_splash_tapped }, { 5300, s_config_root }, { 5500, s_wifi }, { 5600, s_wifi_failed }, { 5700, s_scan },
     { 6800, s_scan_shot }, { 7000, s_keyboard }, { 7100, s_typed }, { 7300, s_channels }, { 7500, s_channel }, { 7700, s_palette },
-    { 7900, s_audio }, { 8000, s_sidetone }, { 8100, s_configure }, { 10800, s_ptt_idle }, { 11000, s_press1 }, { 11200, s_growing },
+    { 7900, s_audio }, { 8000, s_sidetone }, { 8050, s_system }, { 8100, s_configure }, { 10800, s_ptt_idle }, { 11000, s_press1 }, { 11200, s_growing },
     { 11900, s_transmitting }, { 12300, s_joined_idle }, { 12500, s_press2 }, { 12700, s_switching }, { 13400, s_switched },
     { 13600, s_chanlist }, { 13750, s_audio_limited }, { 13900, s_deny }, { 14200, s_denied }, { 14600, s_reconnecting },
     { 15000, s_update_on }, { 16500, s_update_splash }, { 16700, s_update_root }, { 16900, s_done },

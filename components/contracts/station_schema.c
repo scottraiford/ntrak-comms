@@ -4,6 +4,7 @@ static const station_group_t groups[] = {
     { "wifi",     "WiFi configuration" },
     { "channels", "Channel configuration" },
     { "audio",    "Audio configuration" },
+    { "system",   "System configuration" },
 };
 
 static const station_schema_t schema[] = {
@@ -19,6 +20,10 @@ static const station_schema_t schema[] = {
     { STATION_FIELD_BITRATE,        "bitrate",   "Bitrate",      "audio",    STATION_KIND_NUMBER,   false, 6000, 128000,  0, "bits per second; the server's limit caps it" },
     { STATION_FIELD_VOLUME,         "volume",    "Volume",       "audio",    STATION_KIND_NUMBER,   false, 0, 100,        0, NULL },
     { STATION_FIELD_SIDETONE,       "sidetone_db", "Sidetone",     "audio",    STATION_KIND_DB,       false, -60, 0,        0, "Your own voice in the earpiece while transmitting; -60 is off" },
+    { STATION_FIELD_NTP_SERVER,     "ntp_server",  "NTP server",   "system",   STATION_KIND_TEXT,     false, 0, 0,          63, "Tried after the one DHCP offers, if any" },
+    { STATION_FIELD_TIMEZONE,       "timezone",    "Time zone",    "system",   STATION_KIND_TEXT,     false, 0, 0,          47, "POSIX TZ, e.g. EST5EDT,M3.2.0,M11.1.0" },
+    { STATION_FIELD_SYSLOG_HOST,    "syslog_host", "Syslog host",  "system",   STATION_KIND_TEXT,     false, 0, 0,          63, "Events as RFC 5424 over UDP; empty turns logging off" },
+    { STATION_FIELD_SYSLOG_PORT,    "syslog_port", "Syslog port",  "system",   STATION_KIND_NUMBER,   false, 1, 65535,      0, "514 is the standard" },
 };
 
 const station_schema_t *station_schema(size_t *count)

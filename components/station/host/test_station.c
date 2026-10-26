@@ -4,6 +4,7 @@
 #include "station/station_core.h"
 #include "contracts/station_schema.h"
 #include "contracts/station_config.h"
+#include "station_syslog.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -364,7 +365,7 @@ int main(void)
     {
         size_t n = 0;
         const station_schema_t *sc = station_schema(&n);
-        for (int fld = 0; fld <= STATION_FIELD_SIDETONE; fld++) CHECK(station_schema_find((station_field_t)fld) != NULL);
+        for (int fld = 0; fld < STATION_FIELD_COUNT; fld++) CHECK(station_schema_find((station_field_t)fld) != NULL);
         for (size_t i = 0; i < n; i++) for (size_t j = i + 1; j < n; j++) CHECK(strcmp(sc[i].key, sc[j].key) || sc[i].per_button != sc[j].per_button);
         size_t ng = 0; const station_group_t *g = station_groups(&ng);
         for (size_t i = 0; i < n; i++) {
@@ -384,6 +385,34 @@ int main(void)
                 CHECK(station_config_get_field(&cfg, sc[i].field, idx, out, sizeof out) && !strcmp(out, v));   // max_len fits the struct
             }
         }
+    }
+
+    // ---- syslog lines: RFC 5424 framing, key="value" messages, escaping, the clock ----
+    {
+        station_snapshot_t sn = { 0 };
+        snprintf(sn.config.name, sizeof sn.config.name, "Yard tower");
+        snprintf(sn.config.buttons[1].channel, sizeof sn.config.buttons[1].channel, "Lobby/Red");
+        sn.joined = 1;
+        station_syslog_ctx_t ctx = { .app = "ntrak-comms", .now = 0 };
+        char line[512];
+        station_evt_t ev = { .kind = STATION_EVT_JOINED, .arg = 1 };
+        station_syslog_event(line, sizeof line, &ev, &sn, &ctx);
+        CHECK(!strcmp(line, "<134>1 - Yard-tower ntrak-comms - join - event=\"joined\" button=2 channel=\"Lobby/Red\""));
+        ev = (station_evt_t){ .kind = STATION_EVT_TRANSMITTING, .arg = 1 };
+        station_syslog_event(line, sizeof line, &ev, &sn, &ctx);
+        CHECK(!strcmp(line, "<134>1 - Yard-tower ntrak-comms - ptt - event=\"tx_start\" channel=\"Lobby/Red\""));
+        ctx.now = 1735689600;                                          // 2025-01-01T00:00:00Z
+        snprintf(sn.reason, sizeof sn.reason, "wrong \"password\"");
+        ev = (station_evt_t){ .kind = STATION_EVT_STATE_CHANGED, .state = STATION_STATE_WIFI_FAILED };
+        station_syslog_event(line, sizeof line, &ev, &sn, &ctx);
+        CHECK(!strcmp(line, "<132>1 2025-01-01T00:00:00Z Yard-tower ntrak-comms - state - state=\"wifi_failed\" reason=\"wrong \\\"password\\\"\""));
+        ev = (station_evt_t){ .kind = STATION_EVT_STATUS };
+        CHECK(station_syslog_event(line, sizeof line, &ev, &sn, &ctx) == 0);   // ticks are not logged
+        station_config_t a = sn.config, b = sn.config;
+        b.volume = 77; snprintf(b.wifi_psk, sizeof b.wifi_psk, "secret"); snprintf(b.buttons[2].label, 16, "Yard");
+        station_syslog_config(line, sizeof line, &a, &b, &sn, &ctx);
+        CHECK(!strcmp(line, "<133>1 2025-01-01T00:00:00Z Yard-tower ntrak-comms - config - wifi_psk=\"***\" b3_label=\"Yard\" volume=77"));
+        CHECK(station_syslog_config(line, sizeof line, &a, &a, &sn, &ctx) == 0);
     }
     DONE();
 }

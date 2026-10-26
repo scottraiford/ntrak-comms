@@ -9,6 +9,14 @@
 #include "station/station_bridge.h"
 #include "station_nvs.h"
 #include "station_web_esp.h"
+#include "station_syslog.h"
+#include "station_log.h"
+#include "esp_netif_sntp.h"
+#include "lwip/sockets.h"
+#include "lwip/netdb.h"
+#include <time.h>
+#include <stdatomic.h>
+#include <fcntl.h>
 #include "esp_ota_ops.h"
 #include "esp_app_desc.h"
 #include "esp_system.h"
@@ -39,6 +47,91 @@ static const char *TAG = "station";
 #define ROLLBACK_GRACE_MS (5 * 60 * 1000)
 static bool update_mode, rollback_pending;
 static char station_name[32];
+static uint32_t now_ms(void *ctx);        // defined with the ops below
+static contracts_t *contracts;
+static bool wifi_up_once, time_synced;
+static _Atomic bool time_sync_pending;
+static char ntp_name[64];                 // SNTP keeps the pointer
+static station_config_t *prev_cfg;        // PSRAM: for the config-change log line
+
+// ---------------------------------------------------------------- syslog: UDP, resolved lazily, never blocking the station
+
+static int syslog_fd = -1;
+static struct sockaddr_in syslog_addr;
+static uint32_t syslog_retry_at;
+static char syslog_host[64]; static uint16_t syslog_port;
+
+static void syslog_close(void)
+{
+    if (syslog_fd >= 0) close(syslog_fd);
+    syslog_fd = -1;
+}
+
+static bool syslog_ready(void)
+{
+    if (!syslog_host[0] || !wifi_up_once) return false;
+    if (syslog_fd >= 0) return true;
+    uint32_t t = now_ms(NULL);
+    if (syslog_retry_at && (int32_t)(t - syslog_retry_at) < 0) return false;
+    syslog_retry_at = t + 60000;                                  // a failed lookup is retried a minute later
+    struct addrinfo hints = { .ai_family = AF_INET, .ai_socktype = SOCK_DGRAM }, *res = NULL;
+    if (getaddrinfo(syslog_host, NULL, &hints, &res) != 0 || !res) { ESP_LOGW(TAG, "syslog host %s not found", syslog_host); return false; }
+    syslog_addr = *(struct sockaddr_in *)res->ai_addr;
+    syslog_addr.sin_port = htons(syslog_port);
+    freeaddrinfo(res);
+    syslog_fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (syslog_fd < 0) return false;
+    int fl = fcntl(syslog_fd, F_GETFL, 0);
+    fcntl(syslog_fd, F_SETFL, fl | O_NONBLOCK);
+    return true;
+}
+
+static void syslog_send(const char *line, size_t len)
+{
+    if (len && syslog_ready()) sendto(syslog_fd, line, len, 0, (struct sockaddr *)&syslog_addr, sizeof syslog_addr);
+}
+
+static station_syslog_ctx_t syslog_ctx(void)
+{
+    return (station_syslog_ctx_t){ .app = "ntrak-comms", .now = time_synced ? time(NULL) : 0 };
+}
+
+void station_log_event(int severity, const char *msgid, const char *msg)
+{
+    char line[512];
+    station_syslog_ctx_t ctx = syslog_ctx();
+    xSemaphoreTake(contracts->snapshot_mutex, portMAX_DELAY);
+    size_t n = station_syslog_line(line, sizeof line, contracts->snapshot, &ctx, severity, msgid, msg);
+    xSemaphoreGive(contracts->snapshot_mutex);
+    syslog_send(line, n);
+}
+
+// ---------------------------------------------------------------- the clock: TZ from the configuration, time from SNTP
+
+static void apply_timezone(const char *tz)
+{
+    setenv("TZ", tz[0] ? tz : "UTC0", 1);
+    tzset();
+}
+
+static void on_time_sync(struct timeval *tv) { (void)tv; time_sync_pending = true; }   // lwIP's task: hand it to ours
+
+// DHCP's server (option 42) takes slot 0 when offered; the configured one sits in slot 1,
+// and also in slot 0 until DHCP overwrites it.
+static void sntp_setup(const char *server)
+{
+    snprintf(ntp_name, sizeof ntp_name, "%s", server[0] ? server : "pool.ntp.org");
+    esp_sntp_config_t c = ESP_NETIF_SNTP_DEFAULT_CONFIG_MULTIPLE(2, ESP_SNTP_SERVER_LIST(ntp_name, ntp_name));
+    c.start = false;
+    c.smooth_sync = true;
+    c.server_from_dhcp = true;
+    c.renew_servers_after_new_IP = true;
+    c.index_of_first_server = 1;
+    c.ip_event_to_renew = IP_EVENT_STA_GOT_IP;
+    c.sync_cb = on_time_sync;
+    esp_netif_sntp_init(&c);
+}
+
 
 #define TX_RING_PACKETS 8
 #define RX_RING_PACKETS 16
@@ -220,7 +313,27 @@ static void apply_audio_settings(const station_config_t *cfg)
     audio_set_sidetone_db(cfg->sidetone_db);
 }
 
-static void op_config_save(void *ctx, const station_config_t *cfg) { (void)ctx; station_nvs_save(cfg); apply_audio_settings(cfg); }
+static void op_config_save(void *ctx, const station_config_t *cfg)
+{
+    (void)ctx;
+    station_nvs_save(cfg);
+    apply_audio_settings(cfg);
+    if (prev_cfg) {
+        char line[512];
+        station_syslog_ctx_t sc = syslog_ctx();
+        xSemaphoreTake(contracts->snapshot_mutex, portMAX_DELAY);
+        size_t n = station_syslog_config(line, sizeof line, prev_cfg, cfg, contracts->snapshot, &sc);
+        xSemaphoreGive(contracts->snapshot_mutex);
+        if (strcmp(prev_cfg->timezone, cfg->timezone)) apply_timezone(cfg->timezone);
+        if (strcmp(prev_cfg->ntp_server, cfg->ntp_server)) { esp_netif_sntp_deinit(); sntp_setup(cfg->ntp_server); if (wifi_up_once) esp_netif_sntp_start(); }
+        if (strcmp(prev_cfg->syslog_host, cfg->syslog_host) || prev_cfg->syslog_port != cfg->syslog_port) {
+            syslog_close(); syslog_retry_at = 0;
+            snprintf(syslog_host, sizeof syslog_host, "%s", cfg->syslog_host); syslog_port = cfg->syslog_port;
+        }
+        *prev_cfg = *cfg;
+        syslog_send(line, n);                                    // after the new destination applies
+    }
+}
 
 static void op_publish(void *ctx, const station_evt_t *ev, const station_snapshot_t *snap)
 {
@@ -232,6 +345,11 @@ static void op_publish(void *ctx, const station_evt_t *ev, const station_snapsho
     snprintf(contracts->snapshot->version, sizeof contracts->snapshot->version, "%s", esp_app_get_description()->version);
     xSemaphoreGive(contracts->snapshot_mutex);
     if (ev->kind == STATION_EVT_CHANNEL_LIST) station_nvs_save_channels(snap->channels, snap->channel_count);   // for remote configuration
+    {
+        char line[512];
+        station_syslog_ctx_t sc = syslog_ctx();
+        syslog_send(line, station_syslog_event(line, sizeof line, ev, snap, &sc));
+    }
     if (xQueueSend(contracts->evt_q, ev, 0) != pdTRUE) ESP_LOGW(TAG, "event queue full, dropped %d", ev->kind);
 }
 
@@ -240,6 +358,7 @@ static void op_update_mode(void *ctx, bool on)
     (void)ctx;
     esp_err_t err = station_nvs_set_update_flag(on);
     ESP_LOGW(TAG, "restarting %s remote configuration (%s)", on ? "into" : "out of", esp_err_to_name(err));
+    station_log_event(SYSLOG_NOTICE, "remote_config", on ? "event=\"enter\"" : "event=\"leave\"");
     vTaskDelay(pdMS_TO_TICKS(300));                  // let the log and the last UI event out
     esp_restart();
 }
@@ -253,6 +372,7 @@ static void op_app_healthy(void *ctx)
     if (!rollback_pending) return;
     rollback_pending = false;
     ESP_LOGW(TAG, "image confirmed: %s", esp_err_to_name(esp_ota_mark_app_valid_cancel_rollback()));
+    station_log_event(SYSLOG_NOTICE, "rollback", "event=\"confirmed\"");
 }
 
 static station_ops_t ops = {
@@ -287,7 +407,20 @@ static void station_task(void *arg)
         while (xQueueReceive(contracts->cmd_q, &cmd, 0) == pdTRUE) station_core_command(core, &cmd);
         while (xQueueReceive(plat_q, &pe, 0) == pdTRUE) {
             switch (pe.kind) {
-            case PLAT_WIFI_UP:   station_core_on_wifi_up(core, pe.ip); break;
+            case PLAT_WIFI_UP:
+                station_core_on_wifi_up(core, pe.ip);
+                if (!wifi_up_once) {
+                    wifi_up_once = true;
+                    esp_netif_sntp_start();
+                    char msg[200]; size_t n = 0;
+                    n = station_syslog_kv(msg, sizeof msg, n, "version", esp_app_get_description()->version);
+                    n = station_syslog_kvn(msg, sizeof msg, n, "reset", (long)esp_reset_reason());
+                    n = station_syslog_kv(msg, sizeof msg, n, "mode", update_mode ? "remote_config" : "normal");
+                    n = station_syslog_kvn(msg, sizeof msg, n, "pending_verify", rollback_pending);
+                    (void)n;
+                    station_log_event(SYSLOG_NOTICE, "boot", msg);
+                }
+                break;
             case PLAT_WIFI_DOWN: station_core_on_wifi_down(core, pe.failed, pe.reason); break;
             case PLAT_SCAN_DONE: station_core_on_scan(core, scan_buf, scan_n); break;
             }
@@ -298,6 +431,11 @@ static void station_task(void *arg)
         } else vTaskDelay(pdMS_TO_TICKS(20));            // update mode: no client to poll
         station_core_tick(core);
         uint32_t t = now_ms(NULL);
+        if (atomic_exchange(&time_sync_pending, false)) {
+            bool first = !time_synced;
+            time_synced = true;
+            if (first) { ESP_LOGI(TAG, "clock set by SNTP"); station_log_event(SYSLOG_INFO, "time", "event=\"synced\""); station_core_publish_status(core); }
+        }
         if (rollback_pending && t > ROLLBACK_GRACE_MS) {
             ESP_LOGE(TAG, "no server sync in %d s on a pending image: restarting to roll back", ROLLBACK_GRACE_MS / 1000);
             esp_restart();
@@ -330,6 +468,10 @@ esp_err_t station_init(contracts_t *c)
     ESP_LOGI(TAG, "station \"%s\", server %s:%u, wifi \"%s\"", cfg.name, cfg.host, cfg.port, cfg.wifi_ssid);
     snprintf(station_name, sizeof station_name, "%s", cfg.name);
     apply_audio_settings(&cfg);
+    apply_timezone(cfg.timezone);
+    snprintf(syslog_host, sizeof syslog_host, "%s", cfg.syslog_host); syslog_port = cfg.syslog_port;
+    prev_cfg = heap_caps_malloc(sizeof *prev_cfg, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (prev_cfg) *prev_cfg = cfg;
 
     update_mode = station_nvs_update_flag();
     if (update_mode) ESP_LOGW(TAG, "remote configuration: audio and the Mumble client stay off this boot");
@@ -341,6 +483,7 @@ esp_err_t station_init(contracts_t *c)
 
     esp_err_t err = wifi_init();
     if (err != ESP_OK) return err;
+    sntp_setup(cfg.ntp_server);
     // The core is created first (it calls no server op until WiFi is up), then the
     // bridge that the server ops reach through ops.ctx. In update mode there is
     // no bridge: the core never calls a server op, and the client's memory is

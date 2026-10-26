@@ -195,8 +195,8 @@ $(HOST_BUILD)/test_%: components/mumble/host/test_%.c $(MUMBLE_SRCS) | $(HOST_BU
 $(HOST_BUILD)/test_gesture: components/ui/host/test_gesture.c components/ui/gesture.c | $(HOST_BUILD)
 	@$(HOST_CC) $(HOST_CFLAGS) $(UI_CFLAGS) -o $@ $(filter %.c,$^)
 
-$(HOST_BUILD)/test_station: components/station/host/test_station.c components/station/station_core.c components/contracts/station_config.c components/contracts/station_schema.c | $(HOST_BUILD)
-	@$(HOST_CC) $(HOST_CFLAGS) -Icomponents/station/include -o $@ $(filter %.c,$^)
+$(HOST_BUILD)/test_station: components/station/host/test_station.c components/station/station_core.c components/station/station_syslog.c components/contracts/station_config.c components/contracts/station_schema.c | $(HOST_BUILD)
+	@$(HOST_CC) $(HOST_CFLAGS) -Icomponents/station/include -Icomponents/station -o $@ $(filter %.c,$^)
 
 $(HOST_BUILD)/opus/%.o: $(OPUS_SRC_DIR)/%.c
 	@mkdir -p $(dir $@)
@@ -268,6 +268,7 @@ CJSON_SRC := $(IDF_PATH)/components/json/cJSON/cJSON.c
 MAC_SRCS := components/station/host/station_mac.c components/station/station_core.c \
             components/station/station_bridge.c components/audio/audio_pipeline.c \
             components/station/station_web_api.c components/station/host/station_web_mac.c $(CJSON_SRC) \
+            components/station/station_syslog.c \
             components/audio/codec_libopus.c components/mumble/host/transport_openssl.c \
             components/mumble/host/udp_posix.c $(MUMBLE_SRCS) $(UI_SRCS)
 

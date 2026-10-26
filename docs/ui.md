@@ -154,6 +154,7 @@ The data model (`station_nvs.c`):
 | `station` | `host`, `port`, `cert_fp` | str, u16, str | Audio configuration pane |
 | `ch0`..`ch3` | `label`, `channel`, `color` | str, str (path, ≤63), u8 | `color` indexes the palette |
 | `audio` | `bitrate`, `volume`, `sidetone_db` | u32, u8, i8 | sidetone: -60 = off, never above 0 |
+| `system` | `ntp`, `tz`, `syslog`, `syslog_port` | str, str, str, u16 | SNTP fallback server, POSIX TZ, syslog destination (empty = off) |
 | `station` | `update` | u8 | set by `Enable remote configuration`; the next boot serves the page, and leaving the mode clears it |
 | `station` | `chans` | blob | the server's channel paths as last seen, '\n'-joined, for the page and the touch list in that mode |
 
@@ -211,10 +212,17 @@ configuration`. The Audio pane shows the running firmware version. Both are in t
 (`splash-update`, `config-root-update`).
 
 **The panes render from the schema.** `contracts/station_schema.c` lists every field with its
-label, group, kind and limits; the Channel pane shows the per-button fields and the Audio pane
-the audio group, each field's kind choosing its editor (keyboard, channel list, palette, sidetone
-presets). The WiFi pane keeps its hand-made Scan / Custom SSID / Password flow. The web page
+label, group, kind and limits; the root list is the schema's groups, the Channel pane shows the
+per-button fields, and every other group (Audio, System) is a generic pane of its fields, each
+field's kind choosing its editor (keyboard, channel list, palette, sidetone presets). A new group
+in the schema is a new root entry and pane. The WiFi pane keeps its hand-made Scan / Custom SSID /
+Password flow. The web page
 builds its form from the same table over `/api/schema`.
+
+**The root pane shows the clock** (`Clock: Mon Oct 26 01:02`, local time to the minute, refreshed
+by the status tick; `not set` until SNTP has run) above the memory line; the information area
+grew to 112 px so a wrapped status, the clock and the memory line all fit. The System pane's
+information area shows the clock, the syslog destination and the firmware version.
 
 **The root pane shows memory**: "Memory: 203 KB + 7.7 MB PSRAM free" - free internal heap and
 free PSRAM, stamped by the device glue at every publish (`heap_caps_get_free_size`) and refreshed

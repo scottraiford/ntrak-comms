@@ -19,6 +19,8 @@
 #include "station_web_esp.h"
 #include "station_web_api.h"
 #include "station_nvs.h"
+#include "station_syslog.h"
+#include "station_log.h"
 #include "esp_http_server.h"
 #include "esp_ota_ops.h"
 #include "esp_app_desc.h"
@@ -210,6 +212,7 @@ static esp_err_t post_image(httpd_req_t *req)
     if (err != ESP_OK) {
         const char *why = err == ESP_ERR_OTA_VALIDATE_FAILED ? "the image failed validation (not signed with this station's key, or corrupt)" : esp_err_to_name(err);
         ESP_LOGE(TAG, "update failed: %s", why);
+        { char m[200]; size_t n = station_syslog_kv(m, sizeof m, 0, "event", "rejected"); station_syslog_kv(m, sizeof m, n, "reason", why); station_log_event(SYSLOG_WARNING, "ota", m); }
         snprintf(msg, sizeof msg, "Rejected: %s. The running firmware is unchanged.", why);
         return reply_text(req, "400 Bad Request", msg);
     }
@@ -218,6 +221,7 @@ static esp_err_t post_image(httpd_req_t *req)
     station_nvs_set_update_flag(false);               // the new image boots normally and must prove itself
     snprintf(msg, sizeof msg, "Wrote %s to %s. Restarting into it; if it cannot reach the server within 5 minutes it rolls back.", ver, part->label);
     ESP_LOGW(TAG, "%s", msg);
+    { char m[160]; size_t n = station_syslog_kv(m, sizeof m, 0, "event", "written"); station_syslog_kv(m, sizeof m, n, "version", ver); station_log_event(SYSLOG_NOTICE, "ota", m); }
     reply_text(req, "200 OK", msg);
     const esp_timer_create_args_t ta = { .callback = restart_cb, .name = "ota-restart" };
     esp_timer_handle_t t;

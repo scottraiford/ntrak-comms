@@ -33,6 +33,9 @@ void station_nvs_defaults(station_config_t *cfg)
     cfg->bitrate = 32000;
     cfg->volume = 80;
     cfg->sidetone_db = -12;            // "Medium" in the UI presets
+    snprintf(cfg->ntp_server, sizeof cfg->ntp_server, "pool.ntp.org");
+    snprintf(cfg->timezone, sizeof cfg->timezone, "EST5EDT,M3.2.0,M11.1.0");
+    cfg->syslog_port = 514;
     for (int i = 0; i < STATION_BUTTONS; i++) {
         snprintf(cfg->buttons[i].label, sizeof cfg->buttons[i].label, "Button %d", i + 1);
         cfg->buttons[i].color = (uint8_t)(i * 2);
@@ -75,6 +78,13 @@ esp_err_t station_nvs_load(station_config_t *cfg)
         nvs_get_i8(h, "sidetone_db", &cfg->sidetone_db);
         nvs_close(h);
     }
+    if (nvs_open("system", NVS_READONLY, &h) == ESP_OK) {
+        get_str(h, "ntp", cfg->ntp_server, sizeof cfg->ntp_server);
+        get_str(h, "tz", cfg->timezone, sizeof cfg->timezone);
+        get_str(h, "syslog", cfg->syslog_host, sizeof cfg->syslog_host);
+        nvs_get_u16(h, "syslog_port", &cfg->syslog_port);
+        nvs_close(h);
+    }
     return ESP_OK;
 }
 
@@ -107,6 +117,13 @@ esp_err_t station_nvs_save(const station_config_t *cfg)
     nvs_set_u32(h, "bitrate", cfg->bitrate);
     nvs_set_u8(h, "volume", cfg->volume);
     nvs_set_i8(h, "sidetone_db", cfg->sidetone_db);
+    nvs_commit(h); nvs_close(h);
+
+    if ((err = nvs_open("system", NVS_READWRITE, &h)) != ESP_OK) return err;
+    nvs_set_str(h, "ntp", cfg->ntp_server);
+    nvs_set_str(h, "tz", cfg->timezone);
+    nvs_set_str(h, "syslog", cfg->syslog_host);
+    nvs_set_u16(h, "syslog_port", cfg->syslog_port);
     nvs_commit(h); nvs_close(h);
     ESP_LOGI(TAG, "configuration saved");
     return ESP_OK;

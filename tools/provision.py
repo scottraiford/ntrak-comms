@@ -37,6 +37,10 @@ FIELDS = {
     "bitrate":     ("audio",   "bitrate",     "u32",    n(6000, 128000)),
     "volume":      ("audio",   "volume",      "u8",     n(0, 100)),
     "sidetone_db": ("audio",   "sidetone_db", "i8",     n(-60, 0)),
+    "ntp_server":  ("system",  "ntp",         "string", s(63)),
+    "timezone":    ("system",  "tz",          "string", s(47)),   # POSIX TZ; quote it in the CSV, it holds commas
+    "syslog_host": ("system",  "syslog",      "string", s(63)),
+    "syslog_port": ("system",  "syslog_port", "u16",    n(1, 65535)),
 }
 for b in range(4):
     FIELDS[f"b{b+1}_label"]   = (f"ch{b}", "label",   "string", s(15))
@@ -68,7 +72,8 @@ def main():
     for ns, items in by_ns.items():
         lines.append(f"{ns},namespace,,")
         for key, typ, v in items:
-            lines.append(f"{key},data,{typ},{v}")
+            q = f'"{v}"' if "," in str(v) else v     # the generator reads CSV too
+            lines.append(f"{key},data,{typ},{q}")
 
     out = pathlib.Path(args.out or ROOT / "build-host" / f"nvs-{args.station}.bin").resolve()
     out.parent.mkdir(parents=True, exist_ok=True)

@@ -291,6 +291,32 @@ fonts, which it falls back from. Costs: ~115 KB of flash for the HTTP server, cJ
 and the logo, and 0 bytes of internal RAM in a normal boot. The partition table has had two 3 MB
 slots since the scaffold; the signed image is 1.7 MB.
 
+## Time and logging
+
+**SNTP.** lwIP's client, through `esp_netif_sntp`, started by the device glue at the first
+WiFi-up and left running (one request an hour). The server DHCP offers (option 42,
+`CONFIG_LWIP_DHCP_GET_NTP_SRV`) takes the first slot; the configured `ntp_server` (default
+`pool.ntp.org`) is the fallback, and also the first slot until DHCP overwrites it. The stations
+have no battery-backed clock, so every boot starts in 1970 and the first sync is a step; after
+that `smooth_sync` slews. The sync callback runs on lwIP's task and only raises a flag; the
+station task logs the first sync and republishes status so the root pane's `Clock:` line fills
+in. The `timezone` field is a POSIX TZ string applied with `setenv("TZ")` + `tzset()` at boot and
+on save; the UI formats local time itself from `time()`. Nothing waits for the clock - the TLS
+link pins a fingerprint, so there is no certificate validity to check.
+
+**Syslog.** `station_syslog.c` is platform-free and host-tested: RFC 5424 framing (`<PRI>1 TS
+HOST APP - MSGID - MSG`, facility local0, HOSTNAME the station name made safe, TS `-` until the
+clock is set), MSG a run of `key="value"` pairs with quotes and backslashes escaped. Lines come
+from one place - the core's `publish` op in the device glue, where every event already passes -
+plus the glue's own moments: `boot` (version, reset reason, mode, pending-verify), `config`
+(every changed field with its new value, the WiFi password as `***`, diffed through the schema),
+`remote_config` enter/leave, `ota` written/rejected, `rollback` confirmed, `time` synced. Events
+map to MSGIDs `state`, `join`, `ptt`, `talker`, `error`; status ticks, scans and channel-list
+refreshes are not logged. Transport is one UDP socket opened lazily (a failed lookup retries a
+minute later), `sendto` from the station task, never from `audio`; `syslog_host` empty turns it
+off. The Mac app sends the same lines (`nc -ul 514` to watch). Cost: ~0.5 KB of internal RAM for
+the socket, ~5 KB of flash.
+
 ## What `main` does
 
 Nothing but ordering, and it should stay short enough to read in one screen:

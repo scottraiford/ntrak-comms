@@ -60,3 +60,8 @@ CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT=y
 CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME=y
 CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT=y
 CONFIG_SECURE_BOOT_SIGNING_KEY="ota_signing_key.pem"
+
+# SNTP (docs/architecture.md, "Time and logging"): the server DHCP offers (option
+# 42) first, the configured one as fallback; the clock slews after the first set.
+CONFIG_LWIP_DHCP_GET_NTP_SRV=y
+CONFIG_LWIP_SNTP_MAX_SERVERS=2

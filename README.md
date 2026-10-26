@@ -18,7 +18,9 @@ has been on the bench yet.** What exists:
   list, audio and server settings, remote configuration) reached by a two-finger swipe - and the
   same settings on a web page served by the station, generated from one shared schema.
 - Signed over-the-air updates with rollback (below), per-station provisioning as an NVS image,
-  and the whole station as a macOS app for demos and testing.
+  SNTP (DHCP's server, then a configured one) for the clock on the configuration screen, syslog
+  of every connection, join, PTT and configuration event as `key="value"` lines over UDP, and the
+  whole station as a macOS app for demos and testing.
 - 1,355 host checks across eight test programs, two host stations relaying real voice through
   the development server, and a headless tour of every screen. The board support layer is a
   transcription of M5's sources and the first thing the bench will judge (`docs/hardware.md`).
