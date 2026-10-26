@@ -23,6 +23,7 @@ struct audio_pipeline {
     int16_t *tmp;                   // decode scratch
     int32_t *mix;                   // frame accumulator
     int32_t  vol_q8, side_q8;
+    int32_t  side_ramp;             // 0..256: the sidetone's gate, ramped one step per sample so it never clicks
     int      fifo_samples, prefill_samples, max_decode, units_per_frame, samples_per_unit;
 };
 
@@ -43,6 +44,8 @@ audio_pipeline_t *audio_pipeline_create(const audio_codec_ops_t *codec, const au
     p->max_decode = cfg->sample_rate * AP_MAX_PACKET_MS / 1000;
     p->vol_q8 = cfg->volume * 256 / 100;
     p->side_q8 = db_to_q8(cfg->sidetone_db);
+    p->muted = true;                                          // the mic is closed until the station opens it,
+    p->tail_sent = true;                                      // and there is no transmission to terminate
 
     p->enc = p->ops.enc_create(cfg->sample_rate, cfg->bitrate, cfg->complexity, alloc_fast);
     p->tmp = alloc_fast((size_t)p->max_decode * sizeof(int16_t));
@@ -196,8 +199,16 @@ void audio_pipeline_render(audio_pipeline_t *p, const int16_t *mic, int16_t *out
         }
         if (t->count == 0 && (t->ending || (uint32_t)(now - t->last_rx) > AP_TALKER_TIMEOUT_MS)) slot_free(t);
     }
-    if (p->side_q8 > 0 && mic)
-        for (int k = 0; k < F; k++) p->mix[k] += (mic[k] * p->side_q8) >> 8;
+    // Sidetone only while transmitting: hearing yourself is the sign you are on the
+    // air. The gate ramps over 256 samples (~11 ms at 24 kHz) at each edge.
+    int32_t target = p->muted ? 0 : 256;
+    if (p->side_q8 > 0 && mic && (p->side_ramp > 0 || target > 0)) {
+        for (int k = 0; k < F; k++) {
+            if (p->side_ramp < target) p->side_ramp++;
+            else if (p->side_ramp > target) p->side_ramp--;
+            p->mix[k] += (((mic[k] * p->side_q8) >> 8) * p->side_ramp) >> 8;
+        }
+    } else p->side_ramp = target;
     for (int k = 0; k < F; k++) out[k] = clip16((p->mix[k] * p->vol_q8) >> 8);
 }
 

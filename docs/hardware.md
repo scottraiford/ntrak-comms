@@ -121,7 +121,9 @@ are in git history (`4f3f6c1`) if a handset ever needs to signal more than prese
 
 **Sidetone is mandatory, not optional.** A handset with no sidetone feels dead and users start
 shouting. The audio task mixes the raw mic into the earpiece at the Audio pane's sidetone
-level (default -12 dB; -60 = off), never through a decoder. This is distinct from crosstalk, which is unwanted: a 4-pole jack shares
+level (default -12 dB; -60 = off), never through a decoder - **and only while transmitting**,
+ramped over ~11 ms at each edge so it never clicks: hearing yourself is the sign you are on
+the air (decided 2026-10-25). This is distinct from crosstalk, which is unwanted: a 4-pole jack shares
 one ground between headphone return and mic return, and a sloppy path couples far-end audio into
 transmit at ~-30 dB, which makes **the far end hear its own echo**. Target better than -40 dB.
 

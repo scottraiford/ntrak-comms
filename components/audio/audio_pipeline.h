@@ -5,7 +5,7 @@
 //
 //   capture(mic)  -> an encoded packet for the tx ring (unless muted)
 //   receive(pkt)  -> per-talker jitter FIFO, with concealment for gaps
-//   render(mic)   -> talkers mixed + sidetone, volume applied, for I2S
+//   render(mic)   -> talkers mixed + sidetone (heard only while the mic is open, ramped at the edges), volume applied, for I2S
 //
 // Mumble servers do not mix: every talker arrives as its own stream with
 // its own stateful decoder. Three slots; a fourth talker is dropped.

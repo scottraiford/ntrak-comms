@@ -27,8 +27,10 @@ static audio_pipeline_t *make(int sidetone_db, int volume)
 }
 
 // Encode `n` frames of the tone through one pipeline, as packets from `session`.
+// A talker's frames: the encoder is opened first, as the station would before any packet flows.
 static int encode_frames(audio_pipeline_t *enc, audio_packet_t *pkts, int n, uint32_t session)
 {
+    audio_pipeline_set_mic_muted(enc, false);
     int got = 0;
     for (int i = 0; i < n; i++) {
         if (audio_pipeline_capture(enc, tone + (size_t)i * F, &pkts[got])) { pkts[got].session = session; got++; }
@@ -54,6 +56,8 @@ int main(void)
 
     // ---- capture: 20 ms frames, sequence in 10 ms units, no packets while muted except the tail ----
     audio_pipeline_t *enc = make(-60, 100);
+    CHECK(!audio_pipeline_capture(enc, tone, &pkts[0]));          // closed from birth: not even a tail
+    audio_pipeline_set_mic_muted(enc, false);
     int n = encode_frames(enc, pkts, 4, 7);
     CHECK(n == 4);
     CHECK(pkts[0].sequence == 0 && pkts[1].sequence == 2 && pkts[3].sequence == 6);
@@ -109,12 +113,26 @@ int main(void)
     CHECK(three > (4000 / sqrt(2)) * 2.0);          // three identical streams sum coherently
     CHECK(three < 32767);
 
-    // ---- sidetone and volume ----
+    // ---- sidetone: only while transmitting, ramped at both edges; then volume ----
     make_tone(440, 8000);
     audio_pipeline_destroy(p); p = make(-6, 100);
     audio_pipeline_render(p, tone, out, 0);
+    CHECK(rms(out, F) == 0);                                      // mic closed: no sidetone at all
+    audio_pipeline_set_mic_muted(p, false);
+    audio_pipeline_render(p, tone, out, 0);
+    double ramp_in = rms(out, F);
+    CHECK(ramp_in > TONE_RMS * 0.15 && ramp_in < TONE_RMS * 0.45); // the first frame fades in
+    audio_pipeline_render(p, tone, out, 0);
     double side = rms(out, F);
-    CHECK(side > TONE_RMS * 0.40 && side < TONE_RMS * 0.60);   // -6 dB ~ 0.5
+    CHECK(side > TONE_RMS * 0.40 && side < TONE_RMS * 0.60);   // -6 dB ~ 0.5, fully open
+    audio_pipeline_set_mic_muted(p, true);
+    audio_pipeline_render(p, tone, out, 0);
+    double ramp_out = rms(out, F);
+    CHECK(ramp_out > TONE_RMS * 0.15 && ramp_out < TONE_RMS * 0.45); // and fades out
+    audio_pipeline_render(p, tone, out, 0);
+    CHECK(rms(out, F) == 0);                                      // silent once closed
+    audio_pipeline_set_mic_muted(p, false);
+    audio_pipeline_render(p, tone, out, 0);                       // reopen and let the ramp finish
     audio_pipeline_set_sidetone_db(p, -60);
     audio_pipeline_render(p, tone, out, 0);
     CHECK(rms(out, F) == 0);
@@ -150,6 +168,7 @@ int main(void)
     // ---- bitrate changes apply between frames: packets shrink and grow ----
     make_tone(440, 8000);
     audio_pipeline_destroy(enc); enc = make(-60, 100);
+    audio_pipeline_set_mic_muted(enc, false);
     double avg[3]; int rates[3] = { 32000, 8000, 64000 };
     for (int r = 0; r < 3; r++) {
         audio_pipeline_set_bitrate(enc, rates[r]);

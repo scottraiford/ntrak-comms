@@ -74,7 +74,8 @@ levers if hardware disagrees, in order:
    for the device's 32-bit pointers); with `VAR_ARRAYS` that scratch is on the task stack, so
    32 KB carries ~8 KB of margin. The bench confirms it with `uxTaskGetStackHighWaterMark`.
 2. A decoder pool of 2 (-18 KB): two remote talkers at once instead of three. Sidetone is the
-   raw mic mixed into the output and never touches a decoder, so it is unaffected.
+   raw mic mixed into the output while the mic gate is open and never touches a decoder, so it
+   is unaffected.
 3. libopus's pseudostack (`NONTHREADSAFE_PSEUDOSTACK`) with the scratch buffer in **PSRAM**:
    the task stack drops to ~16 KB and the 23.5 KB of scratch leaves internal RAM entirely,
    -32 KB, at a CPU cost that only hardware can measure (the S3's 64 KB data cache would hold
