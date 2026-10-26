@@ -64,14 +64,20 @@ void ui_splash_build(const uint8_t *logo)
     top = (UI_H - STATUS_H - SPLASH_LOGO_H) / 2;
     int left = (UI_W - SPLASH_LOGO_W) / 2;
 
+    // Nothing on the splash may take a press for itself: the screen's handler is
+    // the "any touch opens configuration" rule, and LVGL does not bubble a press
+    // from a clickable child to its parent.
     img_gray = lv_image_create(scr);
     lv_image_set_src(img_gray, &dsc_gray);
     lv_obj_set_pos(img_gray, left, top);
+    lv_obj_set_clickable(img_gray, false);
 
     clip = ui_plain(scr);                          // children are clipped to it
     lv_obj_set_x(clip, left);
+    lv_obj_set_clickable(clip, false);
     img_color = lv_image_create(clip);
     lv_image_set_src(img_color, &dsc_color);
+    lv_obj_set_clickable(img_color, false);
     lv_obj_align(img_color, LV_ALIGN_BOTTOM_MID, 0, 0);
     set_reveal(0);
 

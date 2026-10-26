@@ -180,6 +180,12 @@ speed is not a concern; internal RAM is. The grow animation is `flex_grow` 100 â
 property is a `uint8_t`, so the 2.41 ratio becomes integers). The naive character wrap is
 visible in the tour: a squeezed "Dispatch" renders as "Dispatc / h", as specified.
 
+**Any touch on the splash means any touch.** The splash's handler is on the screen object, and
+LVGL does not bubble a press from a clickable child, so the logo images and the wipe container are
+made non-clickable; a press on the logo opens configuration like one on the background (tour:
+`config-from-splash-logo-tap`, a real SDL mouse event on the logo). The two-finger swipe opens
+configuration from the splash as well as from the PTT screen, so the Mac's right-click works there.
+
 **Failures say why.** The snapshot carries a short `reason` (48 bytes) set by whoever saw the
 failure: the device glue maps the WiFi driver's disconnect code to words ("wrong password",
 "network not found", "signal lost", "password too short" for a config the driver rejects),

@@ -9,6 +9,7 @@
 #include "ui_internal.h"
 #include "contracts/station_config.h"
 #include "lvgl/lvgl.h"
+#include <SDL.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -248,6 +249,17 @@ static void shot(const char *name)
 typedef struct { uint32_t at; void (*fn)(void); } step_t;
 static void s_splash_early(void) { shot("splash-wipe-early"); }
 static void s_splash_mid(void)   { shot("splash-wipe-mid"); }
+// A press on the logo itself, mid-wipe, through LVGL's real input path (an SDL mouse event).
+static void sdl_mouse(Uint32 type, int x, int y)
+{
+    SDL_Event ev = { 0 };
+    ev.type = type; ev.button.button = SDL_BUTTON_LEFT; ev.button.x = x; ev.button.y = y;
+    ev.button.windowID = 1;                                  // LVGL's mouse driver matches the window id; the sim has one window
+    if (type == SDL_MOUSEMOTION) { ev.motion.x = x; ev.motion.y = y; ev.motion.windowID = 1; }
+    SDL_PushEvent(&ev);
+}
+static void s_splash_tap(void)   { sdl_mouse(SDL_MOUSEMOTION, 160, 110); sdl_mouse(SDL_MOUSEBUTTONDOWN, 160, 110); }
+static void s_splash_tapped(void) { sdl_mouse(SDL_MOUSEBUTTONUP, 160, 110); shot("config-from-splash-logo-tap"); }
 static void s_config_root(void)  { shot("config-root"); }
 static void s_wifi(void)         { ui_config_debug_goto(1, 0); shot("config-wifi"); }
 // A wrong password, as the device glue would report it: the reason shows on both panes, then put things back.
@@ -293,7 +305,7 @@ static void s_done(void)
     exit(0);
 }
 static const step_t tour[] = {
-    { 500, s_splash_early }, { 2600, s_splash_mid }, { 5300, s_config_root }, { 5500, s_wifi }, { 5600, s_wifi_failed }, { 5700, s_scan },
+    { 500, s_splash_early }, { 2600, s_splash_mid }, { 2800, s_splash_tap }, { 3000, s_splash_tapped }, { 5300, s_config_root }, { 5500, s_wifi }, { 5600, s_wifi_failed }, { 5700, s_scan },
     { 6800, s_scan_shot }, { 7000, s_keyboard }, { 7100, s_typed }, { 7300, s_channels }, { 7500, s_channel }, { 7700, s_palette },
     { 7900, s_audio }, { 8000, s_sidetone }, { 8100, s_configure }, { 10800, s_ptt_idle }, { 11000, s_press1 }, { 11200, s_growing },
     { 11900, s_transmitting }, { 12300, s_joined_idle }, { 12500, s_press2 }, { 12700, s_switching }, { 13400, s_switched },
