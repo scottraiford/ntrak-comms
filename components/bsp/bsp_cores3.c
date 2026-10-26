@@ -193,6 +193,9 @@ static esp_err_t backlight(uint8_t brightness_0_255)
 #define STM_HEADSET_MIC    0x11  // TRRS headset mic path: resets to CLOSED at power-up
 #define STM_HP_INSERTED    0x20  // read-only
 #define STM_FW_VERSION     0xFE  // read-only
+#define STM_LED_BRIGHTNESS 0x30  // 0..100 %, kept in the helper's flash: written only when it differs
+#define STM_LEDS           0x40  // three WS2812C, R G B each, 0x40-0x48
+#define MODULE_LED_BRIGHTNESS 100
 
 // es8388.cpp init(), in order, then our sample rate, width and gain. Departures, from the bench
 // (2026-10-26): ADCCONTROL11 (0x13) ALCLVL 0100, an ALC target of -10.5 dBFS, not the library's
@@ -279,6 +282,19 @@ static void module_audio_dump(void)
     ESP_LOGI(TAG, "helper: TRS mic %u, mode %s, headset mic %u, plug %s", mic, mode ? "OMTP" : "CTIA", hsmic, ins ? "inserted" : "out");
 }
 
+// The Module Audio's three LEDs, all one colour (0xRRGGBB; 0 = off), in one write.
+esp_err_t bsp_module_leds(uint32_t rgb)
+{
+    if (!stm) return ESP_ERR_INVALID_STATE;
+    uint8_t buf[10] = { STM_LEDS };
+    for (int i = 0; i < 3; i++) {
+        buf[1 + 3 * i] = (uint8_t)(rgb >> 16);
+        buf[2 + 3 * i] = (uint8_t)(rgb >> 8);
+        buf[3 + 3 * i] = (uint8_t)rgb;
+    }
+    return i2c_master_transmit(stm, buf, sizeof buf, I2C_TIMEOUT);
+}
+
 bool bsp_headset_present(void)
 {
     uint8_t v = 0;
@@ -325,7 +341,12 @@ esp_err_t bsp_init(void)
     bsp_speaker_set_muted(true);                              // the onboard amp stays silent
     err = module_audio_init(24000);
     if (err != ESP_OK) ESP_LOGW(TAG, "Module Audio not initialised: %s", esp_err_to_name(err));
-    else module_audio_dump();
+    else {
+        module_audio_dump();
+        uint8_t bright = 0;                                   // the helper stores it in its flash: no needless writes
+        if (rd8(stm, STM_LED_BRIGHTNESS, &bright) == ESP_OK && bright != MODULE_LED_BRIGHTNESS) wr8(stm, STM_LED_BRIGHTNESS, MODULE_LED_BRIGHTNESS);
+        bsp_module_leds(0);
+    }
     return err;
 }
 

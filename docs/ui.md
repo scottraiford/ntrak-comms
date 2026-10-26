@@ -88,6 +88,8 @@ A station **hears only the channel it has joined**.
   stops and joins that channel. **Momentary** keeps the press-and-hold behaviour above:
   transmit while held, starting when the grow animation completes if the first press is held.
   The thick pale border on the joined button shows transmission in both modes.
+- **The Module Audio's three LEDs** light in the transmitting button's colour while transmitting,
+  and are off otherwise (decided 2026-10-26).
 - **Two-finger swipe** opens the configuration UI.
 - **One-finger vertical swipe, anywhere on the screen**, sets the earpiece volume (decided
   2026-10-26): up is louder. A bar on the right edge shows the volume at all times, under a

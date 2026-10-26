@@ -9,6 +9,8 @@
 #include "station/station_bridge.h"
 #include "station_nvs.h"
 #include "station_web_esp.h"
+#include "bsp/bsp.h"
+#include "contracts/station_schema.h"
 #include "station_syslog.h"
 #include "station_log.h"
 #include "esp_netif_sntp.h"
@@ -308,7 +310,18 @@ static void op_wifi_connect(void *ctx, const char *ssid, const char *psk)
 
 static void op_wifi_scan(void *ctx) { (void)ctx; esp_wifi_scan_start(NULL, false); }
 
-static void op_mic_enable(void *ctx, bool on) { (void)ctx; mic_open = on; audio_set_mic_muted(!on); }
+// The mic, and the Module Audio's LEDs in the transmitting button's colour while it is open.
+static void op_mic_enable(void *ctx, bool on)
+{
+    (void)ctx;
+    mic_open = on;
+    audio_set_mic_muted(!on);
+    const station_snapshot_t *s = station_core_snapshot(core);
+    uint32_t rgb = 0;
+    if (on && s->joined >= 0 && s->joined < STATION_BUTTONS)
+        rgb = station_palette[s->config.buttons[s->joined].color % STATION_PALETTE_N];
+    bsp_module_leds(rgb);
+}
 static void op_set_bitrate(void *ctx, uint32_t b) { (void)ctx; audio_set_bitrate(b); ESP_LOGI(TAG, "encoder bitrate %u bps", (unsigned)b); }
 
 static void apply_audio_settings(const station_config_t *cfg)
