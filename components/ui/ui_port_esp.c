@@ -40,6 +40,10 @@ static bool on_color_done(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_d
 
 static void flush_cb(lv_display_t *d, const lv_area_t *area, uint8_t *px)
 {
+    // LVGL renders RGB565 little-endian; the panel takes each pixel high byte first over SPI.
+    // Unswapped, the theme's dark green showed light blue and the list's darker green pink
+    // (bench, 2026-10-26).
+    lv_draw_rgb565_swap(px, (uint32_t)lv_area_get_size(area));
     esp_lcd_panel_draw_bitmap(display.panel, area->x1, area->y1, area->x2 + 1, area->y2 + 1, px);
     (void)d;   // flush_ready comes from on_color_done
 }
