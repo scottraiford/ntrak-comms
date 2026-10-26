@@ -118,7 +118,7 @@ int main(void)
     pb_w_init(&w, pb, sizeof pb); pb_w_bool(&w, 4, true); MSG(MT_CODECVERSION);
     pb_w_init(&w, pb, sizeof pb); pb_w_varint(&w, 1, 0); pb_w_string(&w, 3, "Root"); MSG(MT_CHANNELSTATE);
     pb_w_init(&w, pb, sizeof pb); pb_w_varint(&w, 1, 1); pb_w_varint(&w, 2, 0); pb_w_string(&w, 3, "Lobby"); MSG(MT_CHANNELSTATE);
-    pb_w_init(&w, pb, sizeof pb); pb_w_varint(&w, 1, 2); pb_w_varint(&w, 2, 1); pb_w_string(&w, 3, "Red team"); MSG(MT_CHANNELSTATE);
+    pb_w_init(&w, pb, sizeof pb); pb_w_varint(&w, 1, 2); pb_w_varint(&w, 2, 1); pb_w_string(&w, 3, "Red"); MSG(MT_CHANNELSTATE);
     pb_w_init(&w, pb, sizeof pb); pb_w_varint(&w, 1, 1); pb_w_varint(&w, 2, 0); MSG(MT_CHANNELSTATE);   // partial: no name
     pb_w_init(&w, pb, sizeof pb); pb_w_varint(&w, 1, 7); pb_w_string(&w, 3, "Scott"); pb_w_varint(&w, 5, 1); MSG(MT_USERSTATE);
     pb_w_init(&w, pb, sizeof pb); pb_w_varint(&w, 1, 9); pb_w_string(&w, 3, "me"); pb_w_varint(&w, 5, 1); MSG(MT_USERSTATE);   // us, before we know it
@@ -126,7 +126,7 @@ int main(void)
     CHECK(mumble_client_state(c) == MUMBLE_AUTHENTICATING);   // no ServerSync yet
     CHECK(count(MUMBLE_EVT_SELF_CHANNEL) == 0);
     CHECK(!strcmp(mumble_channel_name(c, 1), "Lobby"));       // the partial update did not erase the name
-    CHECK(mumble_find_channel(c, "Red team") == 2);
+    CHECK(mumble_find_channel(c, "Red") == 2);
     CHECK(mumble_client_opus(c));
 
     pb_w_init(&w, pb, sizeof pb); pb_w_varint(&w, 1, 9); pb_w_varint(&w, 2, 72000); pb_w_string(&w, 3, "hi"); MSG(MT_SERVERSYNC);
@@ -140,10 +140,10 @@ int main(void)
     { char path[64];
       CHECK(mumble_channel_path(c, 0, path, sizeof path) && !strcmp(path, "/"));
       CHECK(mumble_channel_path(c, 1, path, sizeof path) && !strcmp(path, "Lobby"));
-      CHECK(mumble_channel_path(c, 2, path, sizeof path) && !strcmp(path, "Lobby/Red team"));
+      CHECK(mumble_channel_path(c, 2, path, sizeof path) && !strcmp(path, "Lobby/Red"));
       CHECK(mumble_find_channel_path(c, "/") == 0);
-      CHECK(mumble_find_channel_path(c, "Lobby/Red team") == 2);
-      CHECK(mumble_find_channel_path(c, "Red team") == 2);          // a bare name matches anywhere
+      CHECK(mumble_find_channel_path(c, "Lobby/Red") == 2);
+      CHECK(mumble_find_channel_path(c, "Red") == 2);          // a bare name matches anywhere
       CHECK(mumble_find_channel_path(c, "Lobby/Nope") == -1);
       CHECK(mumble_find_channel_path(c, "") == -1);
       CHECK(mumble_channel_count(c) == 3); }
@@ -205,14 +205,14 @@ int main(void)
     CHECK(mumble_client_state(c) == MUMBLE_READY);
 
     // ---- a split frame: header in one read, body in the next ----
-    { pb_w_init(&w, pb, sizeof pb); pb_w_varint(&w, 1, 3); pb_w_varint(&w, 2, 1); pb_w_string(&w, 3, "Blue team");
+    { pb_w_init(&w, pb, sizeof pb); pb_w_varint(&w, 1, 3); pb_w_varint(&w, 2, 1); pb_w_string(&w, 3, "Blue");
       uint8_t h[6] = { 0, MT_CHANNELSTATE, 0, 0, 0, (uint8_t)w.len };
       memcpy(mem.in + mem.in_len, h, 6); mem.in_len += 6;
       CHECK(mumble_client_poll(c, 0) == MUMBLE_OK);
-      CHECK(mumble_find_channel(c, "Blue team") == -1);
+      CHECK(mumble_find_channel(c, "Blue") == -1);
       memcpy(mem.in + mem.in_len, pb, w.len); mem.in_len += w.len;
       CHECK(mumble_client_poll(c, 0) == MUMBLE_OK);
-      CHECK(mumble_find_channel(c, "Blue team") == 3); }
+      CHECK(mumble_find_channel(c, "Blue") == 3); }
 
     // ---- ping timer ----
     size_t out_before = mem.out_len;
@@ -226,7 +226,7 @@ int main(void)
     CHECK(mumble_client_state(c) == MUMBLE_DISCONNECTED);
     CHECK(last(MUMBLE_EVT_STATE)->state.error == MUMBLE_ERR_TIMEOUT);
     CHECK(!mem.connected);
-    CHECK(mumble_find_channel(c, "Red team") == -1);          // tables cleared
+    CHECK(mumble_find_channel(c, "Red") == -1);          // tables cleared
 
     // ---- reconnect, then Reject ----
     mem.in_len = mem.in_pos = 0;

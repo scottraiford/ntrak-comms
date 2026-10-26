@@ -1,3 +1,3 @@
 station,name,wifi_ssid,wifi_psk,host,port,cert_fp,b1_label,b1_channel,b1_color,b2_label,b2_channel,b2_color,b3_label,b3_channel,b3_color,b4_label,b4_channel,b4_color,bitrate,volume,sidetone_db
-1,Yard tower,LayoutNet,changeme,192.168.26.1,64738,d4c1785d558e0571a37d5784c18a40a79d749d9b8cb1b0a2db88c2cf2fd65779,Dispatch,Lobby,0,Red,Red team,0,Blue,Blue team,4,Helpers,,6,32000,80,-12
-2,East end,LayoutNet,changeme,192.168.26.1,64738,d4c1785d558e0571a37d5784c18a40a79d749d9b8cb1b0a2db88c2cf2fd65779,Dispatch,Lobby,0,Red,Red team,0,Blue,Blue team,4,Helpers,,6,32000,80,-12
+1,Yard tower,LayoutNet,changeme,192.168.8.1,64738,365b3703f08838c5b2c24d350634a9af1a42c335ccd9e8a0fea6baae1110ced5,Dispatch,Lobby,0,Red,Red,0,Blue,Blue,4,Helpers,Green,6,32000,80,-12
+2,East end,LayoutNet,changeme,192.168.8.1,64738,365b3703f08838c5b2c24d350634a9af1a42c335ccd9e8a0fea6baae1110ced5,Dispatch,Lobby,0,Red,Red,0,Blue,Blue,4,Helpers,Green,6,32000,80,-12

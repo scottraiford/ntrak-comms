@@ -11,11 +11,17 @@ other end just hears narrower audio.
 
 ## The server
 
-Probed 2026-10-25 from the development network. **umurmur 0.2.20**, protocol **1.2.4**, Linux
-on MIPS (a router), port 64738. TLS 1.3 negotiates. `CodecVersion.opus = true`. Welcome text
-"Orlando N-Trak voice chat"; `ServerConfig.message_length = 512`. Channel tree: Root (0) → `Lobby`
-(1) → `Red team` (2), `Blue team` (3). Self-signed certificate, SHA-256
-`d4c1785d558e0571a37d5784c18a40a79d749d9b8cb1b0a2db88c2cf2fd65779`.
+**The test server, probed 2026-10-25: `192.168.8.1:64738`**, umurmur 0.2.20, protocol 1.2.4,
+`CodecVersion.opus = true`, `max_bandwidth = 96000`, welcome "Welcome to Orlando N-Trak!".
+Channel tree: Root (0) → `Lobby` (1) → `Red` (2), `Blue` (3), `Green` (4), `Purple` (5).
+Self-signed certificate (C=US, ST=Florida, L=Orlando), SHA-256
+`365b3703f08838c5b2c24d350634a9af1a42c335ccd9e8a0fea6baae1110ced5`, valid to 2027-10-25. It is the
+default for `make host-itest` / `host-voice` (`MUMBLE_SERVER`) and in `stations.example.csv`.
+
+The earlier development server (`192.168.26.1`, the same umurmur build on a MIPS router,
+channels `Lobby` → `Red team`, `Blue team`, fingerprint `d4c1785d…2fd65779`) is where the
+notes below were first taken, and where the bandwidth clamp was exercised with its limit
+lowered to 20,000.
 
 Two things the capture taught that the spec does not say:
 

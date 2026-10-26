@@ -130,9 +130,9 @@ static void fs_tick(uint32_t now)
         case STATION_STATE_CONNECTING:
             for (int i = 0; i < STATION_BUTTONS; i++) fs.snap.button_available[i] = true;
             fs.snap.joined = 0;
-            { static const char *paths[] = { "/", "Lobby", "Lobby/Red team", "Lobby/Blue team", "Tower" };
-              fs.snap.channel_count = 5;
-              for (int i = 0; i < 5; i++) snprintf(fs.snap.channels[i].path, sizeof fs.snap.channels[i].path, "%s", paths[i]); }
+            { static const char *paths[] = { "/", "Lobby", "Lobby/Red", "Lobby/Blue", "Lobby/Green", "Lobby/Purple" };
+              fs.snap.channel_count = 6;
+              for (int i = 0; i < 6; i++) snprintf(fs.snap.channels[i].path, sizeof fs.snap.channels[i].path, "%s", paths[i]); }
             fs.snap.max_bandwidth = 40000; fs.snap.effective_bitrate = 20400;     // a limited server
             set_state(STATION_STATE_READY);
             emit(STATION_EVT_CHANNEL_LIST, 5); break;
@@ -178,7 +178,7 @@ static void fs_init(bool configured)
     snprintf(c->host, sizeof c->host, "192.168.1.1");
     c->port = 64738; c->bitrate = 32000; c->volume = 80; c->sidetone_db = -12;
     const char *labels[] = { "Dispatch", "Yard", "Mainline East", "Helpers" };
-    const char *chans[] = { "Lobby", "Red team", "Blue team", "Nonexistent" };
+    const char *chans[] = { "Lobby", "Red", "Blue", "Nonexistent" };
     for (int i = 0; i < STATION_BUTTONS; i++) {
         snprintf(c->buttons[i].label, 16, "%s", labels[i]);
         snprintf(c->buttons[i].channel, sizeof c->buttons[i].channel, "%s", chans[i]);

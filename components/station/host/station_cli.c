@@ -106,7 +106,7 @@ int main(int argc, char **argv)
     strcpy(cfg.wifi_ssid, "host");
     snprintf(cfg.host, sizeof cfg.host, "%s", host);
     snprintf(cfg.name, sizeof cfg.name, "%s", user);
-    const char *chans[] = { "Lobby", "Red team", "Blue team", "Missing" };
+    const char *chans[] = { "Lobby", "Red", "Blue", "Missing" };
     for (int i = 0; i < STATION_BUTTONS; i++) { strcpy(cfg.buttons[i].channel, chans[i]); snprintf(cfg.buttons[i].label, 16, "B%d", i + 1); }
 
     station_bridge_io_t io = { .voice_rx = voice_rx, .now_ms = now_ms, .log = on_log, .log_level = verbose ? 3 : 2 };

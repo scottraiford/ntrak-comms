@@ -10,7 +10,7 @@ static const station_schema_t schema[] = {
     { STATION_FIELD_WIFI_SSID,      "wifi_ssid", "SSID",         "wifi",     STATION_KIND_SSID,     false, 0, 0,          32, NULL },
     { STATION_FIELD_WIFI_PSK,       "wifi_psk",  "Password",     "wifi",     STATION_KIND_PASSWORD, false, 0, 0,          63, "Empty for an open network" },
     { STATION_FIELD_BUTTON_LABEL,   "label",     "Label",        "channels", STATION_KIND_TEXT,     true,  0, 0,          15, "Wraps by character on the button" },
-    { STATION_FIELD_BUTTON_CHANNEL, "channel",   "Channel",      "channels", STATION_KIND_CHANNEL,  true,  0, 0,          63, "A path from the root (Lobby/Red team), or a bare name found anywhere" },
+    { STATION_FIELD_BUTTON_CHANNEL, "channel",   "Channel",      "channels", STATION_KIND_CHANNEL,  true,  0, 0,          63, "A path from the root (Lobby/Red), or a bare name found anywhere" },
     { STATION_FIELD_BUTTON_COLOR,   "color",     "Color",        "channels", STATION_KIND_PALETTE,  true,  0, STATION_PALETTE_N - 1, 0, NULL },
     { STATION_FIELD_NAME,           "name",      "Station name", "audio",    STATION_KIND_TEXT,     false, 0, 0,          31, "The Mumble user name" },
     { STATION_FIELD_HOST,           "host",      "Server",       "audio",    STATION_KIND_TEXT,     false, 0, 0,          63, NULL },

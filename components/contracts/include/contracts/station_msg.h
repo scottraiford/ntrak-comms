@@ -29,7 +29,7 @@ typedef enum {
 
 typedef struct {
     char    label[16];
-    char    channel[64];             // Mumble channel path: "Lobby/Red team"; "/" is the root; a bare name matches anywhere
+    char    channel[64];             // Mumble channel path: "Lobby/Red"; "/" is the root; a bare name matches anywhere
     uint8_t color;                   // palette index, docs/ui.md §7
 } station_button_cfg_t;
 
@@ -110,7 +110,7 @@ typedef struct {
     int8_t rssi;
 } station_scan_entry_t;
 
-typedef struct { char path[64]; } station_channel_t;    // "Lobby/Red team"; the root is "/"
+typedef struct { char path[64]; } station_channel_t;    // "Lobby/Red"; the root is "/"
 
 typedef struct {
     station_state_t  state;

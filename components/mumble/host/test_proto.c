@@ -31,11 +31,11 @@ int main(void)
     // ChannelState: partial update carries no name, and has_name says so.
     pb_writer_t w;
     pb_w_init(&w, buf, sizeof buf);
-    pb_w_varint(&w, 1, 2); pb_w_varint(&w, 2, 1); pb_w_string(&w, 3, "Red team");
+    pb_w_varint(&w, 1, 2); pb_w_varint(&w, 2, 1); pb_w_string(&w, 3, "Red");
     pb_w_varint(&w, 9, 0);   // position: unknown to us, skipped
     proto_channelstate_t cs;
     CHECK(proto_decode_channelstate(buf, w.len, &cs));
-    CHECK(cs.channel_id == 2 && cs.has_parent && cs.parent == 1 && cs.has_name && !strcmp(cs.name, "Red team"));
+    CHECK(cs.channel_id == 2 && cs.has_parent && cs.parent == 1 && cs.has_name && !strcmp(cs.name, "Red"));
     pb_w_init(&w, buf, sizeof buf);
     pb_w_varint(&w, 1, 2); pb_w_varint(&w, 2, 0);
     CHECK(proto_decode_channelstate(buf, w.len, &cs));

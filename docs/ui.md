@@ -123,9 +123,9 @@ Options for each of the **four** buttons. Per button: the **color** (chosen from
 server reports (refreshed live as the server adds or removes them), with "Custom name..." as the
 typed fallback for when the station is not connected.
 
-Channels are stored as **paths through the server's tree**: `Lobby/Red team`, with `/` alone
+Channels are stored as **paths through the server's tree**: `Lobby/Red`, with `/` alone
 for the root channel. Mumble's reference server forbids `/` in channel names, so a path is
-unambiguous; a bare name such as `Red team` still resolves to the first channel of that name
+unambiguous; a bare name such as `Red` still resolves to the first channel of that name
 anywhere in the tree, so a flat server works without paths. Up to 16 channels are listed.
 
 ### Audio configuration

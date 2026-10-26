@@ -48,7 +48,7 @@ static station_config_t configured(void)
 {
     station_config_t c = { .port = 64738, .bitrate = 32000 };
     strcpy(c.wifi_ssid, "layout"); strcpy(c.wifi_psk, "rails"); strcpy(c.host, "10.0.0.1"); strcpy(c.name, "tower");
-    const char *ch[] = { "Lobby", "Red team", "Blue team", "Missing" };
+    const char *ch[] = { "Lobby", "Red", "Blue", "Missing" };
     for (int i = 0; i < STATION_BUTTONS; i++) strcpy(c.buttons[i].channel, ch[i]);
     return c;
 }
@@ -124,11 +124,11 @@ int main(void)
     s = ready_station();
     cmd(s, STATION_CMD_BUTTON_DOWN, 1);
     CHECK(count(STATION_EVT_JOINING) == 1 && last(STATION_EVT_JOINING)->arg == 1);
-    CHECK(n_join == 1 && !strcmp(last_join, "Red team"));
+    CHECK(n_join == 1 && !strcmp(last_join, "Red"));
     CHECK(!mic_state);
     cmd(s, STATION_CMD_GROW_DONE, 1);
     CHECK(!mic_state);                                            // animation alone never opens the mic
-    station_core_on_self_channel(s, "Red team");
+    station_core_on_self_channel(s, "Red");
     CHECK(count(STATION_EVT_JOINED) == 1 && station_core_snapshot(s)->joined == 1);
     CHECK(mic_state && station_core_snapshot(s)->transmitting);
     CHECK(count(STATION_EVT_TRANSMITTING) == 1 && last(STATION_EVT_TRANSMITTING)->arg == 1);
@@ -144,7 +144,7 @@ int main(void)
     // ---- order B: the server confirms before the animation finishes ----
     s = ready_station();
     cmd(s, STATION_CMD_BUTTON_DOWN, 2);
-    station_core_on_self_channel(s, "Blue team");
+    station_core_on_self_channel(s, "Blue");
     CHECK(count(STATION_EVT_JOINED) == 1 && !mic_state);
     cmd(s, STATION_CMD_GROW_DONE, 2);
     CHECK(mic_state);
@@ -155,7 +155,7 @@ int main(void)
     cmd(s, STATION_CMD_BUTTON_DOWN, 2);
     cmd(s, STATION_CMD_BUTTON_UP, 2);
     cmd(s, STATION_CMD_GROW_DONE, 2);
-    station_core_on_self_channel(s, "Blue team");
+    station_core_on_self_channel(s, "Blue");
     CHECK(station_core_snapshot(s)->joined == 2 && !mic_state && count(STATION_EVT_TRANSMITTING) == 0);
     station_core_destroy(s);
 
@@ -226,7 +226,7 @@ int main(void)
     CHECK(station_core_snapshot(s)->state == STATION_STATE_READY);
     // a changed channel binding re-resolves availability
     f = (station_cmd_t){ .kind = STATION_CMD_SET_FIELD, .field = STATION_FIELD_BUTTON_CHANNEL, .index = 3 };
-    strcpy(f.str, "Blue team");
+    strcpy(f.str, "Blue");
     station_core_command(s, &f);
     cmd(s, STATION_CMD_SAVE_CONFIG, 0);
     CHECK(n_resolve == 1);
@@ -242,24 +242,24 @@ int main(void)
     // ---- the confirmed channel arrives as a path; a bare-name binding matches its last component ----
     s = ready_station();
     cmd(s, STATION_CMD_BUTTON_DOWN, 2);
-    station_core_on_self_channel(s, "Lobby/Blue team");        // binding is the bare "Blue team"
+    station_core_on_self_channel(s, "Lobby/Blue");        // binding is the bare "Blue"
     CHECK(station_core_snapshot(s)->joined == 2 && count(STATION_EVT_JOIN_DENIED) == 0);
     cmd(s, STATION_CMD_BUTTON_UP, 2);
     station_core_destroy(s);
     s = ready_station();
     station_cmd_t pf = { .kind = STATION_CMD_SET_FIELD, .field = STATION_FIELD_BUTTON_CHANNEL, .index = 1 };
-    strcpy(pf.str, "Lobby/Red team");                          // a path binding matches exactly, not a same-named cousin
+    strcpy(pf.str, "Lobby/Red");                          // a path binding matches exactly, not a same-named cousin
     station_core_command(s, &pf);
     cmd(s, STATION_CMD_SAVE_CONFIG, 0);
-    station_core_on_self_channel(s, "Yard/Red team");
+    station_core_on_self_channel(s, "Yard/Red");
     CHECK(station_core_snapshot(s)->joined == -1);
-    station_core_on_self_channel(s, "Lobby/Red team");
+    station_core_on_self_channel(s, "Lobby/Red");
     CHECK(station_core_snapshot(s)->joined == 1);
     station_core_destroy(s);
 
     // ---- the server's channel list: held, re-resolves availability while READY, cleared on loss ----
     s = ready_station();
-    station_channel_t ch[3] = { { "Lobby" }, { "Lobby/Red team" }, { "Tower" } };
+    station_channel_t ch[3] = { { "Lobby" }, { "Lobby/Red" }, { "Tower" } };
     station_core_on_channel_list(s, ch, 3);
     CHECK(station_core_snapshot(s)->channel_count == 3 && !strcmp(station_core_snapshot(s)->channels[2].path, "Tower"));
     CHECK(count(STATION_EVT_CHANNEL_LIST) == 1 && n_resolve == 1);

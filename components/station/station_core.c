@@ -43,7 +43,7 @@ static void mic(station_core_t *s, bool on)
     emit(s, STATION_EVT_TRANSMITTING, on);
 }
 
-// A binding is a path ("Lobby/Red team", "/" for the root) or a bare name,
+// A binding is a path ("Lobby/Red", "/" for the root) or a bare name,
 // which matches the path's last component wherever it sits in the tree.
 static int button_for(const station_core_t *s, const char *path)
 {

@@ -40,7 +40,7 @@ FIELDS = {
 }
 for b in range(4):
     FIELDS[f"b{b+1}_label"]   = (f"ch{b}", "label",   "string", s(15))
-    FIELDS[f"b{b+1}_channel"] = (f"ch{b}", "channel", "string", s(63))   # a path: "Lobby/Red team"
+    FIELDS[f"b{b+1}_channel"] = (f"ch{b}", "channel", "string", s(63))   # a path: "Lobby/Red"
     FIELDS[f"b{b+1}_color"]   = (f"ch{b}", "color",   "u8",     n(0, 7))
 
 def main():

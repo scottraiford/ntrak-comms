@@ -212,7 +212,7 @@ a mock or a real socket. This is worth the small indirection cost many times ove
 client, maps its events onto `station_core`, and implements the core's `server_*` ops, with the
 transports injected. So the whole station minus hardware runs on the host against the real
 server: `make host-voice` starts a listener and a talker (`host/station_cli.c`), each joining
-"Red team" through its button with the PTT gate honoured, the talker speaking two seconds of tone
+"Red" through its button with the PTT gate honoured, the talker speaking two seconds of tone
 through the real codec over UDP, the listener decoding it - **101 audible frames for 100 sent**.
 That exercises every component but `bsp` on the real wire.
 

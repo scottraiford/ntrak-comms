@@ -170,8 +170,8 @@ OPUS_OBJS      := $(patsubst $(OPUS_SRC_DIR)/%.c,$(HOST_BUILD)/opus/%.o,$(OPUS_S
 OPUS_CFLAGS    := -I$(OPUS_SRC_DIR)/include -I$(OPUS_SRC_DIR) -I$(OPUS_SRC_DIR)/celt -I$(OPUS_SRC_DIR)/silk \
                   -I$(OPUS_SRC_DIR)/silk/fixed -I$(OPUS_SRC_DIR)/src \
                   -DOPUS_BUILD -DFIXED_POINT=1 -DDISABLE_FLOAT_API -DVAR_ARRAYS -DHAVE_LRINT -DHAVE_LRINTF -DPACKAGE_VERSION=\"1.6.1\"
-MUMBLE_SERVER  ?= 192.168.26.1
-MUMBLE_CHANNEL ?= Red team
+MUMBLE_SERVER  ?= 192.168.8.1
+MUMBLE_CHANNEL ?= Red
 
 LVGL_DIR       := managed_components/lvgl__lvgl
 LVGL_SRCS      := $(shell find $(LVGL_DIR)/src -name '*.c' 2>/dev/null)
