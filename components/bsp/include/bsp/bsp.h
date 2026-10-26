@@ -35,6 +35,8 @@ esp_err_t bsp_audio_init(bsp_audio_t *out, int sample_rate);
 bool bsp_headset_present(void);
 // The Module Audio's three LEDs, all one colour: 0xRRGGBB, 0 = off.
 esp_err_t bsp_module_leds(uint32_t rgb);
+esp_err_t bsp_module_led_brightness(uint8_t percent);   // 0..100
+
 
 // Onboard AW88298 speaker. Alert tones only - an open-air speaker beside the
 // mic brings AEC back, which this design exists to avoid.

@@ -42,6 +42,7 @@ FIELDS = {
     "timezone":    ("system",  "tz",          "string", s(47)),   # POSIX TZ; quote it in the CSV, it holds commas
     "syslog_host": ("system",  "syslog",      "string", s(63)),
     "syslog_port": ("system",  "syslog_port", "u16",    n(1, 65535)),
+    "led_brightness": ("system", "led_bright", "u8",    n(0, 100)),
 }
 for b in range(4):
     FIELDS[f"b{b+1}_label"]   = (f"ch{b}", "label",   "string", s(15))

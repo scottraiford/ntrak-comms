@@ -89,7 +89,8 @@ A station **hears only the channel it has joined**.
   transmit while held, starting when the grow animation completes if the first press is held.
   The thick pale border on the joined button shows transmission in both modes.
 - **The Module Audio's three LEDs** light in the transmitting button's colour while transmitting,
-  and are off otherwise (decided 2026-10-26).
+  and are off otherwise (decided 2026-10-26). *LED brightness* (System configuration, 0-100 %,
+  default 100) sets them; 0 turns them off.
 - **Two-finger swipe** opens the configuration UI.
 - **One-finger vertical swipe, anywhere on the screen**, sets the earpiece volume (decided
   2026-10-26): up is louder. A bar on the right edge shows the volume at all times, under a

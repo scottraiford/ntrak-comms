@@ -53,6 +53,7 @@ typedef struct {
     char     timezone[48];           // POSIX TZ string for the clock
     char     syslog_host[64];        // empty = no logging
     uint16_t syslog_port;
+    uint8_t  led_brightness;         // the Module Audio's lights while transmitting, 0..100 %; 0 = off
 } station_config_t;
 
 typedef enum {
@@ -60,7 +61,7 @@ typedef enum {
     STATION_FIELD_NAME, STATION_FIELD_HOST, STATION_FIELD_PORT, STATION_FIELD_CERT_FP,
     STATION_FIELD_BUTTON_LABEL, STATION_FIELD_BUTTON_CHANNEL, STATION_FIELD_BUTTON_COLOR,
     STATION_FIELD_BITRATE, STATION_FIELD_INITIAL_VOLUME, STATION_FIELD_SIDETONE, STATION_FIELD_PTT_MODE,
-    STATION_FIELD_NTP_SERVER, STATION_FIELD_TIMEZONE, STATION_FIELD_SYSLOG_HOST, STATION_FIELD_SYSLOG_PORT,
+    STATION_FIELD_NTP_SERVER, STATION_FIELD_TIMEZONE, STATION_FIELD_SYSLOG_HOST, STATION_FIELD_SYSLOG_PORT, STATION_FIELD_LED_BRIGHTNESS,
     STATION_FIELD_COUNT,             // one past the last field; the schema covers 0..COUNT-1
 } station_field_t;
 

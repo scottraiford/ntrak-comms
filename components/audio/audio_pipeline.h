@@ -47,6 +47,11 @@ void audio_pipeline_set_bitrate(audio_pipeline_t *p, int bitrate);      // appli
 
 // Encodes one frame of mic PCM. Returns true if `out` holds a packet to
 // send. Muting produces one final packet with `last` set, then nothing.
+// Conditions a captured frame in place before capture and render see it: a 4th-order
+// Butterworth high-pass at AP_MIC_HPF_HZ, removing mains hum and rumble below the speech band.
+void audio_pipeline_condition(audio_pipeline_t *p, int16_t *mic);
+#define AP_MIC_HPF_HZ 200
+
 bool audio_pipeline_capture(audio_pipeline_t *p, const int16_t *mic, audio_packet_t *out);
 
 // One packet from the server (session, sequence, Opus data).

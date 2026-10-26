@@ -181,5 +181,27 @@ int main(void)
 
     audio_pipeline_destroy(p);
     audio_pipeline_destroy(enc);
+    // ---- the mic high-pass: mains hum out, speech in ----
+    {
+        audio_pipeline_t *hp = make(-60, 100);
+        static int16_t fr[F];
+        double gain[3]; const int hz[3] = { 60, 120, 1000 };
+        for (int k = 0; k < 3; k++) {
+            audio_pipeline_destroy(hp); hp = make(-60, 100);
+            double in = 0, outp = 0;
+            for (int f = 0; f < 50; f++) {                            // 1 s; the last half is measured
+                for (int i = 0; i < F; i++) fr[i] = (int16_t)(8000 * sin(2 * M_PI * hz[k] * (f * F + i) / (double)RATE));
+                double si = 0; for (int i = 0; i < F; i++) si += (double)fr[i] * fr[i];
+                audio_pipeline_condition(hp, fr);
+                double so = 0; for (int i = 0; i < F; i++) so += (double)fr[i] * fr[i];
+                if (f >= 25) { in += si; outp += so; }
+            }
+            gain[k] = 10 * log10(outp / in);
+        }
+        CHECK(gain[0] < -35);                                          // 60 Hz hum: gone
+        CHECK(gain[1] < -15);                                          // 120 Hz: well down
+        CHECK(gain[2] > -0.5 && gain[2] < 0.5);                        // speech: untouched
+        audio_pipeline_destroy(hp);
+    }
     DONE();
 }

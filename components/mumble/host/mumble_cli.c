@@ -34,6 +34,7 @@ static const char *state_name(mumble_state_t s)
 
 typedef struct {
     bool verbose;
+    FILE    *dump;
     int  joined_channel;       // from SELF_CHANNEL
     unsigned voice_count, voice_udp;
     uint32_t voice_sessions[16];
@@ -96,6 +97,10 @@ static void on_event(void *user, const mumble_event_t *ev)
         bool seen = false;
         for (unsigned i = 0; i < x->voice_session_count; i++) if (x->voice_sessions[i] == ev->voice.session) seen = true;
         if (!seen && x->voice_session_count < 16) x->voice_sessions[x->voice_session_count++] = ev->voice.session;
+        if (x->dump) {                                   // -d: session, length, Opus payload, for offline decoding
+            uint32_t sess = ev->voice.session; uint16_t n = (uint16_t)ev->voice.len;
+            fwrite(&sess, 4, 1, x->dump); fwrite(&n, 2, 1, x->dump); fwrite(ev->voice.data, 1, n, x->dump);
+        }
         if (x->verbose)
             printf("voice from %u seq=%lld len=%zu target=%u%s\n", ev->voice.session,
                    (long long)ev->voice.sequence, ev->voice.len, ev->voice.target, ev->voice.last ? " last" : "");
@@ -108,11 +113,12 @@ static void usage(void)
 {
     fprintf(stderr,
         "usage: mumble_cli HOST [-p PORT] [-u USER] [-P PASSWORD] [-f SHA256HEX]\n"
-        "                  [-j CHANNEL] [-s N] [-l SECONDS] [-v] [--tcp]\n"
+        "                  [-j CHANNEL] [-s N] [-l SECONDS] [-d FILE] [-v] [--tcp]\n"
         "  --tcp  no UDP: voice over the TLS tunnel only\n"
         "  -j  join CHANNEL by name once synced\n"
         "  -s  send N fake 20 ms voice packets, then exit\n"
-        "  -l  listen for SECONDS, counting voice packets, then exit\n");
+        "  -l  listen for SECONDS, counting voice packets, then exit\n"
+        "  -d  write each received voice packet (u32 session, u16 length, Opus) to FILE\n");
     exit(2);
 }
 
@@ -139,6 +145,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "-j")) join = argv[++i];
         else if (!strcmp(argv[i], "-s")) send_n = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-l")) listen_s = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "-d")) x.dump = fopen(argv[++i], "wb");
         else usage();
     }
 

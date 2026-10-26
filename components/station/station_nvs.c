@@ -36,6 +36,7 @@ void station_nvs_defaults(station_config_t *cfg)
     snprintf(cfg->ntp_server, sizeof cfg->ntp_server, "pool.ntp.org");
     snprintf(cfg->timezone, sizeof cfg->timezone, "EST5EDT,M3.2.0,M11.1.0");
     cfg->syslog_port = 514;
+    cfg->led_brightness = 100;
     for (int i = 0; i < STATION_BUTTONS; i++) {
         snprintf(cfg->buttons[i].label, sizeof cfg->buttons[i].label, "Button %d", i + 1);
         cfg->buttons[i].color = (uint8_t)(i * 2);
@@ -84,6 +85,7 @@ esp_err_t station_nvs_load(station_config_t *cfg)
         get_str(h, "tz", cfg->timezone, sizeof cfg->timezone);
         get_str(h, "syslog", cfg->syslog_host, sizeof cfg->syslog_host);
         nvs_get_u16(h, "syslog_port", &cfg->syslog_port);
+        nvs_get_u8(h, "led_bright", &cfg->led_brightness);
         nvs_close(h);
     }
     return ESP_OK;
@@ -127,6 +129,7 @@ esp_err_t station_nvs_save(const station_config_t *cfg)
     nvs_set_str(h, "tz", cfg->timezone);
     nvs_set_str(h, "syslog", cfg->syslog_host);
     nvs_set_u16(h, "syslog_port", cfg->syslog_port);
+    nvs_set_u8(h, "led_bright", cfg->led_brightness);
     nvs_commit(h); nvs_close(h);
     ESP_LOGI(TAG, "configuration saved");
     return ESP_OK;

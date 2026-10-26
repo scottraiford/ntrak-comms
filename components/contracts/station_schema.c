@@ -27,6 +27,7 @@ static const station_schema_t schema[] = {
     { STATION_FIELD_TIMEZONE,       "timezone",    "Time zone",    "system",   STATION_KIND_TEXT,     false, 0, 0,          47, "POSIX TZ, e.g. EST5EDT,M3.2.0,M11.1.0", NULL, 0 },
     { STATION_FIELD_SYSLOG_HOST,    "syslog_host", "Syslog host",  "system",   STATION_KIND_TEXT,     false, 0, 0,          63, "Events as RFC 5424 over UDP; empty turns logging off", NULL, 0 },
     { STATION_FIELD_SYSLOG_PORT,    "syslog_port", "Syslog port",  "system",   STATION_KIND_NUMBER,   false, 1, 65535,      0, "514 is the standard", NULL, 0 },
+    { STATION_FIELD_LED_BRIGHTNESS, "led_brightness", "LED brightness", "system", STATION_KIND_NUMBER, false, 0, 100, 0, "The audio module's lights while transmitting, %; 0 turns them off", NULL, 0 },
 };
 
 const station_schema_t *station_schema(size_t *count)

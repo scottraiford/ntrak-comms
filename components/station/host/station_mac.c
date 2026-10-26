@@ -129,7 +129,7 @@ static const char *CSV_HEADER =
     "station,name,wifi_ssid,wifi_psk,host,port,cert_fp,"
     "b1_label,b1_channel,b1_color,b2_label,b2_channel,b2_color,"
     "b3_label,b3_channel,b3_color,b4_label,b4_channel,b4_color,bitrate,initial_volume,sidetone_db,ptt_mode,"
-    "ntp_server,timezone,syslog_host,syslog_port";
+    "ntp_server,timezone,syslog_host,syslog_port,led_brightness";
 
 // Splits a CSV line in place; a field in double quotes may hold commas (the time zone does).
 static int split(char *line, char **f, int max)
@@ -169,7 +169,7 @@ static bool column_field(const char *col, int *field, int *index)
         { "host", STATION_FIELD_HOST }, { "port", STATION_FIELD_PORT }, { "cert_fp", STATION_FIELD_CERT_FP },
         { "bitrate", STATION_FIELD_BITRATE }, { "initial_volume", STATION_FIELD_INITIAL_VOLUME }, { "sidetone_db", STATION_FIELD_SIDETONE }, { "ptt_mode", STATION_FIELD_PTT_MODE },
         { "ntp_server", STATION_FIELD_NTP_SERVER }, { "timezone", STATION_FIELD_TIMEZONE },
-        { "syslog_host", STATION_FIELD_SYSLOG_HOST }, { "syslog_port", STATION_FIELD_SYSLOG_PORT },
+        { "syslog_host", STATION_FIELD_SYSLOG_HOST }, { "syslog_port", STATION_FIELD_SYSLOG_PORT }, { "led_brightness", STATION_FIELD_LED_BRIGHTNESS },
     };
     *index = 0;
     for (size_t k = 0; k < sizeof plain / sizeof plain[0]; k++) if (!strcmp(col, plain[k].col)) { *field = plain[k].field; return true; }
@@ -194,7 +194,7 @@ static void cfg_row(const station_config_t *c, const char *station, char *out, s
     static const char *cols[] = { "name", "wifi_ssid", "wifi_psk", "host", "port", "cert_fp",
         "b1_label", "b1_channel", "b1_color", "b2_label", "b2_channel", "b2_color",
         "b3_label", "b3_channel", "b3_color", "b4_label", "b4_channel", "b4_color", "bitrate", "initial_volume", "sidetone_db", "ptt_mode",
-        "ntp_server", "timezone", "syslog_host", "syslog_port" };
+        "ntp_server", "timezone", "syslog_host", "syslog_port", "led_brightness" };
     size_t n = (size_t)snprintf(out, cap, "%s", station);
     for (size_t k = 0; k < sizeof cols / sizeof cols[0] && n < cap; k++) {
         char v[80] = "";
@@ -251,7 +251,7 @@ static void cfg_defaults(station_config_t *c)
 {
     memset(c, 0, sizeof *c);
     snprintf(c->name, sizeof c->name, "mac-station");
-    c->port = 64738; c->bitrate = 32000; c->sidetone_db = -12; c->initial_volume = STATION_VOLUME_BOOT;
+    c->port = 64738; c->bitrate = 32000; c->sidetone_db = -12; c->initial_volume = STATION_VOLUME_BOOT; c->led_brightness = 100;
     for (int i = 0; i < STATION_BUTTONS; i++) { snprintf(c->buttons[i].label, 16, "Button %d", i + 1); c->buttons[i].color = (uint8_t)(i * 2); }
 }
 
@@ -411,6 +411,7 @@ static void play_cb(void *ud, Uint8 *stream, int len)
     if (br != bitrate) { bitrate = br; audio_pipeline_set_bitrate(pipe_, bitrate); }
     uint32_t t = now_ms();
     audio_packet_t pkt;
+    audio_pipeline_condition(pipe_, mic);
     if (audio_pipeline_capture(pipe_, mic, &pkt)) mq_push(&tx_q, &pkt);
     while (mq_pop(&rx_q, &pkt)) audio_pipeline_receive(pipe_, &pkt, t);
     audio_pipeline_render(pipe_, mic, (int16_t *)stream, t);

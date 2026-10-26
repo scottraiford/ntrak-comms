@@ -89,6 +89,7 @@ static void audio_task(void *arg)
         if (sidetone != want_sidetone) { sidetone = want_sidetone; audio_pipeline_set_sidetone_db(pipe_, sidetone); }
         if (bitrate != want_bitrate) { bitrate = want_bitrate; audio_pipeline_set_bitrate(pipe_, (int)bitrate); }
 
+        audio_pipeline_condition(pipe_, mic);
         audio_packet_t pkt;
         int64_t t_enc = esp_timer_get_time();
         bool got = audio_pipeline_capture(pipe_, mic, &pkt);

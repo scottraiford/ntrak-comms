@@ -318,7 +318,7 @@ static void op_mic_enable(void *ctx, bool on)
     audio_set_mic_muted(!on);
     const station_snapshot_t *s = station_core_snapshot(core);
     uint32_t rgb = 0;
-    if (on && s->joined >= 0 && s->joined < STATION_BUTTONS)
+    if (on && s->config.led_brightness > 0 && s->joined >= 0 && s->joined < STATION_BUTTONS)
         rgb = station_palette[s->config.buttons[s->joined].color % STATION_PALETTE_N];
     bsp_module_leds(rgb);
 }
@@ -341,6 +341,7 @@ static void op_config_save(void *ctx, const station_config_t *cfg)
         size_t n = station_syslog_config(line, sizeof line, prev_cfg, cfg, contracts->snapshot, &sc);
         xSemaphoreGive(contracts->snapshot_mutex);
         if (strcmp(prev_cfg->timezone, cfg->timezone)) apply_timezone(cfg->timezone);
+        if (prev_cfg->led_brightness != cfg->led_brightness) bsp_module_led_brightness(cfg->led_brightness);
         if (strcmp(prev_cfg->ntp_server, cfg->ntp_server)) { esp_netif_sntp_deinit(); sntp_setup(cfg->ntp_server); if (wifi_up_once) esp_netif_sntp_start(); }
         if (strcmp(prev_cfg->syslog_host, cfg->syslog_host) || prev_cfg->syslog_port != cfg->syslog_port) {
             syslog_close(); syslog_retry_at = 0;
@@ -488,6 +489,7 @@ esp_err_t station_init(contracts_t *c)
     snprintf(station_name, sizeof station_name, "%s", cfg.name);
     apply_audio_settings(&cfg);
     apply_timezone(cfg.timezone);
+    bsp_module_led_brightness(cfg.led_brightness);
     snprintf(syslog_host, sizeof syslog_host, "%s", cfg.syslog_host); syslog_port = cfg.syslog_port;
     prev_cfg = heap_caps_malloc(sizeof *prev_cfg, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (prev_cfg) *prev_cfg = cfg;

@@ -24,6 +24,7 @@ struct audio_pipeline {
     int32_t *mix;                   // frame accumulator
     int32_t  vol_q8, side_q8;
     int32_t  side_ramp;             // 0..256: the sidetone's gate, ramped one step per sample so it never clicks
+    float    hpf_b[2][3], hpf_a[2][2], hpf_z[2][2];   // two biquad sections, transposed direct form II
     int      fifo_samples, prefill_samples, max_decode, units_per_frame, samples_per_unit;
 };
 
@@ -44,6 +45,14 @@ audio_pipeline_t *audio_pipeline_create(const audio_codec_ops_t *codec, const au
     p->max_decode = cfg->sample_rate * AP_MAX_PACKET_MS / 1000;
     p->vol_q8 = cfg->volume * 256 / 100;
     p->side_q8 = db_to_q8(cfg->sidetone_db);
+    // 4th-order Butterworth high-pass: two sections, Q 0.5412 and 1.3066 (RBJ cookbook).
+    static const float q[2] = { 0.5412f, 1.3066f };
+    float w0 = 2.0f * 3.14159265f * AP_MIC_HPF_HZ / (float)cfg->sample_rate, cw = cosf(w0), sw = sinf(w0);
+    for (int k = 0; k < 2; k++) {
+        float alpha = sw / (2.0f * q[k]), a0 = 1.0f + alpha;
+        p->hpf_b[k][0] = (1.0f + cw) / 2.0f / a0; p->hpf_b[k][1] = -(1.0f + cw) / a0; p->hpf_b[k][2] = p->hpf_b[k][0];
+        p->hpf_a[k][0] = -2.0f * cw / a0;        p->hpf_a[k][1] = (1.0f - alpha) / a0;
+    }
     p->muted = true;                                          // the mic is closed until the station opens it,
     p->tail_sent = true;                                      // and there is no transmission to terminate
 
@@ -89,6 +98,20 @@ void audio_pipeline_set_bitrate(audio_pipeline_t *p, int bitrate)
 }
 
 // ---------------------------------------------------------------- capture
+
+void audio_pipeline_condition(audio_pipeline_t *p, int16_t *mic)
+{
+    for (int i = 0; i < p->cfg.frame_samples; i++) {
+        float x = mic[i];
+        for (int k = 0; k < 2; k++) {
+            float y = p->hpf_b[k][0] * x + p->hpf_z[k][0];
+            p->hpf_z[k][0] = p->hpf_b[k][1] * x - p->hpf_a[k][0] * y + p->hpf_z[k][1];
+            p->hpf_z[k][1] = p->hpf_b[k][2] * x - p->hpf_a[k][1] * y;
+            x = y;
+        }
+        mic[i] = (int16_t)(x > 32767.0f ? 32767 : x < -32768.0f ? -32768 : (int)lrintf(x));
+    }
+}
 
 bool audio_pipeline_capture(audio_pipeline_t *p, const int16_t *mic, audio_packet_t *out)
 {
