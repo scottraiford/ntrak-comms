@@ -21,6 +21,7 @@
 
 #define AUDIO_SAMPLE_RATE  24000      // super-wideband; docs/protocol.md
 #define AUDIO_FRAME        480        // 20 ms
+#define AUDIO_MIC_SLOT       1        // the I2S slot the headset mic arrives on: the ES8388's right channel, RIN1 (bench)
 #define AUDIO_COMPLEXITY     0        // Opus encoder; bench: complexity 2 took 14.8 ms per 20 ms frame at 240 MHz (docs/protocol.md, "CPU budget")
 
 // Mumble servers do not mix: each talker is a separate stream with its own

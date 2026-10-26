@@ -41,20 +41,17 @@ static uint32_t now_ms(void)          { return (uint32_t)(esp_timer_get_time() /
 typedef struct { uint32_t frames, bad_reads; int64_t sq_l, sq_r, sq_out; int peak_l, peak_r, peak_out; int64_t enc_max, work_max; } diag_t;
 static diag_t dg;
 static int dbfs(int64_t sq, uint32_t n) { if (!n || !sq) return -99; return (int)(10.0 * log10((double)sq / n / (32768.0 * 32768.0))); }
-static const char *input_name = "LIN1/RIN1";
-static int input_sel;
 static void diag_log(bool muted)
 {
     uint32_t n = dg.frames * AUDIO_FRAME;
-    ESP_LOGI(TAG, "diag [%s]: %lu frames, %lu bad reads | in L %d dBFS (peak %d) R %d dBFS (peak %d) | out %d dBFS (peak %d) | mic %s | encode max %lld us, frame work max %lld us",
-             input_name, (unsigned long)dg.frames, (unsigned long)dg.bad_reads, dbfs(dg.sq_l, n), dg.peak_l, dbfs(dg.sq_r, n), dg.peak_r,
+    ESP_LOGI(TAG, "diag: %lu frames, %lu bad reads | in L %d dBFS (peak %d) R %d dBFS (peak %d) | out %d dBFS (peak %d) | mic %s | encode max %lld us, frame work max %lld us",
+             (unsigned long)dg.frames, (unsigned long)dg.bad_reads, dbfs(dg.sq_l, n), dg.peak_l, dbfs(dg.sq_r, n), dg.peak_r,
              dbfs(dg.sq_out, n), dg.peak_out, muted ? "closed" : "OPEN", dg.enc_max, dg.work_max);
     memset(&dg, 0, sizeof dg);
-    input_name = bsp_audio_input_select(++input_sel);      // bring-up: the next input for the next 5 s
 }
 
-// The ES8388 is a stereo codec on stereo I2S slots: capture takes the left
-// slot, playback writes the same frame to both.
+// The ES8388 is a stereo codec on stereo I2S slots: capture takes the slot the
+// headset mic arrives on (AUDIO_MIC_SLOT), playback writes the same frame to both.
 static void audio_task(void *arg)
 {
     (void)arg;
@@ -66,7 +63,6 @@ static void audio_task(void *arg)
     if (!in || !out || !mic || !mix) { ESP_LOGE(TAG, "no internal RAM for frame buffers"); vTaskDelete(NULL); }
 
     bool muted = true;
-    input_name = bsp_audio_input_select(0);
     uint8_t volume = want_volume;
     int sidetone = want_sidetone;
     uint32_t bitrate = want_bitrate;
@@ -81,7 +77,7 @@ static void audio_task(void *arg)
         if (i2s_channel_read(io.rx, in, stereo_bytes, &n, portMAX_DELAY) != ESP_OK || n != stereo_bytes) { dg.bad_reads++; continue; }
         int64_t t_work = esp_timer_get_time();
         for (int i = 0; i < AUDIO_FRAME; i++) {
-            mic[i] = in[2 * i];
+            mic[i] = in[2 * i + AUDIO_MIC_SLOT];
             int l = in[2 * i], r = in[2 * i + 1];
             dg.sq_l += (int64_t)l * l; dg.sq_r += (int64_t)r * r;
             if (abs(l) > dg.peak_l) dg.peak_l = abs(l);

@@ -248,8 +248,9 @@ static esp_err_t module_audio_init(int sample_rate)
     wr8(codec, 0x0D, es8388_ratio(sample_rate));
     wr8(codec, 0x18, es8388_ratio(sample_rate));
     wr8(codec, 0x09, (uint8_t)((MIC_GAIN_STEPS << 4) | MIC_GAIN_STEPS));
-    // UNVERIFIED: which ES8388 input the helper's headset-mic switch lands on.
-    // The library leaves ADCCONTROL2/3 at LIN1/RIN1 (0x0A=0x00, 0x0B=0x00); so do we.
+    // Bench, 2026-10-26: the TRRS headset mic reaches RIN1 - the ADC's right channel, the
+    // right I2S slot (AUDIO_MIC_SLOT). LIN1 is the TRS line/mic jack; LIN2/RIN2 carry the
+    // headphone output back. ADCCONTROL2 stays at LIN1/RIN1 (0x0A = 0x00), as the library has it.
     return ESP_OK;
 }
 
@@ -270,19 +271,6 @@ static void module_audio_dump(void)
     uint8_t mic = 0, mode = 0, hsmic = 0, ins = 0;
     rd8(stm, STM_MIC_JACK, &mic); rd8(stm, STM_HP_MODE, &mode); rd8(stm, STM_HEADSET_MIC, &hsmic); rd8(stm, STM_HP_INSERTED, &ins);
     ESP_LOGI(TAG, "helper: TRS mic %u, mode %s, headset mic %u, plug %s", mic, mode ? "OMTP" : "CTIA", hsmic, ins ? "inserted" : "out");
-}
-
-// Bring-up experiment: which ES8388 input the headset mic reaches. 0 = LIN1/RIN1, 1 = LIN2/RIN2,
-// 2 = differential (LIN1-RIN1). The noise gate is off while this runs so an idle ADC shows its
-// noise floor rather than exact zeros.
-const char *bsp_audio_input_select(int which)
-{
-    static const uint8_t sel[3] = { 0x00, 0x50, 0xF0 };      // ADCCONTROL2: LINSEL[7:6] RINSEL[5:4]
-    static const char *name[3] = { "LIN1/RIN1", "LIN2/RIN2", "differential" };
-    which %= 3;
-    wr8(codec, 0x16, 0xC2);                                  // ADCCONTROL14: noise gate off
-    wr8(codec, 0x0A, sel[which]);
-    return name[which];
 }
 
 bool bsp_headset_present(void)
