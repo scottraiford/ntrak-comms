@@ -1,0 +1,60 @@
+# Deployment
+
+How to bring a new station into service, from the configuration of the first bench station
+(read from its remote-configuration page, 2026-10-26). The per-station settings live in
+`stations.csv` (gitignored: it holds the WiFi password); `make provision STATION=n` turns a row
+into `build-host/nvs-n.bin`.
+
+## The six stations
+
+| Station | Name | Differs from the others in |
+|---|---|---|
+| 1 | Demo 1 | - (the bench unit) |
+| 2 | Demo 2 | name only |
+| 3 | Demo 3 | name only |
+| 4 | Demo 4 | name only |
+| 5 | Demo 5 | name only |
+| 6 | Demo 6 | name only |
+
+Shared by all six, as the bench station has them:
+
+| Setting | Value |
+|---|---|
+| WiFi | `N-Trak` (password in `stations.csv`) |
+| Server | `192.168.8.1:64738`, no certificate pin |
+| Buttons | `Button 1`-`4` on `Lobby/Red`, `Lobby/Green`, `Lobby/Blue`, `Lobby/Purple`; colours red, green, blue, pink |
+| Audio | 32 kbps, Initial volume 75%, sidetone Medium (-12 dB), PTT mode Latching |
+| System | NTP `pool.ntp.org` (DHCP's server first), time zone `EST5EDT,M3.2.0,M11.1.0`, syslog off |
+
+Rename a station by editing its `name` cell (it is the Mumble user name, so each must be
+unique on the server); everything else can be changed per row the same way.
+
+## Per station
+
+1. **Module Audio PIN SWITCH at B** (underneath the module). At A the codec's two clocks are
+   reversed and there is no audio in either direction. Seat the module on the CoreS3 SE.
+2. **Firmware.** Connect USB-C. A new unit: hold RESET about 3 s until the green LED lights,
+   release, then `make flash`. A unit already running this firmware needs no button.
+3. **Configuration.** `make provision STATION=n` (already done for 1-6 in `build-host/`), then
+   `make flash-config STATION=n`. This writes the whole NVS partition, so it replaces anything
+   set on the touchscreen.
+4. **Check.** The splash shows the logo in colour, the station connects (`make log` shows WiFi,
+   `voice over UDP` and the station's name), and the PTT screen shows four buttons and the
+   volume bar at 75%. Plug a headset into the TRRS **HEADPHONE** jack, tap a button to join,
+   tap it again to talk: you hear yourself faintly, a desktop Mumble client in the same channel
+   hears you. Tap again to stop.
+
+After the first USB flash, updates go over WiFi: `Configuration > Enable remote configuration`,
+then upload `build/ntrak-comms.bin` on the station's page or `make ota HOST=<ip>`. Back up
+`ota_signing_key.pem` before flashing the first unit - every station only accepts images signed
+with it.
+
+## Worth deciding before the layout opens
+
+- **Certificate pinning.** The bench station accepts any certificate. Pinning the test server's
+  (`365b3703f08838c5b2c24d350634a9af1a42c335ccd9e8a0fea6baae1110ced5`, valid to 2027-10-25)
+  stops another machine on the LAN posing as the server; put it in the `cert_fp` column.
+- **Button labels.** `Button 1`-`4` are the firmware defaults; labels such as `Dispatch` or
+  `Yard` go in the `b<N>_label` columns.
+- **Syslog.** Off. Set `syslog_host` to a machine running a collector to log every connection,
+  join and transmission.
