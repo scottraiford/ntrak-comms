@@ -35,9 +35,9 @@ unique on the server); everything else can be changed per row the same way.
    reversed and there is no audio in either direction. Seat the module on the CoreS3 SE.
 2. **Firmware.** Connect USB-C. A new unit: hold RESET about 3 s until the green LED lights,
    release, then `make flash`. A unit already running this firmware needs no button.
-3. **Configuration.** `make provision STATION=n` (already done for 1-6 in `build-host/`), then
-   `make flash-config STATION=n`. This writes the whole NVS partition, so it replaces anything
-   set on the touchscreen.
+3. **Configuration.** `make flash-config STATION=n`. It rebuilds the station's image from
+   `stations.csv` and writes the whole NVS partition, so it replaces anything set on the
+   touchscreen.
 4. **Check.** The splash shows the logo in colour, the station connects (`make log` shows WiFi,
    `voice over UDP` and the station's name), and the PTT screen shows four buttons and the
    volume bar at 75%. Plug a headset into the TRRS **HEADPHONE** jack, tap a button to join,

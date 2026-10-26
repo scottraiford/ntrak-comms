@@ -36,7 +36,7 @@ help:
 	@echo "  make setup       print toolchain install instructions"
 	@echo ""
 	@echo "  make provision STATION=n   build-host/nvs-n.bin from stations.csv (CSV=... to override)"
-	@echo "  make flash-config STATION=n  write that image to the nvs partition (long-press RESET first)"
+	@echo "  make flash-config STATION=n  rebuild that image from the CSV and write it to the nvs partition"
 	@echo ""
 	@echo "  make ota-key     create $(OTA_KEY), the image signing key (once; back it up; gitignored)"
 	@echo "  make ota HOST=ip push build/ntrak-comms.bin to a station in remote-configuration mode"
@@ -126,8 +126,11 @@ provision: check-idf
 	@$(IDF) python tools/provision.py "$(STATION)" --csv "$(CSV)"
 
 # Writes only the nvs partition (offset and size from partitions.csv); the firmware is untouched.
+# The image is rebuilt from $(CSV) first, every time: an image left over from before an edit
+# to the CSV would otherwise be flashed silently.
 flash-config: check-port
-	@test -n "$(STATION)" && test -f "$(HOST_BUILD)/nvs-$(STATION).bin" || { echo "run: make provision STATION=$(STATION)"; exit 1; }
+	@test -n "$(STATION)" || { echo "usage: make flash-config STATION=<id> [CSV=stations.csv]"; exit 1; }
+	@$(MAKE) --no-print-directory provision STATION="$(STATION)" CSV="$(CSV)"
 	@$(IDF) python -m esptool --chip esp32s3 -p "$(PORT)" write_flash 0x9000 "$(HOST_BUILD)/nvs-$(STATION).bin"
 
 # ---- OTA (docs/architecture.md, "OTA") ----
