@@ -220,9 +220,11 @@ the server, `x` deny the next join; with a text field open, keys type into it). 
 headless scripted tour of every screen and transition writes `build-host/shots/*.png`.
 
 Measured on that tour: **LVGL heap peak ~32.5 KB** against the 48 KB device pool, which lives
-in PSRAM. The draw buffer is a **single 5-line stripe** (3.2 KB, internal DMA memory): single-buffered, a
-full-screen repaint takes ~35 ms, so the grow animation runs nearer 25 fps than 30. Draw
-speed is not a concern; internal RAM is. The grow animation is `flex_grow` 100 → 241 on the joined button and its row (the
+in PSRAM. The draw buffers are **two 5-line stripes** (6.4 KB, internal DMA memory): LVGL renders
+one while the other is sent. Single-buffered, a full-screen repaint took ~35 ms (the grow
+animation nearer 25 fps than 30); the SPI bus alone needs 30.7 ms at 40 MHz, so double buffering
+is worth ~4 ms a frame and nothing beyond that is - the panel's clock is the limit. Not yet
+measured on the device. Internal RAM, not draw speed, is the constraint. The grow animation is `flex_grow` 100 → 241 on the joined button and its row (the
 property is a `uint8_t`, so the 2.41 ratio becomes integers). The naive character wrap is
 visible in the tour: a squeezed "Dispatch" renders as "Dispatc / h", as specified.
 

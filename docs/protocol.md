@@ -58,9 +58,9 @@ What the running firmware will put in that 220 KB, with measured figures where t
 | Opus encoder + 3-decoder pool (**measured**, fixed-point) | 68.8 KB |
 | Audio frame buffers + decode scratch (internal) | ~10 KB |
 | I2S DMA buffers | ~20 KB |
-| LVGL draw buffer, 1 x 5 lines RGB565 (**measured**, single-buffered, ~35 ms per full repaint) | ~3 KB |
+| LVGL draw buffers, 2 x 5 lines RGB565 (render overlaps the SPI send; single-buffered measured ~35 ms per full repaint, the bus floor is 30.7 ms) | ~6.5 KB |
 | Event loops, logging, slack | ~10 KB |
-| **Total** | **~206 KB against 220 KB** |
+| **Total** | **~209 KB against 220 KB** |
 
 Everything that is not real-time is already in PSRAM: the TLS session (`MBEDTLS_EXTERNAL_MEM_ALLOC`),
 WiFi/lwIP's eligible buffers, the Mumble client (12.6 KB), the core and bridge, the snapshot,
