@@ -40,7 +40,7 @@ CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN=4096
 # CONFIG_MBEDTLS_SSL_KEEP_PEER_CERTIFICATE is not set
 
 # One socket per client plus a handful (listeners, UDP voice, the web page,
-# syslog). lwIP numbers its sockets up to FD_SETSIZE (64), so 48 leaves 16
-# descriptors below them for everything else.
-CONFIG_LWIP_MAX_SOCKETS=48
-CONFIG_LWIP_MAX_ACTIVE_TCP=48
+# syslog). lwIP numbers its sockets up to FD_SETSIZE (64), and IDF asserts that 6
+# descriptors stay below them for its console: 58 is the most. control.h keeps 10 back.
+CONFIG_LWIP_MAX_SOCKETS=58
+CONFIG_LWIP_MAX_ACTIVE_TCP=58
