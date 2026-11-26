@@ -82,6 +82,9 @@ void ui_splash_build(const uint8_t *logo)
     set_reveal(0);
 
     status = ui_label(scr, "", ui_font_body, lv_color_hex(UI_COLOR_LIGHT));
+    lv_obj_set_width(status, UI_W - 16);                      // a long reason scrolls rather than run off both edges
+    lv_label_set_long_mode(status, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
+    lv_obj_set_style_text_align(status, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_align(status, LV_ALIGN_BOTTOM_MID, 0, -6);
 }
 

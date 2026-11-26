@@ -198,15 +198,20 @@ logins and the pings), twice the admission reserve.
 ## Discovery
 
 Stations find the server themselves: **a station whose Server setting is empty broadcasts a
-probe** to UDP port 64738 before each connection attempt, three times over 1.5 s, and connects
-to the first server that answers (`components/mumble_wire/discovery.h`):
+probe** to UDP port 64738 before each connection attempt, three times over 1.5 s, and collects
+the answers (`components/mumble_wire/discovery.h`):
 
     probe  "NTRK?" version(1) nonce(4)
     reply  "NTRK!" version(1) nonce(4) port(2) users(2) max_users(2) sha256(32) name_len(1) name
 
 The server answers from its voice socket, so discovery costs it nothing. **With a certificate
-pinned** (`cert_fp`), a station accepts only the server whose certificate matches - several
-servers on one network, or a stranger's, cannot capture it. Finding nothing is a failed
+pinned** (`cert_fp`), a station connects only to the server whose certificate matches, wherever
+DHCP has put it - several servers on one network, or a stranger's, cannot capture it - and stops
+listening as soon as it answers. **With none pinned**, a station connects to a server only if it
+is the only one that answered. If several answer it connects to none and waits for a choice: the
+status reads "Not configured - 2 servers found - choose one", configuration opens on its own
+at boot (`docs/ui.md` §2), and the Server pane lists the servers found. Picking one pins its
+certificate, so from then on the station follows that server. Finding nothing is a failed
 connection like any other, retried with backoff. While searching the station's status reads
 "Connecting - finding the server"; once connected, "Ready - ntrak at 192.168.67.228" (the
 server's name is its root channel). A typed address still wins over discovery.

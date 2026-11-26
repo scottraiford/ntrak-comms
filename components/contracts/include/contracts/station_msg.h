@@ -15,12 +15,13 @@ enum { STATION_PTT_LATCHING = 0, STATION_PTT_MOMENTARY = 1 };
 #define STATION_STR_MAX  65   // the longest field (cert_fp, 64 hex) plus its terminator
 #define STATION_SCAN_MAX 12
 #define STATION_CHANNELS_MAX 16
+#define STATION_SERVERS_MAX 6       // servers kept from one discovery (docs/server.md, "Discovery")
 
 // ---------------------------------------------------------------- state
 
 typedef enum {
     STATION_STATE_BOOT = 0,
-    STATION_STATE_UNCONFIGURED,      // no WiFi SSID in NVS
+    STATION_STATE_UNCONFIGURED,      // no WiFi SSID in NVS, or no server address and several servers found
     STATION_STATE_WIFI_CONNECTING,
     STATION_STATE_WIFI_FAILED,       // association failed
     STATION_STATE_CONNECTING,        // TLS, Authenticate, ServerSync
@@ -79,6 +80,7 @@ typedef enum {
     STATION_CMD_RECONNECT,
     STATION_CMD_UPDATE_MODE,         // arg 1: persist the flag and restart into update mode; 0: clear it and restart
     STATION_CMD_SET_VOLUME,          // arg 0..100: the earpiece volume, live, never saved
+    STATION_CMD_SERVER_SCAN,         // look for servers on the network (blocks the station ~1.5 s) -> SERVER_LIST
 } station_cmd_kind_t;
 
 typedef struct {
@@ -107,6 +109,7 @@ typedef enum {
     STATION_EVT_CHANNEL_LIST,        // snapshot.channels refreshed from the server (live)
     STATION_EVT_STATUS,              // periodic: snapshot.mem_* refreshed; nothing else changed
     STATION_EVT_ERROR,
+    STATION_EVT_SERVER_LIST,         // snapshot.servers / server_scanning refreshed
 } station_evt_kind_t;
 
 typedef struct {
@@ -124,6 +127,14 @@ typedef struct {
 } station_scan_entry_t;
 
 typedef struct { char path[64]; } station_channel_t;    // "Lobby/Red"; the root is "/"
+
+// A server that answered a discovery probe.
+typedef struct {
+    char     host[16];               // dotted IPv4, where the reply came from
+    char     name[32];
+    char     cert_fp[65];            // its certificate's SHA-256, lowercase hex: what picking it pins
+    uint16_t port, users, max_users;
+} station_server_t;
 
 typedef struct {
     station_state_t  state;
@@ -146,6 +157,9 @@ typedef struct {
     uint32_t mem_internal_free;                   // bytes; 0 = unknown (filled by the platform at publish)
     uint32_t mem_psram_free;
     bool     update_mode;                         // this boot is an update-mode boot (docs/architecture.md, OTA)
-    char     version[32];
-    uint8_t  volume;                              // live earpiece volume 0..100: config.initial_volume at boot, then the PTT drag                         // the running firmware's version, stamped by the platform
+    char     version[32];                         // the running firmware's version, stamped by the platform
+    uint8_t  volume;                              // live earpiece volume 0..100: config.initial_volume at boot, then the PTT drag
+    bool     server_scanning;                     // a SERVER_SCAN is under way
+    uint8_t  server_count;                        // what the last discovery found
+    station_server_t servers[STATION_SERVERS_MAX];
 } station_snapshot_t;

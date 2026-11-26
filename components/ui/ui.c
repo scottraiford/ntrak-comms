@@ -150,6 +150,7 @@ void ui_apply(const station_evt_t *ev, const station_snapshot_t *s)
         else if (current == SCR_PTT) ui_ptt_update();
         break;
     case STATION_EVT_ERROR:
+    case STATION_EVT_SERVER_LIST:
         if (in_config) ui_config_update(ev);
         break;
     }

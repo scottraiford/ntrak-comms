@@ -10,10 +10,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 
 enum { PANE_ROOT, PANE_WIFI, PANE_WIFI_SCAN, PANE_CHANNELS, PANE_CHANNEL, PANE_PALETTE,
-       PANE_GROUP, PANE_KEYBOARD, PANE_SIDETONE, PANE_CHANNEL_LIST, PANE_CHOICE };   // PANE_GROUP: index = station_groups() index
+       PANE_GROUP, PANE_KEYBOARD, PANE_SIDETONE, PANE_CHANNEL_LIST, PANE_CHOICE, PANE_SERVER };   // PANE_GROUP: index = station_groups() index
 
 // Sidetone presets (contracts/station_schema.c): your own voice in the earpiece; -60 dB is off.
 static const char *sidetone_name(int db)
@@ -81,6 +82,7 @@ static int pane_fields(const frame_t *fr, int *out)
     int n = 0;
     switch (fr->pane) {
     case PANE_WIFI: out[n++] = STATION_FIELD_WIFI_SSID; out[n++] = STATION_FIELD_WIFI_PSK; break;
+    case PANE_SERVER: out[n++] = STATION_FIELD_HOST; out[n++] = STATION_FIELD_PORT; out[n++] = STATION_FIELD_CERT_FP; break;
     case PANE_CHANNEL: out[n++] = STATION_FIELD_BUTTON_LABEL; out[n++] = STATION_FIELD_BUTTON_CHANNEL;
                        out[n++] = STATION_FIELD_BUTTON_COLOR; break;
     case PANE_GROUP: {                                                // every non-button field of the group
@@ -213,6 +215,36 @@ static lv_obj_t *item_kv(const char *key, const char *val, lv_event_cb_t cb, int
     return item(buf, cb, id);
 }
 
+// The server as staged: an address, or found on the network - the pinned one, by name when the
+// last discovery saw it, or any one that answers alone.
+static const station_server_t *pinned_server(void)
+{
+    const station_snapshot_t *s = ui_snapshot();
+    for (int k = 0; edit.cert_fp[0] && k < s->server_count; k++)
+        if (!strcasecmp(s->servers[k].cert_fp, edit.cert_fp)) return &s->servers[k];
+    return NULL;
+}
+
+static const char *server_text(void)
+{
+    static char buf[72];
+    const station_server_t *p = pinned_server();
+    if (edit.host[0]) snprintf(buf, sizeof buf, "%s:%u", edit.host, edit.port);
+    else if (p) snprintf(buf, sizeof buf, "%s (pinned)", p->name[0] ? p->name : p->host);
+    else snprintf(buf, sizeof buf, "%s", edit.cert_fp[0] ? "pinned, found on the network" : "found automatically");
+    return buf;
+}
+
+static const char *pin_text(void)
+{
+    static char buf[48];
+    const station_server_t *p = pinned_server();
+    if (!edit.cert_fp[0]) return "none - any server alone";
+    if (p && p->name[0]) snprintf(buf, sizeof buf, "%s (%.8s)", p->name, edit.cert_fp);
+    else snprintf(buf, sizeof buf, "%.16s...", edit.cert_fp);
+    return buf;
+}
+
 static void lock_icon(lv_obj_t *parent)
 {
     // A padlock: an open ring for the shackle over a filled body. Sits after
@@ -301,6 +333,7 @@ static void field_cb(lv_event_t *e)
     const station_schema_t *sc = station_schema_find((station_field_t)field);
     int i = sc && sc->per_button ? top()->index : 0;
     if (!sc) return;
+    if (field == STATION_FIELD_HOST) { push(PANE_SERVER, 0, 0); return; }   // found servers, or an address
     switch (sc->kind) {
     case STATION_KIND_CHANNEL: push(PANE_CHANNEL_LIST, i, 0); break;
     case STATION_KIND_PALETTE: push(PANE_PALETTE, i, 0); break;
@@ -319,6 +352,27 @@ static void channel_list_cb(lv_event_t *e)
     if (id >= s->channel_count) return;
     snprintf(edit.buttons[i].channel, sizeof edit.buttons[i].channel, "%s", s->channels[id].path);
     pop();
+}
+
+// The Server pane: a server found (pinned: the station follows it to any address), a scan,
+// a typed address, or whichever one server answers.
+enum { SERVER_SCAN = -1, SERVER_CUSTOM = -2, SERVER_AUTO = -3 };
+static void render_info(void);
+static void render_list(void);
+static void server_cb(lv_event_t *e)
+{
+    int id = (int)(intptr_t)lv_event_get_user_data(e);
+    const station_snapshot_t *s = ui_snapshot();
+    if (id == SERVER_SCAN) { station_cmd_t c = { .kind = STATION_CMD_SERVER_SCAN }; ui_send(&c); return; }
+    if (id == SERVER_CUSTOM) { push(PANE_KEYBOARD, 0, STATION_FIELD_HOST); return; }
+    if (id == SERVER_AUTO) { edit.host[0] = 0; edit.cert_fp[0] = 0; }
+    else if (id >= 0 && id < s->server_count) {
+        edit.host[0] = 0;
+        snprintf(edit.cert_fp, sizeof edit.cert_fp, "%s", s->servers[id].cert_fp);
+        edit.port = s->servers[id].port;
+    } else return;
+    render_info();
+    render_list();
 }
 
 static void palette_cb(lv_event_t *e)
@@ -424,6 +478,16 @@ static void render_info(void)
         if (sc && sc->help) info_line("%s", sc->help);
         break;
     }
+    case PANE_SERVER:
+        if (edit.host[0]) { snprintf(buf, sizeof buf, "%s:%u", edit.host, edit.port); info_line("Address: %s", buf); }
+        else info_line("Address: %s", "found on the network");
+        info_line("Pinned: %s", pin_text());
+        if (s->server_scanning) info_line("%s", "Searching the network...");
+        else if (s->server_count) { snprintf(buf, sizeof buf, "%u found on the network", s->server_count); info_line("%s", buf); }
+        else info_line("%s", "Scan lists the servers on the network");
+        if (s->reason[0] && s->wifi_connected) { snprintf(buf, sizeof buf, "%s - %s", ui_state_text(s->state), s->reason); info_line("Status: %s", buf); }
+        else info_line("Status: %s", ui_state_text(s->state));
+        break;
     case PANE_SIDETONE:
         info_line("Sidetone: %s", sidetone_name(edit.sidetone_db));
         info_line("%s", "Your own voice in the earpiece.");
@@ -440,8 +504,7 @@ static void render_info(void)
             break;
         }
         if (fr->index >= (int)ng || strcmp(g[fr->index].id, "audio")) { info_line("%s", g[fr->index < (int)ng ? fr->index : 0].title); info_line("Firmware: %s", s->version); break; }
-        snprintf(buf, sizeof buf, "%s:%u", edit.host[0] ? edit.host : "-", edit.port);
-        info_line("Server: %s", buf);
+        info_line("Server: %s", server_text());
         info_line("Name: %s", edit.name[0] ? edit.name : "-");
         if (s->max_bandwidth && s->effective_bitrate < s->config.bitrate)
             snprintf(buf, sizeof buf, "%u kbps (server limit: using %u)", (unsigned)s->config.bitrate / 1000, (unsigned)s->effective_bitrate / 1000);
@@ -527,6 +590,7 @@ static void render_list(void)
             if (sc[k].per_button || fr->index >= (int)ng || strcmp(sc[k].group, g[fr->index].id)) continue;
             if (sc[k].kind == STATION_KIND_DB) { item_kv(sc[k].label, sidetone_name(edit.sidetone_db), field_cb, sc[k].field); continue; }
             if (sc[k].kind == STATION_KIND_CHOICE) { item_kv(sc[k].label, choice_name(sc[k].field, 0), field_cb, sc[k].field); continue; }
+            if (sc[k].field == STATION_FIELD_HOST) { item_kv(sc[k].label, server_text(), field_cb, sc[k].field); continue; }
             field_get(&edit, sc[k].field, 0, v, sizeof v);
             item_kv(sc[k].label, v, field_cb, sc[k].field);
         }
@@ -552,6 +616,20 @@ static void render_list(void)
         }
         break;
     }
+    case PANE_SERVER:
+        for (int k = 0; k < s->server_count; k++) {                 // name on the left; address and users at the right
+            char text[48], right[40];
+            snprintf(text, sizeof text, "%s%s", s->servers[k].name[0] ? s->servers[k].name : "(unnamed)",
+                     edit.cert_fp[0] && !strcasecmp(s->servers[k].cert_fp, edit.cert_fp) ? "   (pinned)" : "");
+            snprintf(right, sizeof right, "%s\n%u/%u users", s->servers[k].host, s->servers[k].users, s->servers[k].max_users);
+            lv_obj_t *b = item(text, server_cb, k);
+            lv_obj_t *r = ui_label(b, right, ui_font_small, lv_color_hex(UI_COLOR_LIGHT));
+            lv_obj_set_style_text_align(r, LV_TEXT_ALIGN_RIGHT, 0);
+        }
+        item(s->server_scanning ? "Searching..." : s->server_count ? "Scan again" : "Scan", server_cb, SERVER_SCAN);
+        item("Custom address", server_cb, SERVER_CUSTOM);
+        item("Find automatically", server_cb, SERVER_AUTO);
+        break;
     case PANE_SIDETONE:
         for (int k = 0; k < STATION_DB_PRESETS; k++) {
             char text[32];
@@ -609,6 +687,7 @@ static const char *pane_title(const frame_t *fr)
     case PANE_SIDETONE: return "Sidetone";
     case PANE_CHOICE: { const station_schema_t *sc = station_schema_find((station_field_t)fr->field); return sc ? sc->label : ""; }
     case PANE_CHANNEL_LIST: return "Channel";
+    case PANE_SERVER: return "Server";
     }
     return "";
 }
@@ -618,7 +697,7 @@ static void render(void)
     frame_t *fr = top();
     lv_label_set_text(title_lbl, pane_title(fr));
     bool keyboard = fr->pane == PANE_KEYBOARD;
-    bool saveable = keyboard || fr->pane == PANE_WIFI || fr->pane == PANE_CHANNEL || fr->pane == PANE_GROUP;
+    bool saveable = keyboard || fr->pane == PANE_WIFI || fr->pane == PANE_CHANNEL || fr->pane == PANE_GROUP || fr->pane == PANE_SERVER;
     if (saveable) lv_obj_set_hidden(save_btn, false); else lv_obj_set_hidden(save_btn, true);
     if (keyboard) {
         lv_obj_set_hidden(info, true);
@@ -704,9 +783,17 @@ lv_obj_t *ui_config_screen(void) { return scr; }
 
 void ui_config_open(void)
 {
-    edit = ui_snapshot()->config;
+    const station_snapshot_t *s = ui_snapshot();
+    edit = s->config;
     depth = 1;
     stack[0] = (frame_t){ PANE_ROOT, 0, 0 };
+    // Several servers answered and none is pinned: the station waits for a choice, so open at it
+    // (Back still leads up through Audio configuration to the root).
+    size_t ng = 0;
+    const station_group_t *g = station_groups(&ng);
+    if (s->state == STATION_STATE_UNCONFIGURED && s->config.wifi_ssid[0] && !s->config.host[0] && s->server_count > 1)
+        for (size_t k = 0; k < ng; k++)
+            if (!strcmp(g[k].id, "audio")) { stack[depth++] = (frame_t){ PANE_GROUP, (int)k, 0 }; stack[depth++] = (frame_t){ PANE_SERVER, 0, 0 }; }
     render();
 }
 
@@ -717,6 +804,7 @@ void ui_config_update(const station_evt_t *ev)
     if (fr->pane == PANE_KEYBOARD) return;
     if (ev->kind == STATION_EVT_SCAN_RESULT && fr->pane == PANE_WIFI_SCAN) { render_info(); render_list(); return; }
     if (ev->kind == STATION_EVT_CHANNEL_LIST && fr->pane == PANE_CHANNEL_LIST) { render_info(); render_list(); return; }
+    if (ev->kind == STATION_EVT_SERVER_LIST && fr->pane == PANE_SERVER) { render_info(); render_list(); return; }
     if (ev->kind == STATION_EVT_STATUS && fr->pane != PANE_ROOT) return;           // only the root pane shows memory
     render_info();
 }

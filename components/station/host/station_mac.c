@@ -14,6 +14,7 @@
 #include "ui/ui_core.h"
 #include "station/station_core.h"
 #include "station/station_bridge.h"
+#include "station/station_discover.h"
 #include "station_web_mac.h"
 #include "station_syslog.h"
 #include <netdb.h>
@@ -542,7 +543,7 @@ int main(int argc, char **argv)
 
     mumble_transport_t *tr = transport_openssl_new();
     mumble_udp_t *udp = udp_posix_new();
-    station_bridge_io_t io = { .voice_rx = voice_rx, .now_ms = now_ms, .log = on_log, .log_level = 2, .discover = station_discover };
+    station_bridge_io_t io = { .voice_rx = voice_rx, .now_ms = now_ms, .log = on_log, .log_level = 2 };
     bridge = station_bridge_create(NULL, tr, udp, &io);
     station_ops_t ops = {
         .ctx = bridge, .now_ms = op_now, .wifi_connect = op_wifi_connect, .wifi_scan = op_wifi_scan,
@@ -550,6 +551,7 @@ int main(int argc, char **argv)
         .server_join = station_bridge_server_join, .resolve_channels = station_bridge_resolve_channels,
         .mic_enable = op_mic, .set_bitrate = op_bitrate, .config_save = op_save, .publish = op_publish,
         .update_mode = op_update_mode, .ota_serve = op_ota_serve, .set_volume = op_volume,
+        .server_discover = station_discover,
     };
     prev_cfg = cfg;
     apply_timezone(cfg.timezone);

@@ -65,7 +65,7 @@ What the running firmware will put in that 220 KB, with measured figures where t
 Everything that is not real-time is already in PSRAM: the TLS session (`MBEDTLS_EXTERNAL_MEM_ALLOC`),
 WiFi/lwIP's eligible buffers, the Mumble client (12.6 KB), the core and bridge, the snapshot,
 the queues and both voice rings, the three jitter FIFOs, and LVGL's 48 KB pool (**measured peak
-~28.5 KB** over every screen). The projection leaves **~14 KB** of margin; the root pane's
+~31.5 KB** over every screen). The projection leaves **~14 KB** of margin; the root pane's
 Memory line and the heap log line after boot replace this table the day hardware runs. The
 levers if hardware disagrees, in order:
 

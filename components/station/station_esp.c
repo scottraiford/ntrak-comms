@@ -7,6 +7,7 @@
 #include "station/station.h"
 #include "station/station_core.h"
 #include "station/station_bridge.h"
+#include "station/station_discover.h"
 #include "station_nvs.h"
 #include "station_web_esp.h"
 #include "bsp/bsp.h"
@@ -401,7 +402,7 @@ static station_ops_t ops = {
     .mic_enable = op_mic_enable, .set_bitrate = op_set_bitrate, .config_save = op_config_save, .publish = op_publish,
     .alloc = psram_zalloc,
     .update_mode = op_update_mode, .ota_serve = op_ota_serve, .app_healthy = op_app_healthy,
-    .set_volume = op_set_volume,
+    .set_volume = op_set_volume, .server_discover = station_discover,
 };
 
 // ---------------------------------------------------------------- the task
@@ -513,8 +514,7 @@ esp_err_t station_init(contracts_t *c)
         transport = station_transport_esp_new();
         udp = station_udp_esp_new();
         if (!transport || !udp) return ESP_ERR_NO_MEM;
-        station_bridge_io_t io = { .voice_rx = voice_rx, .now_ms = bridge_now_ms, .log = on_mumble_log, .log_level = 2, .alloc = psram_zalloc,
-                                    .discover = station_discover };
+        station_bridge_io_t io = { .voice_rx = voice_rx, .now_ms = bridge_now_ms, .log = on_mumble_log, .log_level = 2, .alloc = psram_zalloc };
         bridge = station_bridge_create(NULL, transport, udp, &io);
         if (!bridge) return ESP_ERR_NO_MEM;
         esp_vfs_eventfd_config_t ec = ESP_VFS_EVENTD_CONFIG_DEFAULT();

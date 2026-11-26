@@ -29,6 +29,9 @@ typedef struct {
     void (*ota_serve)(void *ctx);                                      // update mode, WiFi up: start serving the OTA page; idempotent
     void (*app_healthy)(void *ctx);                                    // first ServerSync of this boot: the image may cancel rollback
     void (*set_volume)(void *ctx, uint8_t volume);                     // the earpiece, live; called with the boot volume at create
+    // Servers on the network (station_discover): blocking, ~1.5 s; with pin_hex it may return as
+    // soon as that server answers. Returns how many were written to out.
+    int  (*server_discover)(void *ctx, const char *pin_hex, station_server_t *out, int max);
 } station_ops_t;
 
 typedef struct station_core station_core_t;
@@ -60,8 +63,6 @@ void station_core_on_wifi_up(station_core_t *s, const char *ip);
 void station_core_on_wifi_down(station_core_t *s, bool failed_to_associate, const char *reason);   // reason may be NULL
 void station_core_on_scan(station_core_t *s, const station_scan_entry_t *e, int n);
 void station_core_on_server_connected(station_core_t *s);
-// Discovery found the server the platform is now connecting to (no address configured).
-void station_core_on_server_found(station_core_t *s, const char *name, const char *ip);
 void station_core_on_server_bandwidth(station_core_t *s, uint32_t max_bandwidth);   // from ServerSync; 0 = no limit
 void station_core_on_server_lost(station_core_t *s, int error, const char *reason);                 // reason may be NULL
 void station_core_on_channels(station_core_t *s, const bool available[STATION_BUTTONS]);

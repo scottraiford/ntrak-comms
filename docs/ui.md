@@ -42,7 +42,10 @@ PTT
 ```
 
 WiFi association begins when the splash begins, so the decision at the 5 s timeout is "is it
-up", not "start trying". "No configuration set" means an empty WiFi SSID in NVS.
+up", not "start trying". "No configuration set" means an empty WiFi SSID in NVS - or an empty
+Server setting with no certificate pinned while several servers answer discovery
+(`docs/server.md`, "Discovery"): the station connects to none of them, and configuration opens
+at the Server pane with the servers listed.
 
 **The splash is the screen for every state that is not READY.** A disconnect or any other
 error after boot returns to it, with the status line saying why; it returns to PTT when the
@@ -151,6 +154,21 @@ information area shows the server's limit when it caps the configured value); **
 **sidetone** (Off / Low -18 dB / Medium -12 dB / High -6 dB, chosen from a list); and any other
 parameter the Mumble client exposes.
 
+**Server** opens its own pane, which saves the address, port and certificate together:
+
+- The **servers found** on the network, each with its name, address and users. Picking one pins
+  its certificate and takes its port, with no address stored, so the station follows that server
+  across DHCP changes and ignores any other. The list is whatever the last discovery found -
+  the station's own before connecting, or a scan.
+- **Scan** (**Scan again** once there is a list) looks for servers. It takes about 1.5 s, during
+  which the station handles nothing else: voice pauses if it is connected.
+- **Custom address** opens the keyboard for an address; a pinned certificate stays pinned.
+- **Find automatically** clears the address and the pin: the station connects to whichever
+  server answers, as long as only one does.
+
+Information: the address (or "found on the network"), what is pinned (by name when the last
+discovery saw it), how many servers were found, and the station's status.
+
 ### Keyboard
 
 One component, consistent across every view that takes text.
@@ -190,7 +208,7 @@ the Mac as `make ui-sim` (an SDL window driven by a fake station; `c` two-finger
 the server, `x` deny the next join; with a text field open, keys type into it). **`make ui-shots` is how the screens are reviewed**: a
 headless scripted tour of every screen and transition writes `build-host/shots/*.png`.
 
-Measured on that tour: **LVGL heap peak ~28.5 KB** against the 48 KB device pool, which lives
+Measured on that tour: **LVGL heap peak ~31.5 KB** against the 48 KB device pool, which lives
 in PSRAM. The draw buffer is a **single 5-line stripe** (3.2 KB, internal DMA memory): single-buffered, a
 full-screen repaint takes ~35 ms, so the grow animation runs nearer 25 fps than 30. Draw
 speed is not a concern; internal RAM is. The grow animation is `flex_grow` 100 → 241 on the joined button and its row (the
@@ -349,7 +367,10 @@ headset" indicator; press-and-hold PTT already gates the mic.
 - **Information area contents.** Root: WiFi (with the failure reason), station name, status
   (with the server reason), free memory - or, in update mode, the upload address and firmware
   version. WiFi: SSID, status, IP. Audio: server, name, bitrate (and the server's limit when it
-  applies), firmware version. Channel: the button's label and channel path.
+  applies), firmware version. Server: address, pin, servers found, status. Channel: the button's
+  label and channel path.
+- **The splash's status line scrolls** when it is wider than the screen, as "Not configured -
+  3 servers found - choose one" is.
 
 ### Button palette
 
