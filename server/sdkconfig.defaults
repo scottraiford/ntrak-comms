@@ -44,3 +44,13 @@ CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN=4096
 # descriptors stay below them for its console: 58 is the most. control.h keeps 10 back.
 CONFIG_LWIP_MAX_SOCKETS=58
 CONFIG_LWIP_MAX_ACTIVE_TCP=58
+
+# IDF builds lwIP with LWIP_NETIF_TX_SINGLE_PBUF, and with it every TCP segment's
+# pbuf is allocated at the MSS, however little it carries and whatever Nagle is
+# doing (tcp_out.c, tcp_pbuf_prealloc; oversize cannot be turned off in that
+# mode). The server's control traffic is tiny records to many clients, each held
+# until acknowledged: at the default 1440, one UserRemove to 43 users held 65 KB,
+# and 44 departures in two seconds took the heap 100 KB down (docs/server.md).
+# 536, TCP's minimum, cuts that by about 2.5; control.c also coalesces each
+# connection's writes into one record per locked call.
+CONFIG_LWIP_TCP_MSS=536

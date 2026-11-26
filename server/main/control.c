@@ -40,9 +40,20 @@ static const uint16_t groups[] = { MBEDTLS_SSL_IANA_TLS_GROUP_SECP256R1, MBEDTLS
 
 static size_t heap_free(void) { return heap_caps_get_free_size(MALLOC_CAP_8BIT); }
 
+// Writes are coalesced: consecutive sends to the same connection gather here
+// and go out as one TLS record when the core writes to another connection or
+// the lock is released. A newcomer's sync (~55 messages) becomes one record
+// instead of 55, each of which lwIP would hold in an MSS-sized pbuf until
+// acknowledged (sdkconfig.defaults). One buffer, not one per connection: a
+// broadcast touches every connection once, and gains nothing from more.
+static uint8_t pend[CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN];
+static size_t  pend_len;
+static int     pend_id = -1;
+static void    flush_pending(void);
+
 srv_t *control_core(void) { return srv; }
 void core_lock(void)   { xSemaphoreTake(lock, portMAX_DELAY); }
-void core_unlock(void) { xSemaphoreGive(lock); }
+void core_unlock(void) { flush_pending(); xSemaphoreGive(lock); }
 
 void control_stats(control_stats_t *out)
 {
@@ -54,11 +65,8 @@ void control_stats(control_stats_t *out)
 
 // ---------------------------------------------------------------- the core's ops (lock held)
 
-static int o_tcp_send(void *ctx, int id, const void *buf, size_t len)
+static int ssl_write_all(conn_t *c, const unsigned char *p, size_t len)
 {
-    conn_t *c = (id >= 0 && id < CONTROL_MAX_CONNS) ? conns[id] : NULL;
-    if (!c || !c->up || c->closing) return -1;
-    const unsigned char *p = buf;
     int64_t t0 = esp_timer_get_time();
     while (len) {
         int w = mbedtls_ssl_write(&c->ssl, p, len);
@@ -69,6 +77,31 @@ static int o_tcp_send(void *ctx, int id, const void *buf, size_t len)
         if (esp_timer_get_time() - t0 > CONTROL_SEND_WAIT_MS * 1000) return -1;
         vTaskDelay(1);
     }
+    return 0;
+}
+
+static void flush_pending(void)
+{
+    if (pend_id < 0 || !pend_len) { pend_id = -1; pend_len = 0; return; }
+    conn_t *c = conns[pend_id];
+    if (c && c->up && !c->closing && ssl_write_all(c, pend, pend_len) < 0) {
+        ESP_LOGD(TAG, "connection %d: write failed", pend_id);
+        c->closing = true;                          // the core hears of it through srv_conn_closed
+    }
+    pend_id = -1;
+    pend_len = 0;
+}
+
+static int o_tcp_send(void *ctx, int id, const void *buf, size_t len)
+{
+    conn_t *c = (id >= 0 && id < CONTROL_MAX_CONNS) ? conns[id] : NULL;
+    if (!c || !c->up || c->closing) return -1;
+    if (pend_id != id || pend_len + len > sizeof pend) flush_pending();
+    if (len > sizeof pend) return ssl_write_all(c, buf, len);
+    if (c->closing) return -1;
+    pend_id = id;
+    memcpy(pend + pend_len, buf, len);
+    pend_len += len;
     return 0;
 }
 
@@ -104,6 +137,7 @@ static void o_event(void *ctx, const srv_event_t *ev)
 static void conn_free(int i, const char *why)
 {
     conn_t *c = conns[i];
+    if (pend_id == i) { pend_id = -1; pend_len = 0; }   // nobody left to send it to
     if (c->up) { srv_conn_closed(srv, i); st.conns--; }
     else st.handshaking--;
     mbedtls_ssl_free(&c->ssl);
