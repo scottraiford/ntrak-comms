@@ -102,7 +102,8 @@ int main(int argc, char **argv)
     mumble_transport_t *tr = transport_openssl_new();
     mumble_udp_t *udp = use_udp ? udp_posix_new() : NULL;
 
-    station_config_t cfg = { .port = 64738, .bitrate = 64000, .initial_volume = 100, .sidetone_db = -60 };   // above most limits: the clamp is exercised
+    station_config_t cfg = { .port = 64738, .bitrate = 64000, .initial_volume = 100, .sidetone_db = -60,   // above most limits: the clamp is exercised
+                             .ptt_mode = STATION_PTT_MOMENTARY };                                       // the sequence below holds the button to talk
     strcpy(cfg.wifi_ssid, "host");
     snprintf(cfg.host, sizeof cfg.host, "%s", host);
     snprintf(cfg.name, sizeof cfg.name, "%s", user);

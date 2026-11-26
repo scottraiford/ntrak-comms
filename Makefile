@@ -268,6 +268,27 @@ host-test: $(WIRE_TESTS) $(MUMBLE_TESTS) $(UI_TESTS) $(STATION_TESTS) $(AUDIO_TE
 $(HOST_BUILD)/test_server: $(SERVER_CORE)/host/test_server.c $(SERVER_SRCS) $(MUMBLE_SRCS) | $(HOST_BUILD)
 	@$(HOST_CC) $(HOST_CFLAGS) $(MUMBLE_CFLAGS) $(SERVER_CFLAGS) -o $@ $(filter %.c,$^)
 
+# The server on this Mac: the core behind OpenSSL with the device's TLS settings.
+$(HOST_BUILD)/ntrak_server: server/host/server_mac.c $(SERVER_SRCS) $(WIRE_SRCS) | $(HOST_BUILD)
+	@test -n "$(OPENSSL_DIR)" || { echo "openssl@3 not found: brew install openssl@3"; exit 1; }
+	@$(HOST_CC) $(HOST_CFLAGS) $(SERVER_CFLAGS) -Icomponents/mumble_wire/include -I$(OPENSSL_DIR)/include \
+	   -o $@ $(filter %.c,$^) -L$(OPENSSL_DIR)/lib -lssl -lcrypto
+
+.PHONY: server-run server-itest
+# Foreground until Ctrl-C. SERVER_ARGS: --port N, --max-users N, -v.
+server-run: $(HOST_BUILD)/ntrak_server
+	@$(HOST_BUILD)/ntrak_server $(SERVER_ARGS)
+
+# The stations' host clients through a server on this Mac: 25 packets relayed
+# over UDP (host-itest), then a talking and a listening station (host-voice).
+# Nothing reaches a shared server.
+server-itest: $(HOST_BUILD)/ntrak_server $(HOST_BUILD)/mumble_cli $(HOST_BUILD)/station_cli
+	@$(HOST_BUILD)/ntrak_server > $(HOST_BUILD)/server-itest.log 2>&1 & pid=$$!; sleep 1; \
+	 $(MAKE) --no-print-directory host-itest MUMBLE_SERVER=127.0.0.1 MUMBLE_CHANNEL=Red && \
+	 $(MAKE) --no-print-directory host-voice MUMBLE_SERVER=127.0.0.1; rc=$$?; \
+	 kill $$pid; wait $$pid 2>/dev/null; \
+	 if [ $$rc -ne 0 ]; then echo "--- server log:"; cat $(HOST_BUILD)/server-itest.log; fi; exit $$rc
+
 $(HOST_BUILD)/test_%: components/mumble_wire/host/test_%.c $(WIRE_SRCS) | $(HOST_BUILD)
 	@$(HOST_CC) $(HOST_CFLAGS) -Icomponents/mumble_wire/include -o $@ $(filter %.c,$^)
 

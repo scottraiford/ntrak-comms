@@ -50,7 +50,7 @@ holds the choice. The user LED is GPIO15.
    closes them and checks the heap returns to where it started.
 1. Shared protocol pieces (protobuf, varint, OCB2-AES, message ids) split out of
    `components/mumble`; the server core, platform-free, running on the Mac against the
-   stations' CLI and a desktop client.
+   stations' CLI and a desktop client. See "Milestone 1" below.
 2. The C6 port: the real stations connect.
 3. Configuration page, status, OTA, a setup access point when WiFi cannot join.
 4. Syslog, NTP, deployment notes.
@@ -82,6 +82,40 @@ explained yet; a resettable low-water mark is the next build's instrument.
 download"): after `server-flash` or `server-flash-config`, press the XIAO's RESET button (the
 stations behave the same way). `server-log` therefore attaches without resetting, and the
 firmware prints a status line every 10 s until WiFi is up, then every minute.
+
+## Milestone 1: the core, on the Mac
+
+- **`components/mumble_wire`** holds what both ends share: protobuf, Mumble's varint, AES-128,
+  the OCB2 cipher (nonces named encrypt/decrypt, so either end can hold it), the message ids and
+  the voice packet layout (`wire.h`). The station's image was byte-identical in size before and
+  after the move.
+- **`server/components/server_core`** is the server, free of ESP-IDF. The glue hands it
+  plaintext from each TLS connection (`srv_conn_open`, `_data`, `_closed`), datagrams from the
+  voice port (`srv_udp`) and a tick; it answers through `srv_ops_t`. It is not thread-safe: the
+  device glue will hold a mutex around every call, so a voice task can pre-empt the control
+  task between calls. `ops.tcp_close` only asks; the glue closes later and then reports it.
+- **What it does.** On Authenticate: CryptSetup (a fresh key and nonces), CodecVersion (Opus),
+  every channel, every user, the newcomer's UserState to all, ServerSync, ServerConfig - the
+  order Mumble's own server uses. A name already connected replaces the old session (a station
+  reconnecting before its old connection times out). UserState moves and self-mute/deaf are
+  relayed; text goes to the channels and users named; Ping is answered with the UDP cipher's
+  counters; a client's CryptSetup resyncs or asks for the server's nonce; PermissionQuery is
+  answered "everyone may"; channel edits and kicks are refused. Voice is validated, stamped with
+  the talker's session and sent over UDP to clients whose UDP works (an address is learned by
+  whichever user from that IP can decrypt the datagram) and through the tunnel to the rest.
+  Target 31 loops back; whispers are dropped; the 12-byte server-list ping is answered. Nothing
+  heard for 30 s drops a client.
+- **Control messages over 2 KB are skipped unread** (avatars and long comments from desktop
+  clients). A message wholly inside one TLS read is handled in place; only one split across
+  reads is gathered into a buffer the size of that message, freed straight after.
+- **Tests.** `make server-test` runs the core against the stations' own client in one process
+  (memory pipes for TLS and UDP): sync, channel paths, isolation, Lobby hearing its channels,
+  UDP learning, the user limit, name replacement, split frames, oversized messages, text,
+  loopback, refused channel edits, the list ping, the timeout. `make server-itest` runs the
+  stations' host CLIs through `make server-run`: 25/25 packets over UDP, and two whole stations
+  (codec included) decoding 101 frames of a 2 s transmission.
+- **Fixed on the way:** the station CLI's talk sequence holds the button, which since latching
+  PTT became the default only joins; it now configures its station as momentary.
 
 ## Bringing it up
 
