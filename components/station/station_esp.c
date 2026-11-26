@@ -32,6 +32,7 @@
 #include "esp_event.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_mac.h"
 #include "esp_netif.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
@@ -301,6 +302,11 @@ static void op_wifi_connect(void *ctx, const char *ssid, const char *psk)
     strncpy((char *)wc.sta.ssid, ssid, sizeof wc.sta.ssid - 1);
     strncpy((char *)wc.sta.password, psk, sizeof wc.sta.password - 1);
     wc.sta.threshold.authmode = psk[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
+    // Every channel, then the strongest access point with this name. The driver's default joins
+    // the first one it hears, which on a mesh can be a far node at -80 dBm while a near one is at
+    // -45. Costs a full scan (~1-2 s) before each association; nothing once connected.
+    wc.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+    wc.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
     wifi_attempts = 0;
     wifi_had_ip = false;
     // A rejected configuration (a WPA2 password under 8 characters, for one)
@@ -453,6 +459,20 @@ static void station_task(void *arg)
                     n = station_syslog_kvn(msg, sizeof msg, n, "pending_verify", rollback_pending);
                     (void)n;
                     station_log_event(SYSLOG_NOTICE, "boot", msg);
+                }
+                {                                        // which access point, as the server logs its own join
+                    wifi_ap_record_t ap;
+                    if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
+                        char bssid[18], msg[120]; size_t n = 0;
+                        snprintf(bssid, sizeof bssid, MACSTR, MAC2STR(ap.bssid));
+                        ESP_LOGI(TAG, "joined %s on channel %u at %d dBm", bssid, ap.primary, ap.rssi);
+                        n = station_syslog_kv(msg, sizeof msg, n, "event", "joined");
+                        n = station_syslog_kv(msg, sizeof msg, n, "ap", bssid);
+                        n = station_syslog_kvn(msg, sizeof msg, n, "channel", ap.primary);
+                        n = station_syslog_kvn(msg, sizeof msg, n, "dbm", ap.rssi);
+                        (void)n;
+                        station_log_event(SYSLOG_INFO, "wifi", msg);
+                    }
                 }
                 break;
             case PLAT_WIFI_DOWN: station_core_on_wifi_down(core, pe.failed, pe.reason); break;

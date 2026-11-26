@@ -308,7 +308,8 @@ link pins a fingerprint, so there is no certificate validity to check.
 HOST APP - MSGID - MSG`, facility local0, HOSTNAME the station name made safe, TS `-` until the
 clock is set), MSG a run of `key="value"` pairs with quotes and backslashes escaped. Lines come
 from one place - the core's `publish` op in the device glue, where every event already passes -
-plus the glue's own moments: `boot` (version, reset reason, mode, pending-verify), `config`
+plus the glue's own moments: `boot` (version, reset reason, mode, pending-verify), `wifi`
+(`event="joined"` with the access point's BSSID, channel and dBm, at every association), `config`
 (every changed field with its new value, the WiFi password as `***`, diffed through the schema),
 `remote_config` enter/leave, `ota` written/rejected, `rollback` confirmed, `time` synced. Events
 map to MSGIDs `state`, `join`, `ptt`, `talker`, `error`; status ticks, scans and channel-list
