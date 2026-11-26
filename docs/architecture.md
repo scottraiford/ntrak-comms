@@ -129,7 +129,7 @@ anything slow becomes a command to the task that owns it.
 and hands a handle to both `audio` and `mumble`; neither includes the other's headers.
 
 ```
-mic ▶ I2S ▶ high-pass ▶ echo canceller ▶ duck ▶ gate ▶ Opus enc ▶ [tx_ring] ▶ mumble ▶ UDP (or the TLS tunnel)
+mic ▶ I2S ▶ high-pass ▶ echo canceller ▶ duck ▶ mic gate ▶ Opus enc ▶ [tx_ring] ▶ mumble ▶ UDP (or the TLS tunnel)
                      (what was played ▲)                        (8 packets, PSRAM)
 
 UDP/TLS ▶ mumble ▶ [rx_ring] ▶ jitter ▶ Opus dec ×N ▶ mix ▶ +sidetone ▶ I2S ▶ ear

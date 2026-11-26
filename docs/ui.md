@@ -169,6 +169,16 @@ parameter the Mumble client exposes.
 Information: the address (or "found on the network"), what is pinned (by name when the last
 discovery saw it), how many servers were found, and the station's status.
 
+### Mic gate configuration
+
+**Mic gate** (Off / On) silences the transmitted mic between words; the talker's own voice in the
+earpiece is not gated. **Opens at** (the mic level, -70 to -20 dBFS; it closes 3 dB under),
+**Attack**, **Hold** and **Release** are set with a **slider**: the pane shows the value with its
+unit, the setting's help and its range, and has `-` / `+` buttons that step a hundredth of the range
+(at least 1) for an exact value. Save puts the value back in the Mic gate pane, whose Save commits
+it, as a typed value does. The web page shows the same four as range inputs with their values.
+Information: whether the gate is on, its level and its three times.
+
 ### Keyboard
 
 One component, consistent across every view that takes text.
@@ -188,6 +198,7 @@ The data model (`station_nvs.c`):
 | `station` | `host`, `port`, `cert_fp` | str, u16, str | Audio configuration pane |
 | `ch0`..`ch3` | `label`, `channel`, `color` | str, str (path, ≤63), u8 | `color` indexes the palette |
 | `audio` | `bitrate`, `init_vol`, `sidetone_db`, `ptt_mode`, `aec` | u32, u8, i8, u8, u8 | init_vol: the volume at boot, 0..100 (the PTT drag is never stored); sidetone: -60 = off, never above 0; ptt_mode: 0 latching (default), 1 momentary; aec: the echo canceller, 1 on (default), 0 off |
+| `audio` | `gate`, `gate_lvl`, `gate_att`, `gate_hold`, `gate_rel` | u8, i8, u16, u16, u16 | the mic gate: 0 off (default), 1 on; opens at -70..-20 dBFS (-40); attack 1..50 ms (2), hold 0..2000 ms (300), release 10..2000 ms (150) |
 | `system` | `ntp`, `tz`, `syslog_to`, `syslog`, `syslog_port` | str, str, u8, str, u16 | SNTP fallback server, POSIX TZ; syslog_to: 0 off, 1 the server (port 514), 2 the `syslog` host and port - absent, as before it existed, it is 2 when `syslog` is set and 0 otherwise |
 | `station` | `update` | u8 | set by `Enable remote configuration`; the next boot serves the page, and leaving the mode clears it |
 | `station` | `chans` | blob | the server's channel paths as last seen, '\n'-joined, for the page and the touch list in that mode |

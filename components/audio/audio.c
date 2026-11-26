@@ -26,12 +26,21 @@ static volatile uint8_t   want_volume = STATION_VOLUME_BOOT;
 static volatile int       want_sidetone = -15;
 static volatile uint32_t  want_bitrate = 32000;
 static volatile bool      want_aec = true;
+static volatile bool      want_gate;              // the mic gate, off until the station says otherwise
+static volatile int       want_gate_level = STATION_GATE_LEVEL_DEFAULT, want_gate_attack = STATION_GATE_ATTACK_DEFAULT,
+                          want_gate_hold = STATION_GATE_HOLD_DEFAULT, want_gate_release = STATION_GATE_RELEASE_DEFAULT;
+static volatile uint32_t  want_gate_gen;          // bumped after the five are written: the task re-reads them
 
 void audio_set_mic_muted(bool muted)  { want_muted = muted; }
 void audio_set_volume(uint8_t v)      { want_volume = v; }
 void audio_set_sidetone_db(int db)    { want_sidetone = db; }
 void audio_set_bitrate(uint32_t b)    { want_bitrate = b; }
 void audio_set_echo_cancel(bool on)   { want_aec = on; }
+void audio_set_gate(bool on, int level_dbfs, int attack_ms, int hold_ms, int release_ms)
+{
+    want_gate = on; want_gate_level = level_dbfs; want_gate_attack = attack_ms; want_gate_hold = hold_ms; want_gate_release = release_ms;
+    want_gate_gen++;
+}
 
 static void *alloc_internal(size_t n) { return heap_caps_malloc(n, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); }
 static void *alloc_psram(size_t n)    { return heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); }
@@ -40,14 +49,14 @@ static uint32_t now_ms(void)          { return (uint32_t)(esp_timer_get_time() /
 // Bring-up aid: every 5 s, what came in on each I2S slot, what went out, and how
 // long the frame's work took. Both capture slots, because which one the ES8388
 // puts the headset mic on is a bench question.
-typedef struct { uint32_t frames, bad_reads, ducked; int64_t sq_l, sq_r, sq_out; int peak_l, peak_r, peak_out; int64_t enc_max, cond_max, work_max; } diag_t;
+typedef struct { uint32_t frames, bad_reads, ducked, gate_open; int64_t sq_l, sq_r, sq_out; int peak_l, peak_r, peak_out; int64_t enc_max, cond_max, work_max; } diag_t;
 static diag_t dg;
 static int dbfs(int64_t sq, uint32_t n) { if (!n || !sq) return -99; return (int)(10.0 * log10((double)sq / n / (32768.0 * 32768.0))); }
 static void diag_log(bool muted)
 {
     uint32_t n = dg.frames * AUDIO_FRAME;
-    ESP_LOGI(TAG, "diag: %lu frames, %lu bad reads, %lu ducked | in L %d dBFS (peak %d) R %d dBFS (peak %d) | out %d dBFS (peak %d) | mic %s | echo delay %d ms, removed %.0f dB | condition max %lld us, encode max %lld us, frame work max %lld us",
-             (unsigned long)dg.frames, (unsigned long)dg.bad_reads, (unsigned long)dg.ducked, dbfs(dg.sq_l, n), dg.peak_l, dbfs(dg.sq_r, n), dg.peak_r,
+    ESP_LOGI(TAG, "diag: %lu frames, %lu bad reads, %lu ducked, %lu gate open | in L %d dBFS (peak %d) R %d dBFS (peak %d) | out %d dBFS (peak %d) | mic %s | echo delay %d ms, removed %.0f dB | condition max %lld us, encode max %lld us, frame work max %lld us",
+             (unsigned long)dg.frames, (unsigned long)dg.bad_reads, (unsigned long)dg.ducked, (unsigned long)dg.gate_open, dbfs(dg.sq_l, n), dg.peak_l, dbfs(dg.sq_r, n), dg.peak_r,
              dbfs(dg.sq_out, n), dg.peak_out, muted ? "closed" : "OPEN", audio_pipeline_echo_delay_ms(pipe_), (double)audio_pipeline_echo_erle_db(pipe_),
              dg.cond_max, dg.enc_max, dg.work_max);
     memset(&dg, 0, sizeof dg);
@@ -70,6 +79,7 @@ static void audio_task(void *arg)
     int sidetone = want_sidetone;
     uint32_t bitrate = want_bitrate;
     bool aec = want_aec;
+    uint32_t gate_gen = want_gate_gen;
     audio_pipeline_set_mic_muted(pipe_, true);
 
     memset(out, 0, stereo_bytes);
@@ -93,6 +103,10 @@ static void audio_task(void *arg)
         if (sidetone != want_sidetone) { sidetone = want_sidetone; audio_pipeline_set_sidetone_db(pipe_, sidetone); }
         if (bitrate != want_bitrate) { bitrate = want_bitrate; audio_pipeline_set_bitrate(pipe_, (int)bitrate); }
         if (aec != want_aec) { aec = want_aec; audio_pipeline_set_echo_cancel(pipe_, aec); }
+        if (gate_gen != want_gate_gen) {
+            gate_gen = want_gate_gen;
+            audio_pipeline_set_gate(pipe_, want_gate, want_gate_level, want_gate_attack, want_gate_hold, want_gate_release);
+        }
 
         int64_t t_cond = esp_timer_get_time();
         audio_pipeline_condition(pipe_, mic);
@@ -101,6 +115,7 @@ static void audio_task(void *arg)
         int64_t t_enc = esp_timer_get_time();
         bool got = audio_pipeline_capture(pipe_, mic, &pkt);
         if (got && audio_pipeline_ducking(pipe_)) dg.ducked++;
+        if (got && audio_pipeline_gate_open(pipe_)) dg.gate_open++;
         if (esp_timer_get_time() - t_enc > dg.enc_max) dg.enc_max = esp_timer_get_time() - t_enc;
         if (got) {
             if (xRingbufferSend(contracts->tx_ring, &pkt, sizeof pkt, 0) != pdTRUE) ESP_LOGD(TAG, "tx ring full");
@@ -137,6 +152,8 @@ esp_err_t audio_start(const contracts_t *c)
         .sample_rate = AUDIO_SAMPLE_RATE, .frame_samples = AUDIO_FRAME,
         .bitrate = (int)want_bitrate, .complexity = AUDIO_COMPLEXITY,
         .sidetone_db = want_sidetone, .volume = want_volume, .echo_cancel = want_aec,
+        .gate = want_gate, .gate_level_dbfs = want_gate_level, .gate_attack_ms = want_gate_attack,
+        .gate_hold_ms = want_gate_hold, .gate_release_ms = want_gate_release,
     };
     // Codec state and decode scratch internal; the three jitter FIFOs in PSRAM.
     pipe_ = audio_pipeline_create(&audio_codec_libopus, &cfg, alloc_internal, alloc_psram);

@@ -23,7 +23,7 @@ Shared by all six, as the bench station has them:
 | WiFi | `N-Trak` (password in `stations.csv`) |
 | Server | empty: the station finds the server on the network (docs/server.md, "Discovery"); no certificate pin |
 | Buttons | `Button 1`-`4` on `Lobby/Red`, `Lobby/Green`, `Lobby/Blue`, `Lobby/Purple`; colours red, green, blue, pink |
-| Audio | 32 kbps, Initial volume 75%, sidetone Medium (-12 dB), PTT mode Latching, echo canceller On |
+| Audio | 32 kbps, Initial volume 75%, sidetone Medium (-12 dB), PTT mode Latching, echo canceller On, mic gate Off |
 | System | NTP `pool.ntp.org` (DHCP's server first), time zone `EST5EDT,M3.2.0,M11.1.0`, syslog off |
 
 Rename a station by editing its `name` cell (it is the Mumble user name, so each must be

@@ -350,6 +350,7 @@ static void apply_audio_settings(const station_config_t *cfg)
 {
     audio_set_sidetone_db(cfg->sidetone_db);
     audio_set_echo_cancel(cfg->echo_cancel != 0);
+    audio_set_gate(cfg->gate != 0, cfg->gate_level_dbfs, cfg->gate_attack_ms, cfg->gate_hold_ms, cfg->gate_release_ms);
 }
 
 static void op_config_save(void *ctx, const station_config_t *cfg)

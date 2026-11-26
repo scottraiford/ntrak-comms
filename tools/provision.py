@@ -39,6 +39,11 @@ FIELDS = {
     "ptt_mode":    ("audio",   "ptt_mode",    "u8",     lambda v: {"latching": "0", "momentary": "1"}.get(v.lower(), n(0, 1)(v))),   # 0 latching, 1 momentary
     "sidetone_db": ("audio",   "sidetone_db", "i8",     n(-60, 0)),
     "echo_cancel": ("audio",   "aec",         "u8",     lambda v: {"off": "0", "on": "1"}.get(v.lower(), n(0, 1)(v))),   # 0 off, 1 on
+    "mic_gate":    ("audio",   "gate",        "u8",     lambda v: {"off": "0", "on": "1"}.get(v.lower(), n(0, 1)(v))),
+    "gate_level_dbfs": ("audio", "gate_lvl",  "i8",     n(-70, -20)),
+    "gate_attack_ms":  ("audio", "gate_att",  "u16",    n(1, 50)),
+    "gate_hold_ms":    ("audio", "gate_hold", "u16",    n(0, 2000)),
+    "gate_release_ms": ("audio", "gate_rel",  "u16",    n(10, 2000)),
     "ntp_server":  ("system",  "ntp",         "string", s(63)),
     "timezone":    ("system",  "tz",          "string", s(47)),   # POSIX TZ; quote it in the CSV, it holds commas
     "syslog_to":   ("system",  "syslog_to",   "u8",     lambda v: {"off": "0", "server": "1", "address": "2"}.get(v.lower(), n(0, 2)(v))),   # empty: address if syslog_host is set, else off

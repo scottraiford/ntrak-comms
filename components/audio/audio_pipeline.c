@@ -1,4 +1,5 @@
 #include "audio_pipeline.h"
+#include "audio_gate.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -34,6 +35,7 @@ struct audio_pipeline {
     int      far_hold_frames;       // frames left in that hold
     int32_t  duck_q8, duck_gain;    // the ducked gain (Q8) and the gain now, ramped
     bool     ducked;
+    audio_gate_t gate;
     int      fifo_samples, prefill_samples, max_decode, units_per_frame, samples_per_unit;
 };
 
@@ -73,6 +75,8 @@ audio_pipeline_t *audio_pipeline_create(const audio_codec_ops_t *codec, const au
     p->mix = alloc_fast((size_t)cfg->frame_samples * sizeof(int32_t));
     p->aec = aec_create(cfg->sample_rate, cfg->frame_samples, alloc_fast, alloc_slow);
     p->aec_on = cfg->echo_cancel;
+    audio_gate_config(&p->gate, cfg->sample_rate, cfg->gate, cfg->gate_level_dbfs, cfg->gate_attack_ms, cfg->gate_hold_ms, cfg->gate_release_ms);
+    audio_gate_reset(&p->gate);
     bool ok = p->enc && p->tmp && p->mix && p->duck_buf && p->aec;
     for (int i = 0; i < AP_MAX_TALKERS; i++) {
         p->t[i].dec = p->ops.dec_create(cfg->sample_rate, alloc_fast);
@@ -101,6 +105,7 @@ void audio_pipeline_destroy(audio_pipeline_t *p)
 void audio_pipeline_set_mic_muted(audio_pipeline_t *p, bool muted)
 {
     if (!muted) p->tail_sent = false;
+    if (!muted && p->muted) audio_gate_reset(&p->gate);       // each transmission starts with the gate closed
     p->muted = muted;
 }
 void audio_pipeline_set_volume(audio_pipeline_t *p, uint8_t volume) { p->vol_q8 = (volume > 100 ? 100 : volume) * 256 / 100; }
@@ -118,6 +123,13 @@ void audio_pipeline_set_echo_cancel(audio_pipeline_t *p, bool on)
     if (on && !p->aec_on) aec_reset(p->aec);
     p->aec_on = on;
 }
+
+void audio_pipeline_set_gate(audio_pipeline_t *p, bool on, int level_dbfs, int attack_ms, int hold_ms, int release_ms)
+{
+    audio_gate_config(&p->gate, p->cfg.sample_rate, on, level_dbfs, attack_ms, hold_ms, release_ms);
+}
+
+bool audio_pipeline_gate_open(const audio_pipeline_t *p) { return audio_gate_is_open(&p->gate); }
 
 int   audio_pipeline_echo_delay_ms(const audio_pipeline_t *p) { return p->aec_on ? aec_delay_ms(p->aec) : -1; }
 float audio_pipeline_echo_erle_db(const audio_pipeline_t *p)  { return p->aec_on ? aec_erle_db(p->aec) : 0; }
@@ -164,6 +176,7 @@ bool audio_pipeline_capture(audio_pipeline_t *p, const int16_t *mic, audio_packe
         else if (p->duck_gain > target) p->duck_gain--;
         p->duck_buf[i] = (int16_t)((mic[i] * p->duck_gain) >> 8);
     }
+    audio_gate_apply(&p->gate, mic, p->duck_buf, F);       // decided on the mic itself, before ducking
     int n = p->ops.enc_encode(p->enc, p->duck_buf, F, out->data, AUDIO_MAX_ENCODED_BYTES);
     if (n <= 0) return false;
     out->session = 0;

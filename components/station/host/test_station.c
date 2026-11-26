@@ -405,7 +405,7 @@ int main(void)
             station_config_t cfg = { 0 };
             char out[96];
             int idx = sc[i].per_button ? STATION_BUTTONS - 1 : 0;
-            if (sc[i].kind == STATION_KIND_NUMBER || sc[i].kind == STATION_KIND_DB || sc[i].kind == STATION_KIND_PALETTE || sc[i].kind == STATION_KIND_CHOICE) {
+            if (station_kind_numeric(sc[i].kind)) {
                 CHECK(station_config_set_field(&cfg, sc[i].field, idx, NULL, sc[i].max));
                 CHECK(station_config_get_field(&cfg, sc[i].field, idx, out, sizeof out) && atoi(out) == sc[i].max);
             } else {

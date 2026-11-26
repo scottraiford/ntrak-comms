@@ -20,7 +20,11 @@ typedef enum {
     STATION_KIND_PALETTE,    // index into station_palette
     STATION_KIND_DB,         // integer min..max in dB, offered station_db_presets
     STATION_KIND_CHOICE,     // an index 0..n_choices-1 into `choices`
+    STATION_KIND_SLIDER,     // integer min..max in `unit`, set with a slider
 } station_kind_t;
+
+// Kinds whose value is an integer (the rest are strings).
+bool station_kind_numeric(station_kind_t k);
 
 typedef struct {
     station_field_t field;
@@ -34,6 +38,7 @@ typedef struct {
     const char     *help;       // one line, or NULL
     const char *const *choices; // CHOICE: the options' names, in index order
     uint8_t         n_choices;
+    const char     *unit;       // SLIDER: shown after the value ("ms", "dBFS"); may be NULL
 } station_schema_t;
 
 typedef struct { const char *id; const char *title; } station_group_t;

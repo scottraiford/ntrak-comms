@@ -33,6 +33,8 @@ typedef struct {
     int     sidetone_db;            // -60 = off
     uint8_t volume;                 // 0..100
     bool    echo_cancel;
+    bool    gate;                   // the mic gate (audio_gate.h) and its settings
+    int     gate_level_dbfs, gate_attack_ms, gate_hold_ms, gate_release_ms;
 } audio_pipeline_cfg_t;
 
 typedef struct audio_pipeline audio_pipeline_t;
@@ -48,6 +50,10 @@ void audio_pipeline_set_volume(audio_pipeline_t *p, uint8_t volume);
 void audio_pipeline_set_sidetone_db(audio_pipeline_t *p, int db);
 void audio_pipeline_set_bitrate(audio_pipeline_t *p, int bitrate);      // applies at the next frame; no reconnect
 void audio_pipeline_set_echo_cancel(audio_pipeline_t *p, bool on);     // off and on again starts it afresh
+// The mic gate on what is encoded (audio_gate.h): sidetone is made before it, so the talker always
+// hears themself. A change applies at the next frame without closing an open gate.
+void audio_pipeline_set_gate(audio_pipeline_t *p, bool on, int level_dbfs, int attack_ms, int hold_ms, int release_ms);
+bool audio_pipeline_gate_open(const audio_pipeline_t *p);
 
 // Encodes one frame of mic PCM. Returns true if `out` holds a packet to
 // send. Muting produces one final packet with `last` set, then nothing.

@@ -32,6 +32,14 @@ int main(void)
     feed(0, 0, 0, 0, 0, 260); CHECK(!out.pressed);
     CHECK(presses == 2);
 
+    // A drag's release reports where the finger was last, not (0,0): a slider takes the
+    // release point as its value, and (0,0) would drop it to its minimum.
+    gesture_init(&g); presses = 0;
+    feed(1, 60, 167, 0, 0, 0); feed(1, 60, 167, 0, 0, 90);
+    feed(1, 130, 168, 0, 0, 120); feed(1, 200, 167, 0, 0, 150);
+    feed(0, 0, 0, 0, 0, 180); CHECK(!out.pressed && out.x == 200 && out.y == 167);
+    CHECK(feed(0, 0, 0, 0, 0, 210) == GESTURE_NONE && out.x == 200);   // and stays there while up
+
     // Two-finger swipe right: detected on lift, LVGL never sees a press.
     gesture_init(&g); presses = 0;
     CHECK(feed(2, 100, 100, 100, 140, 0) == GESTURE_NONE);

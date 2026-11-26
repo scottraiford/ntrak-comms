@@ -1,9 +1,9 @@
 # Hard real-time: 20 ms I2S deadline, pinned to core 1. Must not depend on
 # `mumble` or `ui` - it reaches the network only through the ring buffers.
-# audio_pipeline.c, audio_aec.c and codec_libopus.c are platform-free and
+# audio_pipeline.c, audio_aec.c, audio_gate.c and codec_libopus.c are platform-free and
 # host-tested, the codec against the same vendored libopus (components/opus).
 idf_component_register(
-    SRCS "audio.c" "audio_pipeline.c" "audio_aec.c" "codec_libopus.c"
+    SRCS "audio.c" "audio_pipeline.c" "audio_aec.c" "audio_gate.c" "codec_libopus.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "."
     REQUIRES contracts bsp

@@ -38,6 +38,10 @@ void station_nvs_defaults(station_config_t *cfg)
     snprintf(cfg->timezone, sizeof cfg->timezone, "EST5EDT,M3.2.0,M11.1.0");
     cfg->syslog_port = 514;
     cfg->led_brightness = 100;
+    cfg->gate_level_dbfs = STATION_GATE_LEVEL_DEFAULT;
+    cfg->gate_attack_ms = STATION_GATE_ATTACK_DEFAULT;
+    cfg->gate_hold_ms = STATION_GATE_HOLD_DEFAULT;
+    cfg->gate_release_ms = STATION_GATE_RELEASE_DEFAULT;
     for (int i = 0; i < STATION_BUTTONS; i++) {
         snprintf(cfg->buttons[i].label, sizeof cfg->buttons[i].label, "Button %d", i + 1);
         cfg->buttons[i].color = (uint8_t)(i * 2);
@@ -80,6 +84,11 @@ esp_err_t station_nvs_load(station_config_t *cfg)
         nvs_get_u8(h, "init_vol", &cfg->initial_volume);
         nvs_get_u8(h, "ptt_mode", &cfg->ptt_mode);
         nvs_get_u8(h, "aec", &cfg->echo_cancel);
+        nvs_get_u8(h, "gate", &cfg->gate);
+        nvs_get_i8(h, "gate_lvl", &cfg->gate_level_dbfs);
+        nvs_get_u16(h, "gate_att", &cfg->gate_attack_ms);
+        nvs_get_u16(h, "gate_hold", &cfg->gate_hold_ms);
+        nvs_get_u16(h, "gate_rel", &cfg->gate_release_ms);
         nvs_close(h);
     }
     if (nvs_open("system", NVS_READONLY, &h) == ESP_OK) {
@@ -126,6 +135,11 @@ esp_err_t station_nvs_save(const station_config_t *cfg)
     nvs_set_u8(h, "init_vol", cfg->initial_volume);
     nvs_set_u8(h, "ptt_mode", cfg->ptt_mode);
     nvs_set_u8(h, "aec", cfg->echo_cancel);
+    nvs_set_u8(h, "gate", cfg->gate);
+    nvs_set_i8(h, "gate_lvl", cfg->gate_level_dbfs);
+    nvs_set_u16(h, "gate_att", cfg->gate_attack_ms);
+    nvs_set_u16(h, "gate_hold", cfg->gate_hold_ms);
+    nvs_set_u16(h, "gate_rel", cfg->gate_release_ms);
     nvs_erase_key(h, "volume");                 // the old live-volume key; Initial volume replaces it
     nvs_set_i8(h, "sidetone_db", cfg->sidetone_db);
     nvs_commit(h); nvs_close(h);

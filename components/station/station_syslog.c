@@ -142,7 +142,7 @@ size_t station_syslog_config(char *out, size_t cap, const station_config_t *old,
             if (sc[i].per_button) snprintf(key, sizeof key, "b%d_%s", b + 1, sc[i].key); else snprintf(key, sizeof key, "%s", sc[i].key);
             if (sc[i].kind == STATION_KIND_PASSWORD) n = station_syslog_kv(msg, sizeof msg, n, key, "***");
             else if (sc[i].kind == STATION_KIND_CHOICE && atoi(c) >= 0 && atoi(c) < sc[i].n_choices) n = station_syslog_kv(msg, sizeof msg, n, key, sc[i].choices[atoi(c)]);
-            else if (sc[i].kind == STATION_KIND_NUMBER || sc[i].kind == STATION_KIND_DB || sc[i].kind == STATION_KIND_PALETTE || sc[i].kind == STATION_KIND_CHOICE)
+            else if (station_kind_numeric(sc[i].kind))
                 n = station_syslog_kvn(msg, sizeof msg, n, key, atol(c));
             else n = station_syslog_kv(msg, sizeof msg, n, key, c);
         }

@@ -35,7 +35,9 @@ gesture_t gesture_feed(gesture_state_t *g, const touch_point_t *pts, int n,
 {
     gesture_t result = GESTURE_NONE;
     out->pressed = false;
-    out->x = out->y = 0;
+    // Released, the pointer stays where it was: LVGL reads the point of a release (a slider
+    // takes it as its final value), so a release at (0,0) would drag it to its minimum.
+    out->x = g->lx; out->y = g->ly;
 
     if (n >= 2) {
         int cx = (pts[0].x + pts[1].x) / 2, cy = (pts[0].y + pts[1].y) / 2;
@@ -79,6 +81,7 @@ gesture_t gesture_feed(gesture_state_t *g, const touch_point_t *pts, int n,
         if (n == 0) g->phase = IDLE;
         break;
     }
+    if (out->pressed) { g->lx = out->x; g->ly = out->y; }
     return result;
 }
 

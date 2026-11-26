@@ -15,6 +15,12 @@ enum { STATION_SYSLOG_OFF = 0, STATION_SYSLOG_SERVER = 1, STATION_SYSLOG_ADDRESS
 #define STATION_SYSLOG_SERVER_PORT 514   // the server listens for stations' syslog only there
 
 #define STATION_VOLUME_BOOT 75      // the Initial volume setting's default
+// The mic gate's defaults: off; opens at -40 dBFS (bench: a quiet mic -51, speech -13 to -17),
+// 2 ms attack, 300 ms hold, 150 ms release.
+#define STATION_GATE_LEVEL_DEFAULT   (-40)
+#define STATION_GATE_ATTACK_DEFAULT  2
+#define STATION_GATE_HOLD_DEFAULT    300
+#define STATION_GATE_RELEASE_DEFAULT 150
 #define STATION_STR_MAX  65   // the longest field (cert_fp, 64 hex) plus its terminator
 #define STATION_SCAN_MAX 12
 #define STATION_CHANNELS_MAX 16
@@ -60,6 +66,9 @@ typedef struct {
     char     syslog_host[64];        // the destination for STATION_SYSLOG_ADDRESS; empty = no logging
     uint16_t syslog_port;
     uint8_t  led_brightness;         // the Module Audio's lights while transmitting, 0..100 %; 0 = off
+    uint8_t  gate;                   // the mic gate on what is transmitted: 0 off, 1 on
+    int8_t   gate_level_dbfs;        // it opens at this RMS level, -70..-20 dBFS
+    uint16_t gate_attack_ms, gate_hold_ms, gate_release_ms;
 } station_config_t;
 
 typedef enum {
@@ -68,6 +77,7 @@ typedef enum {
     STATION_FIELD_BUTTON_LABEL, STATION_FIELD_BUTTON_CHANNEL, STATION_FIELD_BUTTON_COLOR,
     STATION_FIELD_BITRATE, STATION_FIELD_INITIAL_VOLUME, STATION_FIELD_SIDETONE, STATION_FIELD_PTT_MODE, STATION_FIELD_ECHO_CANCEL,
     STATION_FIELD_NTP_SERVER, STATION_FIELD_TIMEZONE, STATION_FIELD_SYSLOG_TO, STATION_FIELD_SYSLOG_HOST, STATION_FIELD_SYSLOG_PORT, STATION_FIELD_LED_BRIGHTNESS,
+    STATION_FIELD_GATE, STATION_FIELD_GATE_LEVEL, STATION_FIELD_GATE_ATTACK, STATION_FIELD_GATE_HOLD, STATION_FIELD_GATE_RELEASE,
     STATION_FIELD_COUNT,             // one past the last field; the schema covers 0..COUNT-1
 } station_field_t;
 

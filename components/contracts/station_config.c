@@ -28,6 +28,11 @@ bool station_config_set_field(station_config_t *c, int field, int index, const c
     case STATION_FIELD_SYSLOG_HOST:    put(c->syslog_host, sizeof c->syslog_host, str); return true;
     case STATION_FIELD_SYSLOG_PORT:    c->syslog_port = (uint16_t)arg; return true;
     case STATION_FIELD_LED_BRIGHTNESS: c->led_brightness = (uint8_t)(arg < 0 ? 0 : arg > 100 ? 100 : arg); return true;
+    case STATION_FIELD_GATE:           c->gate = arg != 0; return true;
+    case STATION_FIELD_GATE_LEVEL:     c->gate_level_dbfs = (int8_t)(arg < -70 ? -70 : arg > -20 ? -20 : arg); return true;
+    case STATION_FIELD_GATE_ATTACK:    c->gate_attack_ms = (uint16_t)(arg < 1 ? 1 : arg > 50 ? 50 : arg); return true;
+    case STATION_FIELD_GATE_HOLD:      c->gate_hold_ms = (uint16_t)(arg < 0 ? 0 : arg > 2000 ? 2000 : arg); return true;
+    case STATION_FIELD_GATE_RELEASE:   c->gate_release_ms = (uint16_t)(arg < 10 ? 10 : arg > 2000 ? 2000 : arg); return true;
     case STATION_FIELD_COUNT:          break;
     }
     return false;
@@ -57,6 +62,11 @@ bool station_config_get_field(const station_config_t *c, int field, int index, c
     case STATION_FIELD_SYSLOG_HOST:    snprintf(out, cap, "%s", c->syslog_host); return true;
     case STATION_FIELD_SYSLOG_PORT:    snprintf(out, cap, "%u", c->syslog_port); return true;
     case STATION_FIELD_LED_BRIGHTNESS: snprintf(out, cap, "%u", c->led_brightness); return true;
+    case STATION_FIELD_GATE:           snprintf(out, cap, "%u", c->gate); return true;
+    case STATION_FIELD_GATE_LEVEL:     snprintf(out, cap, "%d", c->gate_level_dbfs); return true;
+    case STATION_FIELD_GATE_ATTACK:    snprintf(out, cap, "%u", c->gate_attack_ms); return true;
+    case STATION_FIELD_GATE_HOLD:      snprintf(out, cap, "%u", c->gate_hold_ms); return true;
+    case STATION_FIELD_GATE_RELEASE:   snprintf(out, cap, "%u", c->gate_release_ms); return true;
     case STATION_FIELD_COUNT:          break;
     }
     if (cap) out[0] = 0;

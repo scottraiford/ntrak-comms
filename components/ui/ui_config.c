@@ -14,7 +14,7 @@
 #include <time.h>
 
 enum { PANE_ROOT, PANE_WIFI, PANE_WIFI_SCAN, PANE_CHANNELS, PANE_CHANNEL, PANE_PALETTE,
-       PANE_GROUP, PANE_KEYBOARD, PANE_SIDETONE, PANE_CHANNEL_LIST, PANE_CHOICE, PANE_SERVER };   // PANE_GROUP: index = station_groups() index
+       PANE_GROUP, PANE_KEYBOARD, PANE_SIDETONE, PANE_CHANNEL_LIST, PANE_CHOICE, PANE_SERVER, PANE_SLIDER };   // PANE_GROUP: index = station_groups() index
 
 // Sidetone presets (contracts/station_schema.c): your own voice in the earpiece; -60 dB is off.
 static const char *sidetone_name(int db)
@@ -36,6 +36,7 @@ static int depth;
 static station_config_t edit;
 
 static lv_obj_t *scr, *topbar, *title_lbl, *back_btn, *save_btn, *body, *info, *list, *ta, *kb;
+static int32_t slider_val;          // the slider pane's value until Save puts it in `edit`
 
 // ---------------------------------------------------------------- fields
 
@@ -62,8 +63,7 @@ static const char *field_name(int f)
 static bool field_numeric(int f)
 {
     const station_schema_t *e = station_schema_find((station_field_t)f);
-    return e && (e->kind == STATION_KIND_NUMBER || e->kind == STATION_KIND_DB || e->kind == STATION_KIND_PALETTE ||
-                 e->kind == STATION_KIND_CHOICE);
+    return e && station_kind_numeric(e->kind);
 }
 
 static void field_get(const station_config_t *c, int f, int i, char *out, size_t cap)
@@ -168,6 +168,11 @@ static void on_save(lv_event_t *e)
     frame_t *fr = top();
     if (fr->pane == PANE_KEYBOARD) {
         field_set(&edit, fr->field, fr->index, lv_textarea_get_text(ta));
+        pop();
+        return;
+    }
+    if (fr->pane == PANE_SLIDER) {                       // staged like a typed value: the group's Save commits it
+        station_config_set_field(&edit, fr->field, fr->index, NULL, slider_val);
         pop();
         return;
     }
@@ -345,6 +350,13 @@ static void field_cb(lv_event_t *e)
     case STATION_KIND_PALETTE: push(PANE_PALETTE, i, 0); break;
     case STATION_KIND_DB:      push(PANE_SIDETONE, 0, 0); break;
     case STATION_KIND_CHOICE:  push(PANE_CHOICE, i, field); break;
+    case STATION_KIND_SLIDER: {
+        char v[16];
+        field_get(&edit, field, i, v, sizeof v);
+        slider_val = atoi(v);
+        push(PANE_SLIDER, i, field);
+        break;
+    }
     default:                   push(PANE_KEYBOARD, i, field); break;
     }
 }
@@ -365,6 +377,32 @@ static void channel_list_cb(lv_event_t *e)
 enum { SERVER_SCAN = -1, SERVER_CUSTOM = -2, SERVER_AUTO = -3 };
 static void render_info(void);
 static void render_list(void);
+
+// The slider pane: the value in the information area, a slider, and - / + for exact steps of
+// a hundredth of the range (at least 1). Save puts the value in `edit`; Back leaves it.
+static lv_obj_t *slider_obj;
+static int slider_step(const station_schema_t *sc) { int s = (int)(sc->max - sc->min) / 100; return s < 1 ? 1 : s; }
+static void slider_set(int32_t v)
+{
+    const station_schema_t *sc = station_schema_find((station_field_t)top()->field);
+    if (!sc) return;
+    slider_val = v < sc->min ? sc->min : v > sc->max ? sc->max : v;
+    render_info();
+}
+static void slider_cb(lv_event_t *e) { slider_set(lv_slider_get_value(lv_event_get_target_obj(e))); }
+static void step_cb(lv_event_t *e)
+{
+    const station_schema_t *sc = station_schema_find((station_field_t)top()->field);
+    if (!sc) return;
+    slider_set(slider_val + (int)(intptr_t)lv_event_get_user_data(e) * slider_step(sc));
+    if (slider_obj) lv_slider_set_value(slider_obj, slider_val, LV_ANIM_OFF);
+}
+static const char *with_unit(const station_schema_t *sc, int32_t v)
+{
+    static char buf[24];
+    snprintf(buf, sizeof buf, "%ld%s%s", (long)v, sc && sc->unit ? " " : "", sc && sc->unit ? sc->unit : "");
+    return buf;
+}
 static void server_cb(lv_event_t *e)
 {
     int id = (int)(intptr_t)lv_event_get_user_data(e);
@@ -494,6 +532,17 @@ static void render_info(void)
         if (s->reason[0] && s->wifi_connected) { snprintf(buf, sizeof buf, "%s - %s", ui_state_text(s->state), s->reason); info_line("Status: %s", buf); }
         else info_line("Status: %s", ui_state_text(s->state));
         break;
+    case PANE_SLIDER: {
+        const station_schema_t *sc = station_schema_find((station_field_t)fr->field);
+        if (!sc) break;
+        snprintf(buf, sizeof buf, "%s: %s", sc->label, with_unit(sc, slider_val));
+        lv_obj_t *l = info_line("%s", buf);
+        lv_obj_set_style_text_font(l, ui_font_body, 0);
+        if (sc->help) info_line("%s", sc->help);
+        snprintf(buf, sizeof buf, "%ld to %s", (long)sc->min, with_unit(sc, sc->max));
+        info_line("Range: %s", buf);
+        break;
+    }
     case PANE_SIDETONE:
         info_line("Sidetone: %s", sidetone_name(edit.sidetone_db));
         info_line("%s", "Your own voice in the earpiece.");
@@ -514,6 +563,15 @@ static void render_info(void)
             info_line("Firmware: %s", s->version);
             break;
         }
+        if (fr->index < (int)ng && !strcmp(g[fr->index].id, "gate")) {
+            info_line("Mic gate: %s", edit.gate ? "on" : "off");
+            snprintf(buf, sizeof buf, "%d dBFS, closing 3 dB under", edit.gate_level_dbfs);
+            info_line("Opens at %s", buf);
+            snprintf(buf, sizeof buf, "attack %u ms, hold %u, release %u", edit.gate_attack_ms, edit.gate_hold_ms, edit.gate_release_ms);
+            info_line("Timing: %s", buf);
+            info_line("%s", "Your own voice in the earpiece is not gated.");
+            break;
+        }
         if (fr->index >= (int)ng || strcmp(g[fr->index].id, "audio")) { info_line("%s", g[fr->index < (int)ng ? fr->index : 0].title); info_line("Firmware: %s", s->version); break; }
         info_line("Server: %s", server_text());
         info_line("Name: %s", edit.name[0] ? edit.name : "-");
@@ -529,6 +587,7 @@ static void render_info(void)
 
 static void render_list(void)
 {
+    slider_obj = NULL;                                   // the list is rebuilt: the old one is gone
     const station_snapshot_t *s = ui_snapshot();
     frame_t *fr = top();
     char v[STATION_STR_MAX];
@@ -606,6 +665,11 @@ static void render_list(void)
                 edit.syslog_to != STATION_SYSLOG_ADDRESS) continue;     // only an Address needs them
             if (sc[k].kind == STATION_KIND_DB) { item_kv(sc[k].label, sidetone_name(edit.sidetone_db), field_cb, sc[k].field); continue; }
             if (sc[k].kind == STATION_KIND_CHOICE) { item_kv(sc[k].label, choice_name(sc[k].field, 0), field_cb, sc[k].field); continue; }
+            if (sc[k].kind == STATION_KIND_SLIDER) {
+                field_get(&edit, sc[k].field, 0, v, sizeof v);
+                item_kv(sc[k].label, with_unit(&sc[k], atoi(v)), field_cb, sc[k].field);
+                continue;
+            }
             if (sc[k].field == STATION_FIELD_HOST) { item_kv(sc[k].label, server_text(), field_cb, sc[k].field); continue; }
             field_get(&edit, sc[k].field, 0, v, sizeof v);
             item_kv(sc[k].label, v, field_cb, sc[k].field);
@@ -646,6 +710,39 @@ static void render_list(void)
         item("Custom address", server_cb, SERVER_CUSTOM);
         item("Find automatically", server_cb, SERVER_AUTO);
         break;
+    case PANE_SLIDER: {
+        const station_schema_t *sc = station_schema_find((station_field_t)fr->field);
+        if (!sc) break;
+        lv_obj_t *wrap = ui_plain(list);
+        lv_obj_set_size(wrap, LV_PCT(100), LV_SIZE_CONTENT);
+        lv_obj_set_flex_flow(wrap, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_flex_align(wrap, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_hor(wrap, 22, 0);
+        lv_obj_set_style_pad_top(wrap, 14, 0);
+        lv_obj_set_style_pad_row(wrap, 12, 0);
+        slider_obj = lv_slider_create(wrap);
+        lv_obj_set_size(slider_obj, LV_PCT(100), 10);
+        lv_slider_set_range(slider_obj, sc->min, sc->max);
+        lv_slider_set_value(slider_obj, slider_val, LV_ANIM_OFF);
+        lv_obj_set_style_bg_color(slider_obj, lv_color_hex(UI_COLOR_ROW_PRESSED), LV_PART_MAIN);   // the track: visible on the list
+        lv_obj_set_style_bg_opa(slider_obj, LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_set_style_bg_color(slider_obj, lv_color_hex(UI_COLOR_LIGHT), LV_PART_INDICATOR);
+        lv_obj_set_style_bg_color(slider_obj, lv_color_hex(UI_COLOR_LIGHT), LV_PART_KNOB);
+        lv_obj_set_style_pad_all(slider_obj, 7, LV_PART_KNOB);
+        lv_obj_set_ext_click_area(slider_obj, 14);          // a thin bar under a finger
+        lv_obj_add_event_cb(slider_obj, slider_cb, LV_EVENT_VALUE_CHANGED, NULL);
+        lv_obj_t *row = ui_plain(wrap);
+        lv_obj_set_size(row, LV_PCT(100), 34);
+        lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        static const struct { const char *t; int dir; } steps[] = { { "-", -1 }, { "+", 1 } };
+        for (int k = 0; k < 2; k++) {
+            lv_obj_t *b = ui_button(row, steps[k].t, lv_color_hex(UI_COLOR_LIGHT), lv_color_black());
+            lv_obj_set_size(b, 84, 32);
+            lv_obj_add_event_cb(b, step_cb, LV_EVENT_CLICKED, (void *)(intptr_t)steps[k].dir);
+        }
+        break;
+    }
     case PANE_SIDETONE:
         for (int k = 0; k < STATION_DB_PRESETS; k++) {
             char text[32];
@@ -701,7 +798,8 @@ static const char *pane_title(const frame_t *fr)
     }
     case PANE_KEYBOARD: return field_name(fr->field);
     case PANE_SIDETONE: return "Sidetone";
-    case PANE_CHOICE: { const station_schema_t *sc = station_schema_find((station_field_t)fr->field); return sc ? sc->label : ""; }
+    case PANE_CHOICE:
+    case PANE_SLIDER: { const station_schema_t *sc = station_schema_find((station_field_t)fr->field); return sc ? sc->label : ""; }
     case PANE_CHANNEL_LIST: return "Channel";
     case PANE_SERVER: return "Server";
     }
@@ -713,7 +811,8 @@ static void render(void)
     frame_t *fr = top();
     lv_label_set_text(title_lbl, pane_title(fr));
     bool keyboard = fr->pane == PANE_KEYBOARD;
-    bool saveable = keyboard || fr->pane == PANE_WIFI || fr->pane == PANE_CHANNEL || fr->pane == PANE_GROUP || fr->pane == PANE_SERVER;
+    bool saveable = keyboard || fr->pane == PANE_WIFI || fr->pane == PANE_CHANNEL || fr->pane == PANE_GROUP || fr->pane == PANE_SERVER ||
+                    fr->pane == PANE_SLIDER;
     if (saveable) lv_obj_set_hidden(save_btn, false); else lv_obj_set_hidden(save_btn, true);
     if (keyboard) {
         lv_obj_set_hidden(info, true);
@@ -830,6 +929,7 @@ void ui_config_update(const station_evt_t *ev)
 void ui_config_debug_goto(int pane, int index)
 {
     int field = 0;
-    if (pane == PANE_KEYBOARD || pane == PANE_CHOICE) field = index, index = 0;
+    if (pane == PANE_KEYBOARD || pane == PANE_CHOICE || pane == PANE_SLIDER) field = index, index = 0;
+    if (pane == PANE_SLIDER) { char v[16]; field_get(&edit, field, 0, v, sizeof v); slider_val = atoi(v); }
     push(pane, index, field);
 }

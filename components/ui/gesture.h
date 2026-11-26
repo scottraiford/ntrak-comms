@@ -14,6 +14,7 @@ typedef struct {
     int      phase;                  // internal
     uint32_t t0;
     int16_t  px, py;                 // pending single contact
+    int16_t  lx, ly;                 // the last point LVGL was given while pressed
     int      x0, y0, x1, y1;         // two-finger centroid, start and latest
     int      spread0, spread1;
 } gesture_state_t;

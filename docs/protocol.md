@@ -161,6 +161,7 @@ the benchmark did not have to contend with.
 | Decode, one station's stream / one desktop client's 48 kHz stream | 3.4 / 4.5 ms | 2.2 / 3.0 ms |
 | Mixing, copies, rings, I2S | ~0.5 ms | ~0.3 ms |
 | Echo canceller, while the far end is heard ("Echo") | ~2 ms | ~1.3 ms |
+| Mic gate, while transmitting | <0.05 ms | <0.03 ms |
 
 The first configuration overran the frame whenever the station transmitted, at the S3's
 default 160 MHz. Three changes fixed it: **240 MHz** (`sdkconfig.defaults`), **no in-band FEC**

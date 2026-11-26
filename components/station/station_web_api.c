@@ -6,10 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static bool kind_is_number(station_kind_t k)
-{
-    return k == STATION_KIND_NUMBER || k == STATION_KIND_DB || k == STATION_KIND_PALETTE || k == STATION_KIND_CHOICE;
-}
+static bool kind_is_number(station_kind_t k) { return station_kind_numeric(k); }
 
 static const char *kind_name(station_kind_t k)
 {
@@ -18,7 +15,7 @@ static const char *kind_name(station_kind_t k)
     case STATION_KIND_NUMBER: return "number";   case STATION_KIND_SSID: return "ssid";
     case STATION_KIND_CHANNEL: return "channel"; case STATION_KIND_PALETTE: return "palette";
     case STATION_KIND_DB: return "db";
-    case STATION_KIND_CHOICE: return "choice";
+    case STATION_KIND_CHOICE: return "choice";   case STATION_KIND_SLIDER: return "slider";
     }
     return "text";
 }
@@ -55,6 +52,7 @@ char *station_web_schema_json(void)
             cJSON_AddNumberToObject(fo, "max", sc[i].max);
             cJSON_AddNumberToObject(fo, "maxLen", sc[i].max_len);
             if (sc[i].help) cJSON_AddStringToObject(fo, "help", sc[i].help);
+            if (sc[i].unit) cJSON_AddStringToObject(fo, "unit", sc[i].unit);
             if (sc[i].n_choices) {
                 cJSON *ch = cJSON_AddArrayToObject(fo, "choices");
                 for (int k = 0; k < sc[i].n_choices; k++) cJSON_AddItemToArray(ch, cJSON_CreateString(sc[i].choices[k]));

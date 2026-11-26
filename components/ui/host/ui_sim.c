@@ -215,6 +215,8 @@ static void fs_init(bool configured)
     fs.snap.volume = c->initial_volume;
     snprintf(c->ntp_server, sizeof c->ntp_server, "pool.ntp.org"); snprintf(c->timezone, sizeof c->timezone, "EST5EDT,M3.2.0,M11.1.0");
     snprintf(c->syslog_host, sizeof c->syslog_host, "192.168.8.1"); c->syslog_port = 514; c->syslog_to = STATION_SYSLOG_ADDRESS;
+    c->gate_level_dbfs = STATION_GATE_LEVEL_DEFAULT; c->gate_attack_ms = STATION_GATE_ATTACK_DEFAULT;
+    c->gate_hold_ms = STATION_GATE_HOLD_DEFAULT; c->gate_release_ms = STATION_GATE_RELEASE_DEFAULT;
     const char *labels[] = { "Dispatch", "Yard", "Mainline East", "Helpers" };
     const char *chans[] = { "Lobby", "Red", "Blue", "Nonexistent" };
     for (int i = 0; i < STATION_BUTTONS; i++) {
@@ -350,7 +352,7 @@ static void s_audio(void)        { ui_debug_close_config(); ui_open_config(); ui
 static void s_sidetone(void)     { ui_config_debug_goto(8, 0); shot("config-sidetone"); }
 static void s_pttmode(void)      { ui_debug_close_config(); ui_open_config(); ui_config_debug_goto(6, 2); ui_config_debug_goto(10, STATION_FIELD_PTT_MODE); shot("config-ptt-mode"); }
 static void s_server_addr(void)  { ui_debug_close_config(); ui_open_config(); ui_config_debug_goto(6, 2); ui_config_debug_goto(11, 0); shot("config-server-address"); }
-static void s_system(void)       { ui_debug_close_config(); ui_open_config(); ui_config_debug_goto(6, 3); shot("config-system"); }
+static void s_system(void)       { ui_debug_close_config(); ui_open_config(); ui_config_debug_goto(6, 4); shot("config-system"); }
 static void s_configure(void)    { snprintf(fs.staged.wifi_ssid, 33, "NTRAK-Layout"); station_cmd_t c = { .kind = STATION_CMD_SAVE_CONFIG }; fs_send(NULL, &c); ui_debug_close_config(); shot("splash-connecting"); }
 static void s_ptt_idle(void)     { shot("ptt-idle"); }
 static void s_press1(void)       { station_cmd_t c = { .kind = STATION_CMD_BUTTON_DOWN, .index = 1 }; fs_send(NULL, &c); }
@@ -400,10 +402,22 @@ static void s_back_done(void)    { shot("config-after-back"); }
 // Syslog to the server: the choice, picked with a real tap, then the System pane without the
 // address fields and naming where the lines go.
 static void s_syslog_choice(void) { ui_debug_close_config(); snprintf(fs.snap.server_addr, sizeof fs.snap.server_addr, "192.168.1.1");
-                                    ui_open_config(); ui_config_debug_goto(6, 3); ui_config_debug_goto(10, STATION_FIELD_SYSLOG_TO); shot("config-syslog-to"); }
+                                    ui_open_config(); ui_config_debug_goto(6, 4); ui_config_debug_goto(10, STATION_FIELD_SYSLOG_TO); shot("config-syslog-to"); }
 static void s_syslog_down(void)   { sdl_mouse(SDL_MOUSEMOTION, 120, 216); sdl_mouse(SDL_MOUSEBUTTONDOWN, 120, 216); }
 static void s_syslog_up(void)     { sdl_mouse(SDL_MOUSEBUTTONUP, 120, 216); }
 static void s_syslog_shot(void)   { shot("config-system-syslog-server"); }
+// The mic gate: its group (the fifth on the root list), a slider pane, a step and a drag on the slider.
+static void s_gate(void)        { ui_debug_close_config(); ui_open_config(); ui_config_debug_goto(6, 3); shot("config-gate"); }
+static void s_gate_hold(void)   { ui_config_debug_goto(12, STATION_FIELD_GATE_HOLD); shot("config-gate-hold"); }
+static void s_gate_plus(void)   { sdl_mouse(SDL_MOUSEMOTION, 270, 214); sdl_mouse(SDL_MOUSEBUTTONDOWN, 270, 214); }
+static void s_gate_plus_up(void){ sdl_mouse(SDL_MOUSEBUTTONUP, 270, 214); }
+static void s_gate_drag0(void)  { sdl_mouse(SDL_MOUSEMOTION, 60, 167); sdl_mouse(SDL_MOUSEBUTTONDOWN, 60, 167); }
+static void s_gate_drag1(void)  { sdl_mouse(SDL_MOUSEMOTION, 200, 167); }
+static void s_gate_drag2(void)  { sdl_mouse(SDL_MOUSEBUTTONUP, 200, 167); }
+static void s_gate_moved(void)  { shot("config-gate-hold-moved"); }
+static void s_gate_saved(void)  { sdl_mouse(SDL_MOUSEMOTION, 288, 18); sdl_mouse(SDL_MOUSEBUTTONDOWN, 288, 18); }
+static void s_gate_saved_up(void) { sdl_mouse(SDL_MOUSEBUTTONUP, 288, 18); }
+static void s_gate_after(void)  { shot("config-gate-staged"); }
 static void s_done(void)
 {
     note_lv_heap();
@@ -425,7 +439,9 @@ static const step_t tour[] = {
     { 18300, s_choose }, { 18400, s_choose_open }, { 18500, s_pick_down }, { 18560, s_row_pressed }, { 18600, s_pick_up }, { 18700, s_picked },
     { 18800, s_rescan }, { 19300, s_rescanned }, { 19400, s_save_down }, { 19460, s_save_pressed }, { 19500, s_save_up }, { 19650, s_saved },
     { 19800, s_syslog_choice }, { 19900, s_syslog_down }, { 20000, s_syslog_up }, { 20150, s_syslog_shot },
-    { 20200, s_back_down }, { 20280, s_back_pressed }, { 20320, s_back_up }, { 20450, s_back_done }, { 20600, s_done },
+    { 20200, s_back_down }, { 20280, s_back_pressed }, { 20320, s_back_up }, { 20450, s_back_done },
+    { 20600, s_gate }, { 20700, s_gate_hold }, { 20800, s_gate_plus }, { 20900, s_gate_plus_up }, { 21000, s_gate_drag0 }, { 21100, s_gate_drag1 },
+    { 21200, s_gate_drag2 }, { 21300, s_gate_moved }, { 21400, s_gate_saved }, { 21500, s_gate_saved_up }, { 21650, s_gate_after }, { 21800, s_done },
 };
 
 // ---------------------------------------------------------------- main

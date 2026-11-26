@@ -83,6 +83,11 @@ function field(f, i) {
     w = `<select name="${id}">${o.join('')}</select>`;
   } else if (f.kind === 'choice') {
     w = `<select name="${id}">` + f.choices.map((c, k) => `<option value="${k}" ${k === v ? 'selected' : ''}>${esc(c)}</option>`).join('') + '</select>';
+  } else if (f.kind === 'slider') {
+    const u = f.unit ? ' ' + esc(f.unit) : '';
+    w = `<div class="row" style="align-items:center"><div><input type="range" name="${id}" min="${f.min}" max="${f.max}" value="${v}" ` +
+        `oninput="this.parentNode.nextElementSibling.textContent=this.value+'${u}'" style="padding:0"></div>` +
+        `<output style="min-width:6.5em;text-align:right">${v}${u}</output></div>`;
   } else if (f.kind === 'number') {
     w = `<input type="number" name="${id}" min="${f.min}" max="${f.max}" value="${v}">`;
   } else if (f.kind === 'ssid') {
@@ -141,7 +146,7 @@ function collect() {
         return on ? +on.dataset.v : 0;
       }
       const el = document.querySelector(`#f [name="${id}"]`);
-      return f.kind === 'number' || f.kind === 'db' || f.kind === 'choice' ? +el.value : el.value;
+      return f.kind === 'number' || f.kind === 'slider' || f.kind === 'db' || f.kind === 'choice' ? +el.value : el.value;
     };
     o[f.key] = f.perButton ? Array.from({ length: S.buttons }, (_, i) => get(i)) : get(0);
   }

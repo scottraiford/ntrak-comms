@@ -89,6 +89,14 @@ static uint32_t key_ring[32];
 static _Atomic unsigned key_w, key_r;
 static void key_push(uint32_t k) { if (key_w - key_r < 32) key_ring[key_w++ % 32] = k; }
 
+// The mic gate's five settings, re-read by the audio callback when the generation moves.
+static _Atomic int a_gate, a_gate_level = STATION_GATE_LEVEL_DEFAULT, a_gate_attack = STATION_GATE_ATTACK_DEFAULT,
+                   a_gate_hold = STATION_GATE_HOLD_DEFAULT, a_gate_release = STATION_GATE_RELEASE_DEFAULT, a_gate_gen;
+static void gate_from(const station_config_t *c)
+{
+    a_gate = c->gate; a_gate_level = c->gate_level_dbfs; a_gate_attack = c->gate_attack_ms;
+    a_gate_hold = c->gate_hold_ms; a_gate_release = c->gate_release_ms; a_gate_gen++;
+}
 static _Atomic int a_mic_muted = 1, a_volume = STATION_VOLUME_BOOT, a_sidetone = -12, a_bitrate = 32000, a_aec = 1, a_swipe, a_wifi_pending, a_scan_pending;
 
 // ---------------------------------------------------------------- paths
@@ -129,7 +137,7 @@ static bool resource(const char *name, char *out, size_t cap)
 static const char *CSV_HEADER =
     "station,name,wifi_ssid,wifi_psk,host,port,cert_fp,"
     "b1_label,b1_channel,b1_color,b2_label,b2_channel,b2_color,"
-    "b3_label,b3_channel,b3_color,b4_label,b4_channel,b4_color,bitrate,initial_volume,sidetone_db,ptt_mode,echo_cancel,"
+    "b3_label,b3_channel,b3_color,b4_label,b4_channel,b4_color,bitrate,initial_volume,sidetone_db,ptt_mode,echo_cancel,mic_gate,gate_level_dbfs,gate_attack_ms,gate_hold_ms,gate_release_ms,"
     "ntp_server,timezone,syslog_to,syslog_host,syslog_port,led_brightness";
 
 // Splits a CSV line in place; a field in double quotes may hold commas (the time zone does).
@@ -169,6 +177,8 @@ static bool column_field(const char *col, int *field, int *index)
         { "name", STATION_FIELD_NAME }, { "wifi_ssid", STATION_FIELD_WIFI_SSID }, { "wifi_psk", STATION_FIELD_WIFI_PSK },
         { "host", STATION_FIELD_HOST }, { "port", STATION_FIELD_PORT }, { "cert_fp", STATION_FIELD_CERT_FP },
         { "bitrate", STATION_FIELD_BITRATE }, { "initial_volume", STATION_FIELD_INITIAL_VOLUME }, { "sidetone_db", STATION_FIELD_SIDETONE }, { "ptt_mode", STATION_FIELD_PTT_MODE }, { "echo_cancel", STATION_FIELD_ECHO_CANCEL },
+        { "mic_gate", STATION_FIELD_GATE }, { "gate_level_dbfs", STATION_FIELD_GATE_LEVEL }, { "gate_attack_ms", STATION_FIELD_GATE_ATTACK },
+        { "gate_hold_ms", STATION_FIELD_GATE_HOLD }, { "gate_release_ms", STATION_FIELD_GATE_RELEASE },
         { "ntp_server", STATION_FIELD_NTP_SERVER }, { "timezone", STATION_FIELD_TIMEZONE }, { "syslog_to", STATION_FIELD_SYSLOG_TO },
         { "syslog_host", STATION_FIELD_SYSLOG_HOST }, { "syslog_port", STATION_FIELD_SYSLOG_PORT }, { "led_brightness", STATION_FIELD_LED_BRIGHTNESS },
     };
@@ -195,6 +205,7 @@ static void cfg_row(const station_config_t *c, const char *station, char *out, s
     static const char *cols[] = { "name", "wifi_ssid", "wifi_psk", "host", "port", "cert_fp",
         "b1_label", "b1_channel", "b1_color", "b2_label", "b2_channel", "b2_color",
         "b3_label", "b3_channel", "b3_color", "b4_label", "b4_channel", "b4_color", "bitrate", "initial_volume", "sidetone_db", "ptt_mode", "echo_cancel",
+        "mic_gate", "gate_level_dbfs", "gate_attack_ms", "gate_hold_ms", "gate_release_ms",
         "ntp_server", "timezone", "syslog_to", "syslog_host", "syslog_port", "led_brightness" };
     size_t n = (size_t)snprintf(out, cap, "%s", station);
     for (size_t k = 0; k < sizeof cols / sizeof cols[0] && n < cap; k++) {
@@ -253,6 +264,8 @@ static void cfg_defaults(station_config_t *c)
     memset(c, 0, sizeof *c);
     snprintf(c->name, sizeof c->name, "mac-station");
     c->port = 64738; c->bitrate = 32000; c->sidetone_db = -12; c->initial_volume = STATION_VOLUME_BOOT; c->led_brightness = 100; c->echo_cancel = 1;
+    c->gate_level_dbfs = STATION_GATE_LEVEL_DEFAULT; c->gate_attack_ms = STATION_GATE_ATTACK_DEFAULT;
+    c->gate_hold_ms = STATION_GATE_HOLD_DEFAULT; c->gate_release_ms = STATION_GATE_RELEASE_DEFAULT;
     for (int i = 0; i < STATION_BUTTONS; i++) { snprintf(c->buttons[i].label, 16, "Button %d", i + 1); c->buttons[i].color = (uint8_t)(i * 2); }
 }
 
@@ -344,6 +357,7 @@ static void op_save(void *c, const station_config_t *cfg)
     csv_save(csv_path, station_id, cfg);
     a_sidetone = cfg->sidetone_db;
     a_aec = cfg->echo_cancel;
+    gate_from(cfg);
     char line[512]; station_syslog_ctx_t sc = syslog_ctx();
     pthread_mutex_lock(&snap_m);
     size_t n = station_syslog_config(line, sizeof line, &prev_cfg, cfg, &snap_shared, &sc);
@@ -416,7 +430,7 @@ static void play_cb(void *ud, Uint8 *stream, int len)
 {
     (void)ud;
     static int16_t mic[F];
-    static int muted = -1, volume = -1, sidetone = -1000, bitrate = -1, aec = -1;
+    static int muted = -1, volume = -1, sidetone = -1000, bitrate = -1, aec = -1, gate_gen = -1;
     if (len != F * 2) { memset(stream, 0, (size_t)len); return; }
     if (!mq_pop(&cap_ring, mic)) memset(mic, 0, sizeof mic);
     int m = a_mic_muted, v = a_volume, s = a_sidetone, br = a_bitrate, ec = a_aec;
@@ -425,6 +439,7 @@ static void play_cb(void *ud, Uint8 *stream, int len)
     if (s != sidetone) { sidetone = s; audio_pipeline_set_sidetone_db(pipe_, sidetone); }
     if (br != bitrate) { bitrate = br; audio_pipeline_set_bitrate(pipe_, bitrate); }
     if (ec != aec) { aec = ec; audio_pipeline_set_echo_cancel(pipe_, aec != 0); }
+    if (gate_gen != a_gate_gen) { gate_gen = a_gate_gen; audio_pipeline_set_gate(pipe_, a_gate != 0, a_gate_level, a_gate_attack, a_gate_hold, a_gate_release); }
     uint32_t t = now_ms();
     audio_packet_t pkt;
     audio_pipeline_condition(pipe_, mic);
@@ -527,7 +542,7 @@ int main(int argc, char **argv)
     if (server) snprintf(cfg.host, sizeof cfg.host, "%s", server);
     snprintf(cfg.wifi_ssid, sizeof cfg.wifi_ssid, "mac");     // the Mac has a network; the core proceeds to the server
     find_local_ip();
-    a_sidetone = cfg.sidetone_db; a_bitrate = (int)cfg.bitrate; a_aec = cfg.echo_cancel;
+    a_sidetone = cfg.sidetone_db; a_bitrate = (int)cfg.bitrate; a_aec = cfg.echo_cancel; gate_from(&cfg);
 
     static uint8_t logo[SPLASH_LOGO_BYTES];
     char logo_path[1100];
