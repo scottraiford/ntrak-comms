@@ -17,7 +17,7 @@ has been on the bench yet.** What exists:
   the 2x grow animation, and a configuration tree (WiFi scan, channels from the server's own
   list, audio and server settings, remote configuration) reached by a two-finger swipe - and the
   same settings on a web page served by the station, generated from one shared schema.
-- Signed over-the-air updates with rollback (below), per-station provisioning as an NVS image,
+- Over-the-air updates with rollback (below), per-station provisioning as an NVS image,
   SNTP (DHCP's server, then a configured one) for the clock on the configuration screen, syslog
   of every connection, join, PTT and configuration event as `key="value"` lines over UDP, and the
   whole station as a macOS app for demos and testing.
@@ -30,7 +30,6 @@ has been on the bench yet.** What exists:
 ```sh
 make setup      # prints the ESP-IDF install steps (does not run them)
 make doctor     # checks toolchain, ESP-IDF, serial port
-make ota-key    # once: the image signing key (gitignored - back it up)
 make build
 ```
 
@@ -77,13 +76,12 @@ a scan), the four buttons, server and audio - plus a firmware upload and the sta
 Saves are written at once; WiFi changes and everything else apply when you press **Restart into
 normal operation** (or `Disable remote configuration` on the touch screen).
 
-Images are signed: run `make ota-key` once and keep the key (it is gitignored). Upload
-`build/ntrak-comms.bin` from the page, or run
+Upload `build/ntrak-comms.bin` from the page, or run
 
 ```bash
 make ota HOST=<ip>
 ```
 
-The station verifies the signature, restarts into the new image, and rolls back to the previous
+The station checks the image, restarts into it, and rolls back to the previous
 one if the new build cannot reach the server within five minutes.
 

@@ -119,7 +119,7 @@ static void handle(int fd)
     }
     else if (post && !strcmp(path, "/ota")) {
         char msg[120];
-        snprintf(msg, sizeof msg, "Received %zu bytes. The Mac app does not update itself; rebuild it with make mac-app.", clen);
+        snprintf(msg, sizeof msg, "Received %zu bytes. The Mac app does not install station firmware; it is updated as an app.", clen);
         respond_text(fd, "200 OK", msg);
     }
     else respond_text(fd, "404 Not Found", "no such path");

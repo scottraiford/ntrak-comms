@@ -66,8 +66,8 @@ function status() {
   $('#status').innerHTML = `<span>Firmware ${esc(T.version)}</span>` +
     `<span>${T.memInternal / 1024 | 0} KB internal + ${(T.memPsram / 1048576).toFixed(1)} MB PSRAM free</span>` +
     `<span>Headset ${T.headset ? 'connected' : 'not detected'}</span>`;
-  $('#fw').textContent = `Running ${T.version} (built ${T.built}) from ${T.partition}. Upload a signed build/ntrak-comms.bin: ` +
-    `the station restarts into it, and rolls back if the new build cannot reach the server within five minutes.`;
+  $('#fw').textContent = `Running version ${T.version}, built ${T.built}. Upload a firmware image for this station: ` +
+    `the station restarts into it, and goes back to this version if the new one cannot reach the server within five minutes.`;
 }
 
 function field(f, i) {

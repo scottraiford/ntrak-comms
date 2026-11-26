@@ -45,9 +45,9 @@ unique on the server); everything else can be changed per row the same way.
    hears you. Tap again to stop.
 
 After the first USB flash, updates go over WiFi: `Configuration > Enable remote configuration`,
-then upload `build/ntrak-comms.bin` on the station's page or `make ota HOST=<ip>`. Back up
-`ota_signing_key.pem` before flashing the first unit - every station only accepts images signed
-with it.
+then upload `build/ntrak-comms.bin` on the station's page or `make ota HOST=<ip>`. Images are
+not signed. A station still running an older, signed build rejects unsigned uploads: flash it
+over USB once.
 
 ## Worth deciding before the layout opens
 

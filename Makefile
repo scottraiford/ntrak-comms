@@ -19,7 +19,7 @@ export IDF_CCACHE_ENABLE := 1
 IDF := source "$(IDF_EXPORT)" >/dev/null &&
 
 .DEFAULT_GOAL := help
-.PHONY: help setup doctor check-idf check-port check-key build flash erase monitor log menuconfig size clean fullclean provision flash-config ota-key ota
+.PHONY: help setup doctor check-idf check-port build flash erase monitor log menuconfig size clean fullclean provision flash-config ota
 
 help:
 	@echo "ntrak-comms — M5Stack CoreS3 / CoreS3 SE (ESP32-S3)"
@@ -38,7 +38,6 @@ help:
 	@echo "  make provision STATION=n   build-host/nvs-n.bin from stations.csv (CSV=... to override)"
 	@echo "  make flash-config STATION=n  rebuild that image from the CSV and write it to the nvs partition"
 	@echo ""
-	@echo "  make ota-key     create $(OTA_KEY), the image signing key (once; back it up; gitignored)"
 	@echo "  make ota HOST=ip push build/ntrak-comms.bin to a station in remote-configuration mode"
 	@echo ""
 	@echo "  make host-test   build and run the mumble unit tests on this Mac"
@@ -84,13 +83,7 @@ check-port: check-idf
 	  echo "Or name it explicitly:  make $(MAKECMDGOALS) PORT=/dev/cu.usbmodemXXXX"; \
 	  exit 1; }
 
-OTA_KEY ?= ota_signing_key.pem
-
-# Images are signed (sdkconfig.defaults, OTA); the build needs the key.
-check-key:
-	@test -f "$(OTA_KEY)" || { echo "$(OTA_KEY) missing: images are signed for OTA. Run: make ota-key  (then back the key up: a station only accepts updates signed with the key that signed the firmware it runs)"; exit 1; }
-
-build: check-idf check-key
+build: check-idf
 	@$(IDF) idf.py build
 
 flash: check-port
@@ -134,12 +127,7 @@ flash-config: check-port
 	@$(IDF) python -m esptool --chip esp32s3 -p "$(PORT)" write_flash 0x9000 "$(HOST_BUILD)/nvs-$(STATION).bin"
 
 # ---- OTA (docs/architecture.md, "OTA") ----
-ota-key: check-idf
-	@test ! -f "$(OTA_KEY)" || { echo "$(OTA_KEY) exists; not overwriting it"; exit 1; }
-	@$(IDF) python -m espsecure generate_signing_key --version 2 --scheme rsa3072 "$(OTA_KEY)"
-	@echo "wrote $(OTA_KEY) - back it up. It is gitignored and every station's updates depend on it."
-
-# Pushes the signed image to a station's page. The station must be in remote-
+# Pushes the image to a station's page. The station must be in remote-
 # configuration mode (Configuration > Enable remote configuration); it restarts into the new image.
 ota: check-idf
 	@test -n "$(HOST)" || { echo "usage: make ota HOST=<station ip>   (the station shows it in remote-configuration mode)"; exit 1; }

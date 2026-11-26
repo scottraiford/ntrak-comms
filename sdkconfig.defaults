@@ -51,15 +51,9 @@ CONFIG_LV_CONF_SKIP=n
 
 # OTA (docs/architecture.md, "OTA"). Rollback: a new image boots once as
 # PENDING_VERIFY and the station confirms it on its first ServerSync, else the
-# next restart boots the previous image. Signed images without Secure Boot: the
-# running app verifies an update's RSA-3072 signature block against the key that
-# signed itself, so the key that signs the first USB flash is the key for life
-# (or until the next USB flash). `make ota-key` makes it; it is gitignored.
+# next restart boots the previous image. Images are not signed: the upload page
+# exists only after someone at the station enables remote configuration.
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
-CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT=y
-CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME=y
-CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT=y
-CONFIG_SECURE_BOOT_SIGNING_KEY="ota_signing_key.pem"
 
 # SNTP (docs/architecture.md, "Time and logging"): the server DHCP offers (option
 # 42) first, the configured one as fallback; the clock slews after the first set.
