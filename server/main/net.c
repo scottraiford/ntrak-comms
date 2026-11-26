@@ -7,12 +7,14 @@
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "esp_netif.h"
+#include "esp_timer.h"
 #include "esp_wifi.h"
 #include "mdns.h"
 
 static const char *TAG = "net";
 
 static volatile bool up, ap_on, have_network;
+static volatile int64_t ap_force_until_us;            // the button: open even with WiFi up
 static char ip[16], ap_ssid[33];
 static esp_netif_t *ap_netif;
 
@@ -58,7 +60,8 @@ static void ap_open(void)
     esp_wifi_set_mode(WIFI_MODE_APSTA);
     esp_wifi_set_config(WIFI_IF_AP, &ac);
     ap_on = true;
-    ESP_LOGW(TAG, "%s: opened %s, the page is at http://192.168.4.1/", have_network ? "no address yet" : "no network configured", ap_ssid);
+    ESP_LOGW(TAG, "%s: opened %s, the page is at http://192.168.4.1/",
+             up ? "the button" : have_network ? "no address yet" : "no network configured", ap_ssid);
 }
 
 static void ap_close(void)
@@ -69,11 +72,15 @@ static void ap_close(void)
     ESP_LOGI(TAG, "joined the network: closed %s", ap_ssid);
 }
 
+void net_ap_force(uint32_t seconds) { ap_force_until_us = esp_timer_get_time() + (int64_t)seconds * 1000000; }
+
 void net_tick(uint32_t uptime_ms)
 {
-    if (up) { ap_close(); return; }
-    if (!have_network || uptime_ms > NET_AP_AFTER_MS) ap_open();
-    if (ap_on && have_network && uptime_ms / 1000 % 30 == 0) esp_wifi_connect();
+    bool forced = esp_timer_get_time() < ap_force_until_us;
+    if (forced || (!up && (!have_network || uptime_ms > NET_AP_AFTER_MS))) ap_open();
+    else if (up) ap_close();
+    // With the setup network open the station side retries slowly (see on_wifi), forced or not.
+    if (ap_on && have_network && !up && uptime_ms / 1000 % 30 == 0) esp_wifi_connect();
 }
 
 esp_err_t net_start(const char *ssid, const char *psk)

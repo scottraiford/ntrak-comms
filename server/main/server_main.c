@@ -4,6 +4,7 @@
 // control and voice tasks.
 
 #include "board.h"
+#include "button.h"
 #include "config_nvs.h"
 #include "control.h"
 #include "logsink.h"
@@ -79,6 +80,7 @@ void app_main(void)
     memcpy(sc.cert_sha256, id.sha256, sizeof sc.cert_sha256);     // discovery replies carry it
     if (control_start(&id, &sc) != ESP_OK) { ESP_LOGE(TAG, "the server did not start"); return; }
     net_advertise(conf.root, CONTROL_PORT);
+    button_start();                                 // after WiFi: a short press blinks the address
     heap_line("server up");
 
     // A status line every 10 s until WiFi is up, then every minute: `make server-log`

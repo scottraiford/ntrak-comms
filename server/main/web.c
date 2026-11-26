@@ -231,6 +231,7 @@ static cJSON *state_json(void)
     cJSON_AddStringToObject(root, "clock", logsink_clock(clock, sizeof clock) ? clock : "");
     cJSON_AddNumberToObject(root, "maxUsers", running.max_users);
     cJSON_AddBoolToObject(root, "restartNeeded", restart_needed());
+    cJSON_AddNumberToObject(root, "otaOpen", web_ota_seconds_left());
     cJSON *sc = cJSON_AddArrayToObject(root, "scan");
     for (int i = 0; i < scan_n; i++) {
         cJSON *o = cJSON_CreateObject();
@@ -363,17 +364,31 @@ static esp_err_t post_restart(httpd_req_t *req)
 
 // ---------------------------------------------------------------- firmware
 
+// Firmware upload is open only for WEB_OTA_OPEN_S after someone holds the
+// server's button (button.c): physical presence, instead of signed images, is
+// what keeps a stranger on the network from replacing the firmware.
+static volatile int64_t ota_open_until_us;
+
+void web_ota_open(void) { ota_open_until_us = esp_timer_get_time() + (int64_t)WEB_OTA_OPEN_S * 1000000; }
+
+int web_ota_seconds_left(void)
+{
+    int64_t left = ota_open_until_us - esp_timer_get_time();
+    return left > 0 ? (int)((left + 999999) / 1000000) : 0;
+}
+
 static esp_err_t post_image(httpd_req_t *req)
 {
+    if (!web_ota_seconds_left())
+        return reply_text(req, "403 Forbidden", "Firmware upload is closed. Hold the button on the server for 3 seconds "
+                                                "(its light flashes), then upload within 10 minutes.");
     const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
-    if (!part) return reply_text(req, "500 Internal Server Error", "No inactive OTA partition.");
+    if (!part) return reply_text(req, "500 Internal Server Error", "This server has nowhere to put new firmware.");
     char msg[200];
-    if (req->content_len == 0 || req->content_len > part->size) {
-        snprintf(msg, sizeof msg, "Rejected: %u bytes does not fit the %u-byte slot %s.", (unsigned)req->content_len, (unsigned)part->size, part->label);
-        return reply_text(req, "400 Bad Request", msg);
-    }
+    if (req->content_len == 0 || req->content_len > part->size)
+        return reply_text(req, "400 Bad Request", "Rejected: that file is too large to be this server's firmware.");
     uint8_t *buf = malloc(OTA_CHUNK);
-    if (!buf) return reply_text(req, "500 Internal Server Error", "No memory for the receive buffer.");
+    if (!buf) return reply_text(req, "500 Internal Server Error", "The server is short of memory; try again in a moment.");
 
     ESP_LOGW(TAG, "receiving %u bytes into %s (voice may stutter while flash is written)", (unsigned)req->content_len, part->label);
     esp_ota_handle_t h = 0;
@@ -386,13 +401,14 @@ static esp_err_t post_image(httpd_req_t *req)
         err = esp_ota_write(h, buf, (size_t)n);
         left -= (size_t)n;
     }
-    if (err == ESP_OK) err = esp_ota_end(h);            // header, checksum, SHA-256 and the signature block
+    if (err == ESP_OK) err = esp_ota_end(h);            // header, chip, checksum and SHA-256
     else if (h) esp_ota_abort(h);
     if (err == ESP_OK) err = esp_ota_set_boot_partition(part);
     free(buf);
     if (err != ESP_OK) {
-        const char *why = err == ESP_ERR_OTA_VALIDATE_FAILED ? "the image failed validation (not signed with this server's key, or corrupt)" : esp_err_to_name(err);
-        ESP_LOGE(TAG, "update failed: %s", why);
+        const char *why = err == ESP_ERR_OTA_VALIDATE_FAILED ? "it is not firmware for this server, or the file is damaged"
+                                                             : "the upload did not complete";
+        ESP_LOGE(TAG, "update failed: %s (%s)", why, esp_err_to_name(err));
         { char m[200]; size_t k = srv_syslog_kv(m, sizeof m, 0, "event", "rejected"); srv_syslog_kv(m, sizeof m, k, "reason", why);
           logsink_line(SRV_LOG_WARNING, "ota", m); }
         snprintf(msg, sizeof msg, "Rejected: %s. The running firmware is unchanged.", why);
@@ -400,7 +416,9 @@ static esp_err_t post_image(httpd_req_t *req)
     }
     esp_app_desc_t d;
     const char *ver = esp_ota_get_partition_description(part, &d) == ESP_OK ? d.version : "?";
-    snprintf(msg, sizeof msg, "Wrote %s to %s. Restarting into it; if it cannot join WiFi within 5 minutes it rolls back.", ver, part->label);
+    ota_open_until_us = 0;                              // one upload per press
+    snprintf(msg, sizeof msg, "Firmware %s received. The server restarts into it now; if it cannot join WiFi within "
+             "5 minutes it goes back to the version it was running.", ver);
     ESP_LOGW(TAG, "%s", msg);
     { char m[160]; size_t k = srv_syslog_kv(m, sizeof m, 0, "event", "written"); srv_syslog_kv(m, sizeof m, k, "version", ver);
       logsink_line(SRV_LOG_NOTICE, "ota", m); }

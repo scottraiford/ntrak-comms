@@ -14,16 +14,13 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 CONFIG_FREERTOS_HZ=1000
 
-# OTA, as on the stations: rollback, and images signed with RSA-3072 that the
-# running app verifies before accepting an update. The server has its own key
-# (`make server-ota-key`, gitignored): back it up, a server only accepts
-# updates signed with the key that signed the firmware it runs. The bootloader
-# cannot be updated over the air, so these are right from the first USB flash.
+# OTA with rollback. Images are not signed: an upload is accepted only in the ten
+# minutes after someone holds the server's button (server/main/button.c), so
+# physical presence, not a key, keeps a stranger on the network from replacing
+# the firmware. The bootloader cannot be updated over the air, so rollback is
+# right from the first USB flash.
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
-CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT=y
-CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME=y
-CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT=y
-CONFIG_SECURE_BOOT_SIGNING_KEY="server_signing_key.pem"
+# CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT is not set
 
 # TLS (docs/server.md, "Memory"). Dynamic buffers: a connection holds its 16 KB
 # receive and 4 KB send buffers only while a record is in flight, so an idle

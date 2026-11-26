@@ -88,18 +88,30 @@ async function load() {
   setInterval(logPoll, 2000);
 }
 
+// Upload opens for ten minutes when someone holds the button on the server.
+function fwCard() {
+  const open = T.otaOpen > 0;
+  $('#fw').textContent = `Running firmware ${T.version} (built ${T.built}). ` + (open
+    ? `Upload is open for another ${Math.ceil(T.otaOpen / 60)} min: choose the new firmware file and press Upload. ` +
+      `The server restarts into it (everyone reconnects for a moment) and goes back to this version if the new one cannot ` +
+      `join WiFi within five minutes. Voice may stutter while it is written.`
+    : `To install new firmware, hold the button on the server for 3 seconds - its light flashes - and upload within ` +
+      `ten minutes. (A short press blinks the last number of the server's address; a 10-second hold opens its ` +
+      `setup network.)`);
+  $('#up').disabled = !open;
+}
+
 function status() {
   $('#who').textContent = (T.name || 'Server') + (T.ip ? ' at http://' + T.ip + '/' : '') +
     (T.ap ? ' — setup network ' + T.apSsid + ' is open' : '');
   $('#fp').textContent = T.fingerprint;
-  $('#fw').textContent = `Running ${T.version} (built ${T.built}) from ${T.partition}. Upload a firmware image for this server, signed with its key: ` +
-    `the server restarts into it (everyone reconnects), and rolls back if the new build cannot join WiFi within five minutes. ` +
-    `Voice may stutter while it is written.`;
+  fwCard();
   $('#restartCard').hidden = !(C._restartNeeded || T.restartNeeded);
 }
 
 // Every channel with who is in it, refreshed every two seconds.
 async function live() {
+  try { const S2 = await (await fetch('/api/state')).json(); if (S2.otaOpen !== T.otaOpen) { T = S2; fwCard(); } } catch (e) {}
   let L;
   try { L = await (await fetch('/api/status')).json(); } catch (e) { return; }
   $('#status').innerHTML = (L.clock ? `<span>${esc(L.clock)}</span>` : '') + `<span>Firmware ${esc(T.version)}</span><span>Up ${dur(L.uptime)}</span>` +

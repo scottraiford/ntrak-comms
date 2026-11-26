@@ -18,6 +18,9 @@ const char *net_ip(void);          // "" until DHCP has answered
 bool net_ap_active(void);
 const char *net_ap_ssid(void);
 void net_tick(uint32_t uptime_ms); // once a second: opens or closes the setup network
+// Open the setup network for `seconds` even with WiFi up (the button's very long hold).
+#define NET_AP_FORCE_S (15 * 60)
+void net_ap_force(uint32_t seconds);
 
 // mDNS: NET_HOSTNAME.local, the Mumble service (_mumble._tcp, which desktop Mumble
 // lists under LAN servers) named `name`, and the page (_http._tcp).

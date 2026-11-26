@@ -37,8 +37,8 @@ holds the choice. The user LED is GPIO15.
   take effect on restart.
 - **Addressing.** DHCP, and discovery (below): stations need no address configured.
 - **Administration.** The web server is always on, port 80, no password (the server is a
-  low-value device on a trusted network). Configuration, live status and signed OTA with
-  rollback, with the server's own signing key (`make server-ota-key`, gitignored: back it up).
+  low-value device on a trusted network). Configuration, live status, and OTA with rollback
+  opened by the button - physical presence instead of signed images (see "The LED and the button").
 - **WiFi power save is off.** Every voice packet crosses the air twice.
 
 ## Milestones
@@ -172,9 +172,9 @@ logins and the pings), twice the admission reserve.
   air" - every channel with who is in it, UDP or TCP, talking - refreshed every 2 s; the
   certificate fingerprint with a Copy button; the settings, rendered from `/api/schema`;
   firmware upload; restart. The WiFi password is never sent to the page; an empty field keeps it.
-- **Signed OTA with rollback.** `POST /ota` (the page's Upload, or `make server-ota HOST=`)
-  writes the inactive slot; `esp_ota_end` checks the RSA-3072 signature against the server's
-  key. A new image is confirmed after a minute with WiFi; one that never joins WiFi restarts
+- **OTA with rollback.** `POST /ota` (the page's Upload, or `make server-ota HOST=`)
+  writes the inactive slot, while upload is open (the button, below); `esp_ota_end` checks the
+  image's header, chip and SHA-256. A new image is confirmed after a minute with WiFi; one that never joins WiFi restarts
   after five minutes and the bootloader returns to the old one. Measured: 1.18 MB in 44 s over
   WiFi; the certificate (in NVS) survives, so stations' pins do too.
 - **The setup network.** With no network configured, or none joined within two minutes, the
@@ -194,6 +194,33 @@ logins and the pings), twice the admission reserve.
   `rollback`, `restart`, `time`. Lines are formatted where the event happens - often inside the
   core's lock - and queued; a priority-1 task resolves the host (every ten minutes) and sends,
   so DNS never holds up voice. With no host configured nothing is formatted.
+
+## The LED and the button
+
+The XIAO's BOOT button (GPIO9, the C6's boot strap; read only once the firmware runs - held
+through a reset it puts the chip in download mode instead) has two uses (`button.c`):
+
+- **A short press** (under a second) blinks the **last number of the server's address** on the
+  LED, digit by digit: 228 is two blinks, a pause, two, a pause, eight; a 0 is one long blink.
+  The rest of the address is the network's. Without WiFi it blinks the setup network's 1
+  (192.168.4.1).
+- **Held for 3 s** and released, **firmware upload opens for ten minutes**: the page's Upload,
+  or `make server-ota HOST=`. Outside that window an upload is
+  refused with a message saying to hold the button; one upload closes it. Someone standing at
+  the server, rather than a signing key, is what stops a stranger on the network replacing the
+  firmware, so server images are not signed and there is no key to keep. While upload is open
+  the LED pulses twice every two seconds.
+- **Held for 10 s** and released, **the setup network opens for fifteen minutes** even with WiFi
+  working (upload does not open): join `ntrak-server-XXXX` and open `http://192.168.4.1/`, for
+  when nobody knows the server's address or its network has changed. The LED blinks slowly while
+  it is open.
+
+The button acts when released, by how long it was held; the LED flashes as each threshold passes
+(three at 3 s, ten at 10 s), so you know when to let go. Its blinks show even with the Status
+light setting Off: a person asked for them.
+
+The ESP32-C6 has no Hall effect sensor (the original ESP32 had one; the S2, S3, C3 and C6 do
+not), which is why the very long hold, not a magnet, opens the setup network.
 
 ## The log
 
@@ -248,7 +275,6 @@ unreachable" for every machine on the LAN - give it an ad-hoc signature
 ## Bringing it up
 
 ```
-make server-ota-key          # once; back up server/server_signing_key.pem
 cp server.example.csv server.csv   # fill in the WiFi network
 make server-build
 make server-flash            # hardware access
@@ -256,9 +282,10 @@ make server-flash-config     # hardware access: writes only the nvs partition
                              # LED dark afterwards? press RESET on the XIAO
 make server-log              # hardware access: 20 s of serial, no reset
 make server-load HOST=<ip>   # how many clients, and what each costs
-make server-ota HOST=<ip>    # hardware access: a new build over WiFi (or the page's Upload)
+make server-ota HOST=<ip>    # hardware access: a new build over WiFi, after holding the button 3 s
 ```
 
 Then open `http://<ip>/`: the server's address is on the page header, and in the router's
 client list as `ntrak-server`. Without WiFi settings, join `ntrak-server-XXXX` and open
-`http://192.168.4.1/` instead. Back up `server/server_signing_key.pem`.
+`http://192.168.4.1/` instead. A short press on the server's button blinks the last number of
+its address.

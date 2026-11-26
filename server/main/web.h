@@ -17,8 +17,15 @@
 //   GET  /api/heap        memory and connection counters (make server-load)
 //   GET  /api/log?after=N the event log: the server's lines and stations' syslog
 //   POST /api/restart     restart (applies saved changes)
-//   POST /ota             a signed image into the inactive slot, then restart
+//   POST /ota             a firmware image into the inactive slot, then restart - only
+//                         while upload is open (the button was held; web_ota_open)
 //
 // `running` is the configuration the server started with; saved changes are
 // compared with it to tell the page a restart is needed.
 esp_err_t web_start(const tls_identity_t *id, const server_config_t *running, uint16_t max_users_limit);
+
+// Firmware upload (POST /ota) is refused unless opened: button.c opens it for
+// WEB_OTA_OPEN_S when the button is held, and a successful upload closes it.
+#define WEB_OTA_OPEN_S 600
+void web_ota_open(void);
+int  web_ota_seconds_left(void);                 // 0 when closed

@@ -157,12 +157,11 @@ fullclean: clean
 
 SERVER_DIR := server
 SERVER_IDF := $(IDF) idf.py -C $(SERVER_DIR) -B $(SERVER_DIR)/build
-SERVER_KEY := $(SERVER_DIR)/server_signing_key.pem
 SERVER_CSV ?= server.csv
 N          ?= 40
 HOLD       ?= 30
 
-.PHONY: server-ota-key server-check-key server-build server-flash server-log server-monitor server-size \
+.PHONY: server-build server-flash server-log server-monitor server-size \
         server-clean server-provision server-flash-config server-load server-test server-ota
 
 # The variables are defined with the host builds below, so expand them at run time.
@@ -170,18 +169,10 @@ server-test:
 	@$(MAKE) --no-print-directory $(SERVER_TESTS)
 	@for t in $(SERVER_TESTS); do printf '%-26s ' "$$t"; $$t || exit 1; done
 
-server-ota-key: check-idf
-	@test ! -f "$(SERVER_KEY)" || { echo "$(SERVER_KEY) exists; not overwriting it"; exit 1; }
-	@$(IDF) python -m espsecure generate_signing_key --version 2 --scheme rsa3072 "$(SERVER_KEY)"
-	@echo "wrote $(SERVER_KEY) - back it up. It is gitignored and the server's updates depend on it."
-
-server-check-key:
-	@test -f "$(SERVER_KEY)" || { echo "$(SERVER_KEY) missing: images are signed for OTA. Run: make server-ota-key  (then back the key up)"; exit 1; }
-
-server-build: check-idf server-check-key
+server-build: check-idf
 	@$(SERVER_IDF) build
 
-server-flash: check-port server-check-key
+server-flash: check-port
 	@$(SERVER_IDF) -p "$(PORT)" flash
 
 # Attaches without resetting: opening a log must not drop the server's clients (and on
@@ -205,7 +196,8 @@ server-provision: check-idf
 	@test -f "$(SERVER_CSV)" || { echo "$(SERVER_CSV) not found - copy server.example.csv to server.csv and fill it in"; exit 1; }
 	@$(IDF) python tools/server_provision.py --csv "$(SERVER_CSV)"
 
-# Pushes the signed image to the server's page (always on); the server restarts into it.
+# Pushes the image to the server's page; the server restarts into it. Upload is open
+# only for ten minutes after someone holds the server's button.
 server-ota: check-idf
 	@test -n "$(HOST)" || { echo "usage: make server-ota HOST=<server ip>"; exit 1; }
 	@test -f $(SERVER_DIR)/build/ntrak-server.bin || { echo "run: make server-build"; exit 1; }
