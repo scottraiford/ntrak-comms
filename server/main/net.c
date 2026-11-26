@@ -9,28 +9,43 @@
 #include "esp_netif.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
+#include "board.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "logsink.h"
 #include "mdns.h"
+#include "server_core/srv_syslog.h"
 
 static const char *TAG = "net";
 
 static volatile bool up, ap_on, have_network;
 static volatile int64_t ap_force_until_us;            // the button: open even with WiFi up
-static char ip[16], ap_ssid[33];
+static char ip[16], ap_ssid[33], net_ssid[33];
 static esp_netif_t *ap_netif;
+static uint8_t ant_mode;
+static volatile bool need_survey, ant_external, surveyed;
+static int8_t survey_builtin = NET_RSSI_NONE, survey_external = NET_RSSI_NONE;
+static wifi_ap_record_t joined;
+static volatile bool joined_unlogged;
 
 static void on_wifi(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     (void)arg; (void)base;
     if (id == WIFI_EVENT_STA_START) {
-        if (have_network) esp_wifi_connect();
+        if (!have_network) return;
+        if (ant_mode == NET_ANT_AUTO) need_survey = true;       // net_tick surveys, then connects
+        else esp_wifi_connect();
     } else if (id == WIFI_EVENT_STA_DISCONNECTED) {
         wifi_event_sta_disconnected_t *d = data;
+        bool was_up = up;
         if (up) ESP_LOGW(TAG, "WiFi lost (reason %d), reconnecting", d ? d->reason : 0);
         up = false;
         ip[0] = 0;
+        // Lost after being joined, with the antenna on automatic: measure again first.
         // While the setup network is open, retrying at once would keep the radio
         // hopping channels and the setup network unusable: net_tick retries slowly.
-        if (have_network && !ap_on) esp_wifi_connect();
+        if (have_network && was_up && ant_mode == NET_ANT_AUTO) need_survey = true;
+        else if (have_network && !ap_on) esp_wifi_connect();
     } else if (id == WIFI_EVENT_AP_STACONNECTED) {
         ESP_LOGI(TAG, "a device joined %s", ap_ssid);
     }
@@ -42,9 +57,11 @@ static void on_ip(void *arg, esp_event_base_t base, int32_t id, void *data)
     ip_event_got_ip_t *e = data;
     snprintf(ip, sizeof ip, IPSTR, IP2STR(&e->ip_info.ip));
     up = true;
-    wifi_ap_record_t ap;
-    int rssi = esp_wifi_sta_get_ap_info(&ap) == ESP_OK ? ap.rssi : 0;
-    ESP_LOGI(TAG, "WiFi up: %s (RSSI %d dBm)", ip, rssi);
+    wifi_ap_record_t ap = { 0 };
+    esp_wifi_sta_get_ap_info(&ap);
+    ESP_LOGI(TAG, "WiFi up: %s, access point " MACSTR " on channel %u, %d dBm", ip, MAC2STR(ap.bssid), ap.primary, ap.rssi);
+    joined = ap;                                        // logged from net_tick: not from the event task
+    joined_unlogged = true;
 }
 
 static void ap_open(void)
@@ -72,10 +89,80 @@ static void ap_close(void)
     ESP_LOGI(TAG, "joined the network: closed %s", ap_ssid);
 }
 
+// The network's strongest signal on the antenna in use: a scan for its name alone.
+static int8_t strongest(void)
+{
+    wifi_scan_config_t sc = { .ssid = (uint8_t *)net_ssid, .show_hidden = true, .scan_type = WIFI_SCAN_TYPE_ACTIVE,
+                              .scan_time.active = { .min = 60, .max = 120 } };
+    if (esp_wifi_scan_start(&sc, true) != ESP_OK) return NET_RSSI_NONE;
+    uint16_t n = 0;
+    esp_wifi_scan_get_ap_num(&n);
+    wifi_ap_record_t *recs = calloc(n ? n : 1, sizeof *recs);
+    if (!recs) { esp_wifi_clear_ap_list(); return NET_RSSI_NONE; }
+    esp_wifi_scan_get_ap_records(&n, recs);
+    int best = NET_RSSI_NONE;
+    for (int i = 0; i < n; i++) if (!strcmp((const char *)recs[i].ssid, net_ssid) && recs[i].rssi > best) best = recs[i].rssi;
+    free(recs);
+    return (int8_t)best;
+}
+
+static void use_antenna(bool external)
+{
+    board_antenna(external);
+    ant_external = external;
+}
+
+// Both antennas, one scan each, nobody connected: the external one only if clearly stronger.
+static void survey(void)
+{
+    use_antenna(false);
+    vTaskDelay(pdMS_TO_TICKS(20));
+    int8_t a = strongest();
+    use_antenna(true);
+    vTaskDelay(pdMS_TO_TICKS(20));
+    int8_t b = strongest();
+    bool ext = b != NET_RSSI_NONE && b >= a + NET_ANT_MARGIN_DB;
+    use_antenna(ext);
+    survey_builtin = a;
+    survey_external = b;
+    surveyed = true;
+    ESP_LOGI(TAG, "antenna survey: built-in %d dBm, external %d dBm: using the %s", a, b, ext ? "external" : "built-in");
+    char m[120];
+    size_t k = srv_syslog_kv(m, sizeof m, 0, "event", "antenna");
+    k = srv_syslog_kv(m, sizeof m, k, "using", ext ? "external" : "built-in");
+    k = srv_syslog_kvn(m, sizeof m, k, "builtin_dbm", a);
+    srv_syslog_kvn(m, sizeof m, k, "external_dbm", b);
+    logsink_line(SRV_LOG_INFO, "wifi", m);
+}
+
+void net_antenna(net_antenna_t *out)
+{
+    wifi_ap_record_t ap;
+    *out = (net_antenna_t){ .mode = ant_mode, .external = ant_external, .surveyed = surveyed,
+                            .survey_builtin = survey_builtin, .survey_external = survey_external };
+    if (up && esp_wifi_sta_get_ap_info(&ap) == ESP_OK) out->rssi = ap.rssi;
+}
+
 void net_ap_force(uint32_t seconds) { ap_force_until_us = esp_timer_get_time() + (int64_t)seconds * 1000000; }
 
 void net_tick(uint32_t uptime_ms)
 {
+    if (joined_unlogged) {
+        joined_unlogged = false;
+        char b[18], m[120];
+        snprintf(b, sizeof b, MACSTR, MAC2STR(joined.bssid));
+        size_t k = srv_syslog_kv(m, sizeof m, 0, "event", "joined");
+        k = srv_syslog_kv(m, sizeof m, k, "ap", b);
+        k = srv_syslog_kvn(m, sizeof m, k, "channel", joined.primary);
+        k = srv_syslog_kvn(m, sizeof m, k, "dbm", joined.rssi);
+        srv_syslog_kv(m, sizeof m, k, "antenna", ant_external ? "external" : "built-in");
+        logsink_line(SRV_LOG_INFO, "wifi", m);
+    }
+    if (need_survey && have_network && !up) {
+        need_survey = false;
+        survey();                                       // ~3 s; nobody is connected
+        esp_wifi_connect();
+    }
     bool forced = esp_timer_get_time() < ap_force_until_us;
     if (forced || (!up && (!have_network || uptime_ms > NET_AP_AFTER_MS))) ap_open();
     else if (up) ap_close();
@@ -83,8 +170,11 @@ void net_tick(uint32_t uptime_ms)
     if (ap_on && have_network && !up && uptime_ms / 1000 % 30 == 0) esp_wifi_connect();
 }
 
-esp_err_t net_start(const char *ssid, const char *psk)
+esp_err_t net_start(const char *ssid, const char *psk, uint8_t antenna)
 {
+    ant_mode = antenna <= NET_ANT_EXTERNAL ? antenna : NET_ANT_AUTO;
+    use_antenna(ant_mode == NET_ANT_EXTERNAL);
+    snprintf(net_ssid, sizeof net_ssid, "%s", ssid ? ssid : "");
     uint8_t mac[6];
     esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP);
     snprintf(ap_ssid, sizeof ap_ssid, NET_HOSTNAME "-%02X%02X", mac[4], mac[5]);
@@ -104,6 +194,10 @@ esp_err_t net_start(const char *ssid, const char *psk)
         wifi_config_t wc = { 0 };
         snprintf((char *)wc.sta.ssid, sizeof wc.sta.ssid, "%s", ssid);
         snprintf((char *)wc.sta.password, sizeof wc.sta.password, "%s", psk ? psk : "");
+        // Join the strongest access point with this name, not the first one found: a
+        // mesh network has several, and the first can be the far one.
+        wc.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+        wc.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
         ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wc));
         ESP_LOGI(TAG, "joining '%s' as %s", ssid, NET_HOSTNAME);
     }

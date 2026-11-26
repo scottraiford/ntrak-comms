@@ -27,6 +27,8 @@ void board_init(void)
     ledc_channel_config(&c);
 }
 
+void board_antenna(bool external) { gpio_set_level(BOARD_RF_ANT_SELECT_GPIO, external ? 1 : 0); }
+
 bool board_button_pressed(void) { return gpio_get_level(BOARD_BUTTON_GPIO) == 0; }
 
 void board_led(float level)

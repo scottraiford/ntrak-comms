@@ -66,7 +66,7 @@ void app_main(void)
                           CONFIRM_AFTER_MS / 1000, ROLLBACK_AFTER_MS / 1000);
     heap_line("boot");
 
-    if (net_start(conf.wifi_ssid, conf.wifi_psk) != ESP_OK) ESP_LOGE(TAG, "WiFi did not start");
+    if (net_start(conf.wifi_ssid, conf.wifi_psk, conf.antenna) != ESP_OK) ESP_LOGE(TAG, "WiFi did not start");
     logsink_start(&conf);
     static tls_identity_t id;                       // after WiFi starts: the RNG needs the radio
     if (tls_identity_load(&id) != ESP_OK) return;

@@ -32,6 +32,7 @@ def name(v):
 FIELDS = {
     "wifi_ssid":       ("wifi",   "ssid",        "string", s(32)),
     "wifi_psk":        ("wifi",   "psk",         "string", s(63)),
+    "antenna":         ("wifi",   "ant",         "u8",     lambda v: {"automatic": "0", "built-in": "1", "builtin": "1", "external": "2"}.get(v.lower()) or n(0, 2)(v)),
     "welcome":         ("server", "welcome",     "string", s(127)),
     "max_users":       ("server", "max_users",   "u16",    n(1, 44)),
     "lobby_hears_all": ("server", "lobby_all",   "u8",     onoff),

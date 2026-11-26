@@ -26,3 +26,4 @@
 void board_init(void);
 void board_led(float level);          // 0 off .. 1 full; gamma is the caller's
 bool board_button_pressed(void);
+void board_antenna(bool external);    // the RF switch: false the ceramic antenna, true the U.FL connector

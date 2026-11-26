@@ -222,6 +222,23 @@ light setting Off: a person asked for them.
 The ESP32-C6 has no Hall effect sensor (the original ESP32 had one; the S2, S3, C3 and C6 do
 not), which is why the very long hold, not a magnet, opens the setup network.
 
+## The antenna
+
+The XIAO has a ceramic antenna on the board and a U.FL connector for an external one; GPIO14
+picks between them. The **Antenna** setting (WiFi group) is **Automatic** by default, or fixed to
+**Built-in** or **External**. Automatic measures the network on both antennas - a scan for its
+name on each, ~3 s together - **before joining**, at start-up and **whenever WiFi is lost**, when
+nobody can be connected anyway; it uses the external antenna only if it is at least 4 dB
+stronger, so an empty U.FL connector, which hears almost nothing, never wins. ESP-IDF's own
+automatic antenna mode is not used: its documentation says it is not recommended. The page's
+status line shows the signal and the antenna in use (with the last measurements on Automatic),
+and each survey writes a `wifi` line to the log.
+
+The server joins **the strongest access point** with the network's name (a scan of every
+channel, sorted by signal) rather than ESP-IDF's default, the first one found: on a mesh network
+the first can be a far node. Measured on the bench: −81 dBm with the default, −45 dBm sorted.
+Each join writes a `wifi` line naming the access point, its channel and the signal.
+
 ## The log
 
 The page has a **Log** card: the last 64 syslog lines, newest first, refreshed every 2 s, with

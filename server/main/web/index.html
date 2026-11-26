@@ -109,13 +109,22 @@ function status() {
   $('#restartCard').hidden = !(C._restartNeeded || T.restartNeeded);
 }
 
+// "WiFi -52 dBm on the built-in antenna (measured: built-in -52, external -61)".
+function antennaText(a) {
+  if (!a) return '';
+  const db = v => v <= -127 ? 'not heard' : v + ' dBm';
+  let t = `WiFi ${a.rssi ? a.rssi + ' dBm' : 'not joined'} on the ${a.using} antenna`;
+  if (a.mode === 'automatic' && a.builtin !== undefined) t += ` (measured: built-in ${db(a.builtin)}, external ${db(a.external)})`;
+  return `<span>${esc(t)}</span>`;
+}
+
 // Every channel with who is in it, refreshed every two seconds.
 async function live() {
   try { const S2 = await (await fetch('/api/state')).json(); if (S2.otaOpen !== T.otaOpen) { T = S2; fwCard(); } } catch (e) {}
   let L;
   try { L = await (await fetch('/api/status')).json(); } catch (e) { return; }
   $('#status').innerHTML = (L.clock ? `<span>${esc(L.clock)}</span>` : '') + `<span>Firmware ${esc(T.version)}</span><span>Up ${dur(L.uptime)}</span>` +
-    `<span>${L.users.length} of ${T.maxUsers} users</span><span>${L.free / 1024 | 0} KB free</span>`;
+    `<span>${L.users.length} of ${T.maxUsers} users</span><span>${L.free / 1024 | 0} KB free</span>` + antennaText(L.antenna);
   $('#chans').innerHTML = L.channels.filter(c => c !== '/' || L.users.some(u => u.channel === '/')).map(c => {
     const us = L.users.filter(u => u.channel === c);
     const name = c === '/' ? (T.name || 'Root') : c.split('/').pop();

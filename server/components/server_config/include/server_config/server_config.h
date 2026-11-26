@@ -31,6 +31,7 @@ typedef struct { const char *id, *title; } scf_group_t;
 typedef struct {
     char     wifi_ssid[33];
     char     wifi_psk[64];
+    uint8_t  antenna;                // 0 automatic, 1 built-in, 2 external (U.FL)
     char     welcome[SRV_WELCOME_MAX];
     uint16_t max_users;
     uint8_t  lobby_hears_all;        // 0 off, 1 on

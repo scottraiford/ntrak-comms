@@ -12,7 +12,14 @@
 #define NET_AP_AFTER_MS  (2 * 60 * 1000)
 #define NET_HOSTNAME     "ntrak-server"
 
-esp_err_t net_start(const char *ssid, const char *psk);
+// Antenna (docs/server.md, "The antenna"): automatic measures the network on both
+// antennas before joining - at start-up and whenever WiFi is lost - and uses the
+// external one only if it is at least NET_ANT_MARGIN_DB stronger.
+enum { NET_ANT_AUTO = 0, NET_ANT_BUILTIN = 1, NET_ANT_EXTERNAL = 2 };
+#define NET_ANT_MARGIN_DB  4
+#define NET_RSSI_NONE   (-127)     // a survey heard nothing on that antenna
+
+esp_err_t net_start(const char *ssid, const char *psk, uint8_t antenna);
 bool net_up(void);
 const char *net_ip(void);          // "" until DHCP has answered
 bool net_ap_active(void);
@@ -25,6 +32,15 @@ void net_ap_force(uint32_t seconds);
 // mDNS: NET_HOSTNAME.local, the Mumble service (_mumble._tcp, which desktop Mumble
 // lists under LAN servers) named `name`, and the page (_http._tcp).
 esp_err_t net_advertise(const char *name, uint16_t mumble_port);
+
+typedef struct {
+    uint8_t mode;                  // NET_ANT_*
+    bool    external;              // in use now
+    int8_t  rssi;                  // the network now (0 while not joined)
+    bool    surveyed;
+    int8_t  survey_builtin, survey_external;   // the last survey, NET_RSSI_NONE if not heard
+} net_antenna_t;
+void net_antenna(net_antenna_t *out);
 
 typedef struct { char ssid[33]; int8_t rssi; bool secure; } net_ap_t;
 int net_scan(net_ap_t *out, int cap);   // blocking, ~2 s; -1 on failure

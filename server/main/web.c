@@ -272,6 +272,16 @@ static esp_err_t get_status(httpd_req_t *req)
     cJSON_AddNumberToObject(root, "free", heap_caps_get_free_size(MALLOC_CAP_8BIT));
     char clock[40];
     cJSON_AddStringToObject(root, "clock", logsink_clock(clock, sizeof clock) ? clock : "");
+    net_antenna_t ant;
+    net_antenna(&ant);
+    cJSON *ao = cJSON_AddObjectToObject(root, "antenna");
+    cJSON_AddStringToObject(ao, "mode", ant.mode == NET_ANT_BUILTIN ? "built-in" : ant.mode == NET_ANT_EXTERNAL ? "external" : "automatic");
+    cJSON_AddStringToObject(ao, "using", ant.external ? "external" : "built-in");
+    cJSON_AddNumberToObject(ao, "rssi", ant.rssi);
+    if (ant.surveyed) {
+        cJSON_AddNumberToObject(ao, "builtin", ant.survey_builtin);
+        cJSON_AddNumberToObject(ao, "external", ant.survey_external);
+    }
     cJSON *us = cJSON_AddArrayToObject(root, "users");
     for (int i = 0; i < n; i++) {
         cJSON *o = cJSON_CreateObject();

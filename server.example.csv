@@ -1,2 +1,2 @@
-wifi_ssid,wifi_psk,welcome,max_users,lobby_hears_all,root,lobby,ch1,ch2,ch3,ch4,ch5,ch6,ch7,ch8,ntp_server,timezone,syslog_host,syslog_port,led
-N-Trak,the-wifi-password,ntrak-server,44,on,ntrak,Lobby,Red,Blue,Green,Purple,,,,,pool.ntp.org,"EST5EDT,M3.2.0,M11.1.0",,514,on
+wifi_ssid,wifi_psk,antenna,welcome,max_users,lobby_hears_all,root,lobby,ch1,ch2,ch3,ch4,ch5,ch6,ch7,ch8,ntp_server,timezone,syslog_host,syslog_port,syslog_listen,led
+N-Trak,the-wifi-password,automatic,ntrak-server,44,on,ntrak,Lobby,Red,Blue,Green,Purple,,,,,pool.ntp.org,"EST5EDT,M3.2.0,M11.1.0",,514,on,on

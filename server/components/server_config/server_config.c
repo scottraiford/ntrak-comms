@@ -6,6 +6,7 @@
 #define F(member) offsetof(server_config_t, member), sizeof(((server_config_t *)0)->member)
 
 static const char *const off_on[] = { "Off", "On" };
+static const char *const antennas[] = { "Automatic", "Built-in", "External" };   // net.h NET_ANT_*
 
 static const scf_group_t groups[] = {
     { "wifi",     "WiFi" },
@@ -22,6 +23,8 @@ static const scf_field_t fields[] = {
       SCF_SSID, 0, 0, 32, NULL, 0, "wifi", "ssid", 's', F(wifi_ssid) },
     { "wifi_psk", "Password", "wifi", "Leave empty to keep the current password.",
       SCF_PASSWORD, 0, 0, 63, NULL, 0, "wifi", "psk", 's', F(wifi_psk) },
+    { "antenna", "Antenna", "wifi", "Automatic measures both antennas at start-up and whenever WiFi is lost, and uses the external one (the U.FL connector) only if it is clearly stronger.",
+      SCF_CHOICE, 0, 2, 0, antennas, 3, "wifi", "ant", 'b', F(antenna) },
 
     { "welcome", "Welcome text", "server", "Shown to desktop Mumble clients when they connect.",
       SCF_TEXT, 0, 0, SRV_WELCOME_MAX - 1, NULL, 0, "server", "welcome", 's', F(welcome) },
