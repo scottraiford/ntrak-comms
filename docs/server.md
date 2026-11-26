@@ -175,7 +175,9 @@ logins and the pings), twice the admission reserve.
 - **OTA with rollback.** `POST /ota` (the page's Upload, or `make server-ota HOST=`)
   writes the inactive slot, while upload is open (the button, below); `esp_ota_end` checks the
   image's header, chip and SHA-256. A new image is confirmed after a minute with WiFi; one that never joins WiFi restarts
-  after five minutes and the bootloader returns to the old one. Measured: 1.18 MB in 44 s over
+  after five minutes and the bootloader returns to the old one. A restart from the page within
+  that minute confirms it first: it has just served the page, and without that the bootloader
+  would treat the unconfirmed image as failed and undo the update. Measured: 1.18 MB in 44 s over
   WiFi; the certificate (in NVS) survives, so stations' pins do too.
 - **The setup network.** With no network configured, or none joined within two minutes, the
   server also opens `ntrak-server-XXXX` (open; the MAC's last two bytes) with the page at
@@ -221,6 +223,16 @@ light setting Off: a person asked for them.
 
 The ESP32-C6 has no Hall effect sensor (the original ESP32 had one; the S2, S3, C3 and C6 do
 not), which is why the very long hold, not a magnet, opens the setup network.
+
+## Bitrate
+
+**Maximum bitrate** (Server group, 8-144 kbps, default 72) is the per-user limit the server
+announces in ServerSync and ServerConfig (`max_bandwidth`), packet overhead included. A station
+subtracts its overhead - 49 bytes × 50 packets/s, about 20 kbps - and encodes at the smaller of
+that and its own Bitrate setting (at most 128 kbps), so 144 lets a station run at ~124 kbps.
+Desktop Mumble clients honour it the same way. The server does not decode audio, so a higher
+limit costs it no memory (a 144 kbps packet is ~400 bytes, inside its 1,500-byte datagram and
+2 KB message buffers); what grows is WiFi airtime, ~160 kbps per listener per talker.
 
 ## The antenna
 

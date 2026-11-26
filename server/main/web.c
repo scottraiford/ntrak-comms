@@ -363,9 +363,18 @@ static esp_err_t get_log(httpd_req_t *req)
     return httpd_resp_sendstr_chunk(req, NULL);
 }
 
+// A restart asked for from the page. An image still on probation after an update
+// (confirmed only after a minute with WiFi) would be treated as failed by the
+// bootloader and rolled back; but this one has just served the page, so it is
+// confirmed first - a restart to apply settings must not undo the update.
 static esp_err_t post_restart(httpd_req_t *req)
 {
     ESP_LOGW(TAG, "restart requested from the page");
+    esp_ota_img_states_t st;
+    if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY) {
+        ESP_LOGW(TAG, "confirming the new image before restarting: %s", esp_err_to_name(esp_ota_mark_app_valid_cancel_rollback()));
+        logsink_line(SRV_LOG_NOTICE, "rollback", "event=\"confirmed\" by=\"restart\"");
+    }
     logsink_line(SRV_LOG_NOTICE, "restart", "event=\"requested\"");
     reply_text(req, "200 OK", "Restarting. The page comes back in about ten seconds.");
     restart_soon();

@@ -30,6 +30,8 @@ static const scf_field_t fields[] = {
       SCF_TEXT, 0, 0, SRV_WELCOME_MAX - 1, NULL, 0, "server", "welcome", 's', F(welcome) },
     { "max_users", "Maximum users", "server", "Stations and desktop clients together.",
       SCF_NUMBER, 1, 0, 0, NULL, 0, "server", "max_users", 'h', F(max_users) },
+    { "max_bitrate", "Maximum bitrate", "server", "Per user, in kbps, packet overhead (about 20 kbps) included: a station encodes at most this less 20, and never above its own Bitrate setting (128 at most).",
+      SCF_NUMBER, 8, 144, 0, NULL, 0, "server", "max_kbps", 'h', F(max_bitrate_kbps) },
     { "lobby_hears_all", "Lobby hears all channels", "server", "Voice in a channel under Lobby also reaches everyone in Lobby; Lobby's own voice stays in Lobby.",
       SCF_CHOICE, 0, 1, 0, off_on, 2, "server", "lobby_all", 'b', F(lobby_hears_all) },
 
@@ -72,6 +74,7 @@ void server_config_defaults(server_config_t *c, uint16_t max_users_limit)
     snprintf(c->welcome, sizeof c->welcome, "%s", "ntrak-server");
     c->max_users = d.max_users < max_users_limit ? d.max_users : max_users_limit;
     c->lobby_hears_all = d.lobby_hears_all;
+    c->max_bitrate_kbps = (uint16_t)(d.max_bandwidth / 1000);
     snprintf(c->root, sizeof c->root, "%s", d.root);
     snprintf(c->lobby, sizeof c->lobby, "%s", d.lobby);
     for (int i = 0; i < SRV_SUBCHANNELS_MAX; i++) snprintf(c->sub[i], sizeof c->sub[i], "%s", d.sub[i]);
@@ -151,5 +154,6 @@ void server_config_to_srv(const server_config_t *c, srv_cfg_t *out)
     for (int i = 0; i < SRV_SUBCHANNELS_MAX; i++) snprintf(out->sub[i], sizeof out->sub[i], "%s", c->sub[i]);
     out->lobby_hears_all = c->lobby_hears_all != 0;
     out->max_users = c->max_users;
+    out->max_bandwidth = (uint32_t)c->max_bitrate_kbps * 1000;
     snprintf(out->welcome, sizeof out->welcome, "%s", c->welcome);
 }

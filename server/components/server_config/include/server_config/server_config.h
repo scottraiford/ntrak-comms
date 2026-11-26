@@ -34,6 +34,7 @@ typedef struct {
     uint8_t  antenna;                // 0 automatic, 1 built-in, 2 external (U.FL)
     char     welcome[SRV_WELCOME_MAX];
     uint16_t max_users;
+    uint16_t max_bitrate_kbps;       // per user, packet overhead included: ServerSync's max_bandwidth / 1000
     uint8_t  lobby_hears_all;        // 0 off, 1 on
     char     root[SRV_NAME_MAX];
     char     lobby[SRV_NAME_MAX];

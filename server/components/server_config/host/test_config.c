@@ -15,12 +15,16 @@ int main(void)
     CHECK(!strcmp(c.lobby, "Lobby") && !strcmp(c.sub[0], "Red") && !strcmp(c.sub[3], "Purple") && !c.sub[4][0]);
     CHECK(c.lobby_hears_all == 1 && c.led == 1 && c.syslog_port == 514 && c.syslog_listen == 1 && c.antenna == 0);
     CHECK(server_config_set_int(&c, server_config_field("antenna"), 3, 44) != NULL);   // three choices only
+    CHECK(c.max_bitrate_kbps == 72);
+    CHECK(server_config_set_int(&c, server_config_field("max_bitrate"), 145, 44) != NULL);
+    CHECK(server_config_set_int(&c, server_config_field("max_bitrate"), 7, 44) != NULL);
+    CHECK(server_config_set_int(&c, server_config_field("max_bitrate"), 144, 44) == NULL && c.max_bitrate_kbps == 144);
 
     // ---- the table: unique keys, known groups, offsets inside the struct, NVS keys within NVS's 15 ----
     size_t nf, ng;
     const scf_field_t *f = server_config_fields(&nf);
     const scf_group_t *g = server_config_groups(&ng);
-    CHECK(nf == 22 && ng == 4);                                  // 3 WiFi, 3 server, 10 channels, 6 system
+    CHECK(nf == 23 && ng == 4);                                  // 3 WiFi, 4 server, 10 channels, 6 system
     for (size_t i = 0; i < nf; i++) {
         CHECK(server_config_field(f[i].key) == &f[i]);
         bool group = false;
@@ -73,5 +77,6 @@ int main(void)
     srv_cfg_t s;
     server_config_to_srv(&c, &s);
     CHECK(!strcmp(s.root, "Red") && !strcmp(s.lobby, "Lobby") && !strcmp(s.sub[4], "Yard") && !s.lobby_hears_all && s.max_users == 44);
+    CHECK(s.max_bandwidth == 144000);
     DONE();
 }
