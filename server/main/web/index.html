@@ -53,12 +53,13 @@ code{font-size:13px;word-break:break-all;background:#f4f4f4;padding:2px 5px;bord
 <div class="card"><h2>Log</h2>
 <div class="row"><div><input id="logq" placeholder="Filter: a station, an event, a channel..." autocomplete="off"></div></div>
 <div class="log" id="log"><div class="none">Nothing logged yet.</div></div>
-<small>The server's own events and, with "Accept syslog from stations" on, what stations send to UDP 514
-on this server - the last 64 lines, newest first. Stations send there when their Syslog host is this
-server's address.</small></div>
+<small>The server's own events and, with "Accept syslog from stations" on, what the stations log - the
+last 64 lines, newest first. A station sends its log here when its "Syslog to" setting is "The server".</small></div>
 <div class="card"><h2>Certificate</h2>
-<p>Stations can pin the server's certificate (the <code>cert_fp</code> column in <code>stations.csv</code>).
-It was made on this server the first time it started and stays until its flash is erased.</p>
+<p>A station that has pinned this certificate connects only to this server, wherever the network puts it.
+A station pins it when this server is picked from its list of servers found (Audio configuration, Server),
+or when this fingerprint is entered as its Certificate. The certificate was made on this server the first
+time it started and stays until its flash is erased.</p>
 <p><code id="fp"></code> <button type="button" class="o" id="copy">Copy</button></p></div>
 <form id="f"></form>
 <div class="card"><h2>Firmware</h2><p id="fw"></p>
@@ -91,7 +92,7 @@ function status() {
   $('#who').textContent = (T.name || 'Server') + (T.ip ? ' at http://' + T.ip + '/' : '') +
     (T.ap ? ' — setup network ' + T.apSsid + ' is open' : '');
   $('#fp').textContent = T.fingerprint;
-  $('#fw').textContent = `Running ${T.version} (built ${T.built}) from ${T.partition}. Upload a signed server/build/ntrak-server.bin: ` +
+  $('#fw').textContent = `Running ${T.version} (built ${T.built}) from ${T.partition}. Upload a firmware image for this server, signed with its key: ` +
     `the server restarts into it (everyone reconnects), and rolls back if the new build cannot join WiFi within five minutes. ` +
     `Voice may stutter while it is written.`;
   $('#restartCard').hidden = !(C._restartNeeded || T.restartNeeded);
