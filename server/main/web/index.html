@@ -87,7 +87,7 @@ function status() {
 async function live() {
   let L;
   try { L = await (await fetch('/api/status')).json(); } catch (e) { return; }
-  $('#status').innerHTML = `<span>Firmware ${esc(T.version)}</span><span>Up ${dur(L.uptime)}</span>` +
+  $('#status').innerHTML = (L.clock ? `<span>${esc(L.clock)}</span>` : '') + `<span>Firmware ${esc(T.version)}</span><span>Up ${dur(L.uptime)}</span>` +
     `<span>${L.users.length} of ${T.maxUsers} users</span><span>${L.free / 1024 | 0} KB free</span>`;
   $('#chans').innerHTML = L.channels.filter(c => c !== '/' || L.users.some(u => u.channel === '/')).map(c => {
     const us = L.users.filter(u => u.channel === c);

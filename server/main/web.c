@@ -13,7 +13,9 @@
 #include "esp_ota_ops.h"
 #include "esp_system.h"
 #include "esp_timer.h"
+#include "logsink.h"
 #include "net.h"
+#include "server_core/srv_syslog.h"
 
 static const char *TAG = "web";
 
@@ -186,6 +188,19 @@ static esp_err_t post_config(httpd_req_t *req)
     if (why) snprintf(err, sizeof err, "%s", why);
     if (err[0]) return reply_text(req, "400 Bad Request", err);
     if (config_save(&next) != ESP_OK) return reply_text(req, "500 Internal Server Error", "Could not save to flash.");
+    {                                                   // syslog: every changed key, the password only by name
+        char m[256];
+        size_t k = 0;
+        for (size_t i = 0; i < nf; i++) {
+            bool changed = f[i].type == 's' ? strcmp(server_config_str(&saved, &f[i]), server_config_str(&next, &f[i]))
+                                            : server_config_int(&saved, &f[i]) != server_config_int(&next, &f[i]);
+            if (!changed) continue;
+            if (f[i].kind == SCF_PASSWORD) k = srv_syslog_kv(m, sizeof m, k, f[i].key, "***");
+            else if (f[i].type == 's') k = srv_syslog_kv(m, sizeof m, k, f[i].key, server_config_str(&next, &f[i]));
+            else k = srv_syslog_kvn(m, sizeof m, k, f[i].key, server_config_int(&next, &f[i]));
+        }
+        if (k) logsink_line(SRV_LOG_NOTICE, "config", m);
+    }
     saved = next;
     ESP_LOGI(TAG, "configuration saved%s", restart_needed() ? "; applies on restart" : "");
     return send_json(req, config_json(&saved));
@@ -211,6 +226,8 @@ static cJSON *state_json(void)
     cJSON_AddNumberToObject(root, "free", heap_caps_get_free_size(MALLOC_CAP_8BIT));
     cJSON_AddNumberToObject(root, "minFree", heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT));
     cJSON_AddStringToObject(root, "fingerprint", ident->sha256_hex);
+    char clock[40];
+    cJSON_AddStringToObject(root, "clock", logsink_clock(clock, sizeof clock) ? clock : "");
     cJSON_AddNumberToObject(root, "maxUsers", running.max_users);
     cJSON_AddBoolToObject(root, "restartNeeded", restart_needed());
     cJSON *sc = cJSON_AddArrayToObject(root, "scan");
@@ -251,6 +268,8 @@ static esp_err_t get_status(httpd_req_t *req)
     core_unlock();
     cJSON_AddNumberToObject(root, "uptime", (double)(esp_timer_get_time() / 1000000));
     cJSON_AddNumberToObject(root, "free", heap_caps_get_free_size(MALLOC_CAP_8BIT));
+    char clock[40];
+    cJSON_AddStringToObject(root, "clock", logsink_clock(clock, sizeof clock) ? clock : "");
     cJSON *us = cJSON_AddArrayToObject(root, "users");
     for (int i = 0; i < n; i++) {
         cJSON *o = cJSON_CreateObject();
@@ -294,6 +313,7 @@ static esp_err_t get_heap(httpd_req_t *req)
 static esp_err_t post_restart(httpd_req_t *req)
 {
     ESP_LOGW(TAG, "restart requested from the page");
+    logsink_line(SRV_LOG_NOTICE, "restart", "event=\"requested\"");
     reply_text(req, "200 OK", "Restarting. The page comes back in about ten seconds.");
     restart_soon();
     return ESP_OK;
@@ -331,6 +351,8 @@ static esp_err_t post_image(httpd_req_t *req)
     if (err != ESP_OK) {
         const char *why = err == ESP_ERR_OTA_VALIDATE_FAILED ? "the image failed validation (not signed with this server's key, or corrupt)" : esp_err_to_name(err);
         ESP_LOGE(TAG, "update failed: %s", why);
+        { char m[200]; size_t k = srv_syslog_kv(m, sizeof m, 0, "event", "rejected"); srv_syslog_kv(m, sizeof m, k, "reason", why);
+          logsink_line(SRV_LOG_WARNING, "ota", m); }
         snprintf(msg, sizeof msg, "Rejected: %s. The running firmware is unchanged.", why);
         return reply_text(req, "400 Bad Request", msg);
     }
@@ -338,6 +360,8 @@ static esp_err_t post_image(httpd_req_t *req)
     const char *ver = esp_ota_get_partition_description(part, &d) == ESP_OK ? d.version : "?";
     snprintf(msg, sizeof msg, "Wrote %s to %s. Restarting into it; if it cannot join WiFi within 5 minutes it rolls back.", ver, part->label);
     ESP_LOGW(TAG, "%s", msg);
+    { char m[160]; size_t k = srv_syslog_kv(m, sizeof m, 0, "event", "written"); srv_syslog_kv(m, sizeof m, k, "version", ver);
+      logsink_line(SRV_LOG_NOTICE, "ota", m); }
     reply_text(req, "200 OK", msg);
     restart_soon();
     return ESP_OK;

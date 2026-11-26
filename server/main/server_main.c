@@ -6,6 +6,7 @@
 #include "board.h"
 #include "config_nvs.h"
 #include "control.h"
+#include "logsink.h"
 #include "net.h"
 #include "status_led.h"
 #include "tls_identity.h"
@@ -21,6 +22,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "nvs_flash.h"
+#include "server_core/srv_syslog.h"
 
 #include <stdio.h>
 
@@ -63,6 +65,7 @@ void app_main(void)
     heap_line("boot");
 
     if (net_start(conf.wifi_ssid, conf.wifi_psk) != ESP_OK) ESP_LOGE(TAG, "WiFi did not start");
+    logsink_start(&conf);
     static tls_identity_t id;                       // after WiFi starts: the RNG needs the radio
     if (tls_identity_load(&id) != ESP_OK) return;
     if (web_start(&id, &conf, USERS_LIMIT) != ESP_OK) return;
@@ -83,11 +86,32 @@ void app_main(void)
         uint32_t ms = (uint32_t)(esp_timer_get_time() / 1000);
         net_tick(ms);
         bool up = net_up();
-        if (up && !was_up) { heap_line("network up"); up_since = ms; }
+        if (up && !was_up) {
+            heap_line("network up");
+            if (!up_since) {                            // the first time: the clock, and a boot line
+                logsink_net_up();
+                char m[200];
+                size_t k = srv_syslog_kv(m, sizeof m, 0, "version", esp_app_get_description()->version);
+                k = srv_syslog_kvn(m, sizeof m, k, "reset", (long)esp_reset_reason());
+                k = srv_syslog_kv(m, sizeof m, k, "ip", net_ip());
+                srv_syslog_kvn(m, sizeof m, k, "pending_verify", pending);
+                logsink_line(SRV_LOG_NOTICE, "boot", m);
+            }
+            up_since = ms;
+        }
+        if (logsink_time_synced()) {
+            char clock[40], m[80];
+            if (logsink_clock(clock, sizeof clock)) {
+                ESP_LOGI(TAG, "clock set: %s", clock);
+                srv_syslog_kv(m, sizeof m, 0, "event", "synced");
+                logsink_line(SRV_LOG_INFO, "time", m);
+            }
+        }
         was_up = up;
         if (pending && up && ms - up_since >= CONFIRM_AFTER_MS) {
             pending = false;
             ESP_LOGW(TAG, "image confirmed: %s", esp_err_to_name(esp_ota_mark_app_valid_cancel_rollback()));
+            logsink_line(SRV_LOG_NOTICE, "rollback", "event=\"confirmed\"");
         }
         if (pending && !up_since && ms > ROLLBACK_AFTER_MS) {                 // never joined WiFi at all
             ESP_LOGE(TAG, "no WiFi in %d s on a new image: restarting to roll back", ROLLBACK_AFTER_MS / 1000);

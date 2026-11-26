@@ -1,4 +1,5 @@
 #include "control.h"
+#include "logsink.h"
 #include "voice.h"
 
 #include <errno.h>
@@ -129,6 +130,7 @@ static void o_event(void *ctx, const srv_event_t *ev)
     static const char *k[] = { "join", "leave", "move", "talk", "quiet" };
     if (ev->kind == SRV_EVT_LEAVE) ESP_LOGI("event", "%s %s (%s)", k[ev->kind], ev->name, ev->reason);
     else ESP_LOGI("event", "%s %s in %s", k[ev->kind], ev->name, ev->channel);
+    logsink_event(ev);
 }
 
 // ---------------------------------------------------------------- connections
