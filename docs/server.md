@@ -117,6 +117,43 @@ firmware prints a status line every 10 s until WiFi is up, then every minute.
 - **Fixed on the way:** the station CLI's talk sequence holds the button, which since latching
   PTT became the default only joins; it now configures its station as momentary.
 
+## Milestone 2: the core on the XIAO (2026-11-25)
+
+- **Tasks.** `control.c` accepts TLS connections, one handshake at a time and outside the
+  core's lock (a handshake is 60-130 ms of ECC), then feeds each connection's plaintext to the
+  core under the lock. `voice.c` owns the UDP socket on a higher-priority task and takes the
+  lock per datagram. Every TLS read or write on an established connection happens under the
+  lock too: the core writes to connections from either task, and mbedTLS contexts are not
+  thread-safe. A client that stops reading for 100 ms is dropped rather than stalling voice.
+- **Admission.** lwIP has 58 sockets, the most IDF allows (it asserts 6 descriptors below them
+  for the console); 10 are kept back, leaving 48 connections, and the core's limit is 44 users
+  so that a full server can still say so. A client is also refused below 40 KB of free heap.
+- **Status.** `/api/status` lists the users (channel, UDP or tunnel, talking, idle time, UDP
+  counters); the serial status line adds the user count and the two tasks' spare stack.
+- **The LED** (`status_led.c`) breathes slowly while all is well, glows steadily while someone
+  talks, blinks quickly without WiFi, and is dark when the firmware is not running.
+
+Measured with `make server-load` logging in real Mumble clients (Version, Authenticate, a
+Ping every 5 s):
+
+| | |
+|---|---|
+| Free heap with the server up, no users | 273 KB (largest block 258 KB) |
+| Each logged-in user | **2,480 B** (TLS, socket and the core's state) |
+| 44 users held 30 s | none lost; the 45th refused with "Server is full" |
+| After every user left | within 268 B of the baseline |
+| Handshake | 57-129 ms |
+
+`make host-itest` and `make host-voice` against the XIAO: 25/25 packets over UDP, and two
+whole stations decoding 101 frames of a 2 s transmission.
+
+**Open: a transient when many users leave at once.** With 44 users leaving 50 ms apart the
+lowest free heap fell to 58 KB, ~100 KB below the 44-user level (still above the admission
+reserve; nothing failed). Each departure sends a UserRemove to everyone left - ~950 tiny TLS
+records in two seconds - and with `TCP_NODELAY` each is a segment lwIP holds until it is
+acknowledged. The cost grows with the square of the user count (~15 KB at 15 users). The
+likely remedy is to coalesce each connection's writes per loop pass into one record.
+
 ## Bringing it up
 
 ```

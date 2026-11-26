@@ -627,6 +627,13 @@ void srv_destroy(srv_t *s)
 // ---------------------------------------------------------------- status
 
 int srv_user_count(const srv_t *s) { return authed_count(s); }
+
+int srv_talking(const srv_t *s)
+{
+    int n = 0;
+    for (int i = 0; i < s->n_slots; i++) if (live(s->u[i]) && s->u[i]->talking) n++;
+    return n;
+}
 int srv_channel_count(const srv_t *s) { return s->n_ch; }
 
 bool srv_channel_path(const srv_t *s, uint32_t id, char *buf, size_t cap)

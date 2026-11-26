@@ -268,6 +268,14 @@ int main(void)
     join(a, "Lobby/Red");
     join(b, "Lobby/Red");
     CHECK(mumble_user_name(b->c, mumble_client_session(a->c)));
+    CHECK(srv_talking(srv) == 0);
+    { uint8_t op[40] = { 0xA0 }; CHECK(mumble_send_voice(a->c, op, sizeof op, 0, false) == MUMBLE_OK); }
+    CHECK(srv_talking(srv) == 1);
+    clock_ms += 600; srv_tick(srv);                                 // silence ends it without a last bit
+    CHECK(srv_talking(srv) == 0);
+    pump(2, 1);
+    b->voice_n = 0;
+    srv_events[SRV_EVT_TALK_START] = srv_events[SRV_EVT_TALK_STOP] = 0;
     talk(a, 0xA1, 5);
     CHECK(b->voice_n == 5);
     CHECK(b->voice_udp_n == 0);

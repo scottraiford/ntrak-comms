@@ -105,6 +105,7 @@ typedef struct {
 } srv_user_info_t;
 
 int  srv_user_count(const srv_t *s);                                  // authenticated
+int  srv_talking(const srv_t *s);                                     // users transmitting now
 int  srv_users(const srv_t *s, srv_user_info_t *out, int cap);        // fills, returns the count
 int  srv_channel_count(const srv_t *s);
 bool srv_channel_path(const srv_t *s, uint32_t id, char *buf, size_t cap);

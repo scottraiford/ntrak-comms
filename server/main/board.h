@@ -10,4 +10,11 @@
 #define BOARD_RF_ANT_SELECT_GPIO  14
 #define BOARD_RF_ANT_EXTERNAL      0   // 1: use the U.FL connector
 
+// The user LED (yellow, beside USB-C), on PWM. GPIO15 per Seeed's board file;
+// its polarity is UNVERIFIED: if the LED is mostly lit with brief dips instead
+// of mostly dark with gentle swells, flip BOARD_LED_ACTIVE_LOW.
+#define BOARD_LED_GPIO            15
+#define BOARD_LED_ACTIVE_LOW       1
+
 void board_init(void);
+void board_led(float level);          // 0 off .. 1 full; gamma is the caller's

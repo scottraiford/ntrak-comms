@@ -5,6 +5,7 @@
 #include "board.h"
 #include "control.h"
 #include "net.h"
+#include "status_led.h"
 #include "tls_identity.h"
 #include "web.h"
 
@@ -32,6 +33,7 @@ static void heap_line(const char *when)
 void app_main(void)
 {
     board_init();
+    status_led_start();                             // blinks until WiFi is up, then breathes
     ESP_LOGI(TAG, "ntrak-server %s", esp_app_get_description()->version);
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
