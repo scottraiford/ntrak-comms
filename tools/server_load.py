@@ -13,8 +13,14 @@ and reads it once more (it should return to where it started).
 import argparse, json, socket, ssl, sys, time, urllib.request
 
 def heap(host):
-    with urllib.request.urlopen(f"http://{host}/api/heap", timeout=5) as r:
-        return json.load(r)
+    for attempt in range(3):           # the page has few sockets; a busy moment is not a failure
+        try:
+            with urllib.request.urlopen(f"http://{host}/api/heap", timeout=5) as r:
+                return json.load(r)
+        except OSError as e:
+            err = e
+            time.sleep(1)
+    raise SystemExit(f"cannot read http://{host}/api/heap: {err}")
 
 def tls_ctx():
     c = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -77,12 +83,14 @@ def main():
     print(f"held: {len(conns)} clients ({lost} lost), free {hh['free']}, min {hh['min_free']}, largest {hh['largest']}, "
           f"handshake max {hh['handshake_ms_max']} ms")
 
-    for s in conns:
+    for s in conns:                     # one at a time, as clients really leave
         try: s.close()
         except OSError: pass
+        time.sleep(0.05)
     time.sleep(2)
     he = heap(a.host)
-    print(f"after close: free {he['free']} (baseline {h0['free']}, difference {h0['free'] - he['free']}), clients {he['clients']}")
+    print(f"after close: free {he['free']} (baseline {h0['free']}, difference {h0['free'] - he['free']}), "
+          f"min {he['min_free']}, largest {he['largest']}, clients {he['clients']}")
     cost = (h0["free"] - hh["free"]) / max(1, len(conns))
     print(f"average cost per held client: {cost:.0f} B; lowest free since boot {hh['min_free']} B")
 

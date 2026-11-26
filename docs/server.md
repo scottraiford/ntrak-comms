@@ -55,6 +55,34 @@ holds the choice. The user LED is GPIO15.
 3. Configuration page, status, OTA, a setup access point when WiFi cannot join.
 4. Syslog, NTP, deployment notes.
 
+## Milestone 0 results (2026-11-25)
+
+The bench XIAO on the `ONT` network, the built-in antenna, `make server-load` from a Mac on
+the same network:
+
+| | |
+|---|---|
+| Free heap with WiFi, the web server and the TLS listener up | 295.5 KB (largest block 278 KB) |
+| Each connected client, held 30 s with a message every 5 s | **1,880 B** (40 clients, none lost) |
+| Handshake | 58-127 ms (ECDHE and ECDSA on the C6's ECC accelerator) |
+| A handshake's transient | ~10 KB above the settled cost |
+| After every client left | within 32 B of the baseline; the largest block recovers |
+
+Memory alone would allow ~135 clients above a 40 KB reserve. **Sockets run out first**: at 44
+clients the 48 lwIP sockets were gone (TLS listener, web listener and its control socket, one
+page request) and the web page could not answer. lwIP numbers its sockets below `FD_SETSIZE`
+(64) for `select()`, so ~60 sockets and ~50 clients is the ceiling of this design. Admission
+must therefore count sockets as well as heap, keeping some back for the web page.
+
+Open: the lowest free heap since boot was 151 KB, ~63 KB below the 43-client level. It
+happened when the 44 connections were dropped at once by a crashed test script, and is not
+explained yet; a resettable low-water mark is the next build's instrument.
+
+**A reset over USB from the Mac leaves this C6 in the ROM's download mode** ("waiting for
+download"): after `server-flash` or `server-flash-config`, press the XIAO's RESET button (the
+stations behave the same way). `server-log` therefore attaches without resetting, and the
+firmware prints a status line every 10 s until WiFi is up, then every minute.
+
 ## Bringing it up
 
 ```
@@ -63,6 +91,7 @@ cp server.example.csv server.csv   # fill in the WiFi network
 make server-build
 make server-flash            # hardware access
 make server-flash-config     # hardware access: writes only the nvs partition
-make server-log              # hardware access: 20 s of serial
+                             # then press RESET on the XIAO
+make server-log              # hardware access: 20 s of serial, no reset
 make server-load HOST=<ip>   # milestone 0
 ```
