@@ -78,9 +78,10 @@ Open: the lowest free heap since boot was 151 KB, ~63 KB below the 43-client lev
 happened when the 44 connections were dropped at once by a crashed test script, and is not
 explained yet; a resettable low-water mark is the next build's instrument.
 
-**A reset over USB from the Mac leaves this C6 in the ROM's download mode** ("waiting for
-download"): after `server-flash` or `server-flash-config`, press the XIAO's RESET button (the
-stations behave the same way). `server-log` therefore attaches without resetting, and the
+**A reset over USB from the Mac can leave this C6 in the ROM's download mode** ("waiting for
+download"). A plain `server-flash` has restarted it into the firmware; the stuck cases followed
+a second esptool run (`server-flash-config`) and the serial monitor's own reset. If the LED
+stays dark after a flash, press the XIAO's RESET button (the stations behave the same way). `server-log` therefore attaches without resetting, and the
 firmware prints a status line every 10 s until WiFi is up, then every minute.
 
 ## Milestone 1: the core, on the Mac
@@ -162,7 +163,7 @@ cp server.example.csv server.csv   # fill in the WiFi network
 make server-build
 make server-flash            # hardware access
 make server-flash-config     # hardware access: writes only the nvs partition
-                             # then press RESET on the XIAO
+                             # LED dark afterwards? press RESET on the XIAO
 make server-log              # hardware access: 20 s of serial, no reset
 make server-load HOST=<ip>   # milestone 0
 ```
