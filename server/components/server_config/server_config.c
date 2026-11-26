@@ -44,6 +44,8 @@ static const scf_field_t fields[] = {
       SCF_TEXT, 0, 0, 63, NULL, 0, "system", "syslog", 's', F(syslog_host) },
     { "syslog_port", "Syslog port", "system", NULL,
       SCF_NUMBER, 1, 65535, 0, NULL, 0, "system", "syslog_port", 'h', F(syslog_port) },
+    { "syslog_listen", "Accept syslog from stations", "system", "Stations' syslog on UDP 514 shows in this page's log, and is forwarded to the syslog host if one is set.",
+      SCF_CHOICE, 0, 1, 0, off_on, 2, "system", "syslog_rx", 'b', F(syslog_listen) },
     { "led", "Status light", "system", "Breathes while running, glows while someone talks, blinks without WiFi.",
       SCF_CHOICE, 0, 1, 0, off_on, 2, "system", "led", 'b', F(led) },
 };
@@ -73,6 +75,7 @@ void server_config_defaults(server_config_t *c, uint16_t max_users_limit)
     snprintf(c->ntp_server, sizeof c->ntp_server, "%s", "pool.ntp.org");
     snprintf(c->timezone, sizeof c->timezone, "%s", "EST5EDT,M3.2.0,M11.1.0");
     c->syslog_port = 514;
+    c->syslog_listen = 1;
     c->led = 1;
 }
 

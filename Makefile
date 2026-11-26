@@ -242,7 +242,7 @@ AUDIO_TESTS    := $(HOST_BUILD)/test_pipeline
 SERVER_CORE    := server/components/server_core
 SERVER_CFLAGS  := -I$(SERVER_CORE)/include -I$(SERVER_CORE)
 SERVER_SRCS    := $(wildcard $(SERVER_CORE)/*.c)
-SERVER_TESTS   := $(HOST_BUILD)/test_server $(HOST_BUILD)/test_config $(HOST_BUILD)/test_syslog
+SERVER_TESTS   := $(HOST_BUILD)/test_server $(HOST_BUILD)/test_config $(HOST_BUILD)/test_syslog $(HOST_BUILD)/test_logring
 
 # The vendored libopus, built on the host with the device's configuration.
 OPUS_SRC_DIR   := components/opus/opus
@@ -275,6 +275,9 @@ $(HOST_BUILD)/test_server: $(SERVER_CORE)/host/test_server.c $(SERVER_SRCS) $(MU
 	@$(HOST_CC) $(HOST_CFLAGS) $(MUMBLE_CFLAGS) $(SERVER_CFLAGS) -o $@ $(filter %.c,$^)
 
 $(HOST_BUILD)/test_syslog: $(SERVER_CORE)/host/test_syslog.c $(SERVER_CORE)/srv_syslog.c | $(HOST_BUILD)
+	@$(HOST_CC) $(HOST_CFLAGS) $(SERVER_CFLAGS) -o $@ $(filter %.c,$^)
+
+$(HOST_BUILD)/test_logring: $(SERVER_CORE)/host/test_logring.c $(SERVER_CORE)/srv_logring.c | $(HOST_BUILD)
 	@$(HOST_CC) $(HOST_CFLAGS) $(SERVER_CFLAGS) -o $@ $(filter %.c,$^)
 
 $(HOST_BUILD)/test_config: server/components/server_config/host/test_config.c server/components/server_config/server_config.c $(SERVER_SRCS) $(WIRE_SRCS) | $(HOST_BUILD)

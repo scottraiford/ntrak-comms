@@ -195,6 +195,20 @@ logins and the pings), twice the admission reserve.
   core's lock - and queued; a priority-1 task resolves the host (every ten minutes) and sends,
   so DNS never holds up voice. With no host configured nothing is formatted.
 
+## The log
+
+The page has a **Log** card: the last 64 syslog lines, newest first, refreshed every 2 s, with
+a filter box. It holds the server's own lines whether or not a syslog host is set (boot, join,
+leave, move, talk, config, ota, rollback, restart, time) and, with **Accept syslog from
+stations** on (the default), every line a station sends to UDP 514 on the server. Each line is
+parsed from RFC 5424 into time, source, event and message; warnings and errors show in red.
+With a syslog host configured, the received lines are forwarded there as they are, beside the
+server's own (never back to the server itself). The ring (`srv_logring.c`, `test_logring`)
+is ~15 KB; one UDP socket on port 514 both receives and forwards. `GET /api/log?after=N`
+returns the lines after N, streamed a line at a time.
+
+A station sends to the server when its Syslog host setting is the server's address.
+
 ## Discovery
 
 Stations find the server themselves: **a station whose Server setting is empty broadcasts a

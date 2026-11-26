@@ -3,7 +3,7 @@
 # (server/main) owns TLS and sockets - so `make server-test` builds it with
 # plain cc against the stations' own client.
 idf_component_register(
-    SRCS "server.c" "msg.c" "srv_syslog.c"
+    SRCS "server.c" "msg.c" "srv_syslog.c" "srv_logring.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "."
     PRIV_REQUIRES mumble_wire

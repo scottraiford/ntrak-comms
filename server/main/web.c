@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "cJSON.h"
 #include "config_nvs.h"
 #include "control.h"
@@ -310,6 +311,47 @@ static esp_err_t get_heap(httpd_req_t *req)
     return httpd_resp_send(req, buf, n);
 }
 
+// The log, oldest first: every held line after ?after=N (all of them without it).
+// One chunk per line, so the 64-line ring never becomes one 15 KB allocation.
+static esp_err_t get_log(httpd_req_t *req)
+{
+    uint32_t after = 0, first, next;
+    char q[32], v[12];
+    if (httpd_req_get_url_query_str(req, q, sizeof q) == ESP_OK && httpd_query_key_value(q, "after", v, sizeof v) == ESP_OK)
+        after = (uint32_t)strtoul(v, NULL, 10);
+    logsink_log_range(&first, &next);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    char head[64];
+    snprintf(head, sizeof head, "{\"next\":%lu,\"lines\":[", (unsigned long)next);
+    httpd_resp_sendstr_chunk(req, head);
+    bool comma = false;
+    for (uint32_t s = after + 1 > first ? after + 1 : first; s < next; s++) {
+        srv_log_entry_t e;
+        if (!logsink_log_get(s, &e)) continue;
+        cJSON *o = cJSON_CreateObject();
+        cJSON_AddNumberToObject(o, "seq", e.seq);
+        char t[32] = "";
+        if (e.time) { time_t tt = (time_t)e.time; struct tm tm; localtime_r(&tt, &tm); strftime(t, sizeof t, "%H:%M:%S", &tm); }
+        cJSON_AddStringToObject(o, "time", t);
+        cJSON_AddNumberToObject(o, "up", e.uptime_s);
+        char ip[16] = "";
+        if (e.from_ip) snprintf(ip, sizeof ip, "%u.%u.%u.%u", (unsigned)(e.from_ip >> 24), (unsigned)(e.from_ip >> 16 & 255),
+                                (unsigned)(e.from_ip >> 8 & 255), (unsigned)(e.from_ip & 255));
+        cJSON_AddStringToObject(o, "from", ip);
+        cJSON_AddStringToObject(o, "line", e.text);
+        char *txt = cJSON_PrintUnformatted(o);
+        cJSON_Delete(o);
+        if (!txt) break;
+        if (comma) httpd_resp_sendstr_chunk(req, ",");
+        httpd_resp_sendstr_chunk(req, txt);
+        free(txt);
+        comma = true;
+    }
+    httpd_resp_sendstr_chunk(req, "]}");
+    return httpd_resp_sendstr_chunk(req, NULL);
+}
+
 static esp_err_t post_restart(httpd_req_t *req)
 {
     ESP_LOGW(TAG, "restart requested from the page");
@@ -386,7 +428,7 @@ esp_err_t web_start(const tls_identity_t *id, const server_config_t *run, uint16
     cfg.max_open_sockets = 3;
     cfg.lru_purge_enable = true;
     cfg.stack_size = 8192;              // esp_ota_end verifies an RSA signature on this stack
-    cfg.max_uri_handlers = 14;
+    cfg.max_uri_handlers = 16;
     httpd_handle_t h;
     esp_err_t err = httpd_start(&h, &cfg);
     if (err != ESP_OK) { ESP_LOGE(TAG, "httpd_start: %s", esp_err_to_name(err)); return err; }
@@ -400,6 +442,7 @@ esp_err_t web_start(const tls_identity_t *id, const server_config_t *run, uint16
         { .uri = "/api/scan",    .method = HTTP_POST, .handler = post_scan },
         { .uri = "/api/status",  .method = HTTP_GET,  .handler = get_status },
         { .uri = "/api/heap",    .method = HTTP_GET,  .handler = get_heap },
+        { .uri = "/api/log",     .method = HTTP_GET,  .handler = get_log },
         { .uri = "/api/restart", .method = HTTP_POST, .handler = post_restart },
         { .uri = "/ota",         .method = HTTP_POST, .handler = post_image },
         { .uri = "/ota",         .method = HTTP_GET,  .handler = get_redirect_root },

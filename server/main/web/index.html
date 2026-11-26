@@ -35,6 +35,12 @@ button.o{background:var(--orange)}button.r{background:var(--red)}button:disabled
 .path{color:#999;font-size:13px}
 code{font-size:13px;word-break:break-all;background:#f4f4f4;padding:2px 5px;border-radius:4px}
 .warn{background:#fff3e0;border-color:var(--red)}
+.log{max-height:360px;overflow-y:auto;margin:10px 0 8px;border:1px solid var(--line);border-radius:8px}
+.log table{width:100%;border-collapse:collapse;font-size:14px}
+.log td{padding:3px 8px;border-bottom:1px solid #f0f0f0;vertical-align:top}
+.log td.t{color:#888;white-space:nowrap}.log td.h{color:var(--green);white-space:nowrap}
+.log td.m{font-weight:700;white-space:nowrap}.log tr.w td.m{color:var(--red)}
+.log .none{padding:8px;color:#999}
 </style>
 </head>
 <body>
@@ -44,6 +50,12 @@ code{font-size:13px;word-break:break-all;background:#f4f4f4;padding:2px 5px;bord
 <div class="card warn" id="restartCard" hidden><b>Saved changes are waiting for a restart.</b>
   <button type="button" class="r" id="restart2">Restart now</button></div>
 <div class="card"><h2>On the air</h2><div class="chans" id="chans"></div></div>
+<div class="card"><h2>Log</h2>
+<div class="row"><div><input id="logq" placeholder="Filter: a station, an event, a channel..." autocomplete="off"></div></div>
+<div class="log" id="log"><div class="none">Nothing logged yet.</div></div>
+<small>The server's own events and, with "Accept syslog from stations" on, what stations send to UDP 514
+on this server - the last 64 lines, newest first. Stations send there when their Syslog host is this
+server's address.</small></div>
 <div class="card"><h2>Certificate</h2>
 <p>Stations can pin the server's certificate (the <code>cert_fp</code> column in <code>stations.csv</code>).
 It was made on this server the first time it started and stays until its flash is erased.</p>
@@ -70,7 +82,9 @@ async function load() {
   [S, C, T] = await Promise.all(['/api/schema', '/api/config', '/api/state'].map(u => fetch(u).then(r => r.json())));
   render();
   live();
+  logPoll();
   setInterval(live, 2000);
+  setInterval(logPoll, 2000);
 }
 
 function status() {
@@ -98,6 +112,33 @@ async function live() {
     return `<div class="chan"><h3>${esc(name)}</h3><div class="path">${esc(c)}</div><ul>${items}</ul></div>`;
   }).join('');
 }
+
+// The log: fetched incrementally, kept newest first, parsed from RFC 5424 where it can be.
+let logNext = 0, logRows = [];
+function parse5424(e) {
+  const m = /^<(\d+)>1 (\S+) (\S+) (\S+) (\S+) (\S+) (?:-|\[.*?\]) ?(.*)$/.exec(e.line);
+  if (!m) return { sev: 6, host: e.from || '', id: '', msg: e.line.replace(/^<\d+>/, '') };
+  return { sev: +m[1] % 8, host: m[3] !== '-' ? m[3] : (e.from || ''), id: m[6] !== '-' ? m[6] : m[4], msg: m[7] };
+}
+function logRender() {
+  const q = $('#logq').value.trim().toLowerCase();
+  const rows = logRows.filter(r => !q || (r.host + ' ' + r.id + ' ' + r.msg).toLowerCase().includes(q));
+  $('#log').innerHTML = rows.length ? '<table>' + rows.map(r =>
+    `<tr class="${r.sev <= 4 ? 'w' : ''}"><td class="t">${esc(r.time || ('+' + dur(r.up)))}</td><td class="h">${esc(r.host)}</td>` +
+    `<td class="m">${esc(r.id)}</td><td>${esc(r.msg)}</td></tr>`).join('') + '</table>'
+    : `<div class="none">${logRows.length ? 'Nothing matches the filter.' : 'Nothing logged yet.'}</div>`;
+}
+async function logPoll() {
+  let L;
+  try { L = await (await fetch('/api/log?after=' + logNext)).json(); } catch (e) { return; }
+  if (L.next < logNext) logRows = [];                      // the server restarted: start over
+  logNext = L.next;
+  if (!L.lines.length) return;
+  for (const e of L.lines) logRows.unshift(Object.assign({ time: e.time, up: e.up }, parse5424(e)));
+  logRows = logRows.slice(0, 64);
+  logRender();
+}
+$('#logq').oninput = logRender;
 
 function field(f) {
   const v = C[f.key];

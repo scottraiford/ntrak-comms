@@ -41,6 +41,7 @@ FIELDS = {
     "timezone":        ("system", "tz",          "string", s(47)),    # POSIX TZ; quote it in the CSV, it holds commas
     "syslog_host":     ("system", "syslog",      "string", s(63)),
     "syslog_port":     ("system", "syslog_port", "u16",    n(1, 65535)),
+    "syslog_listen":   ("system", "syslog_rx",   "u8",     onoff),
     "led":             ("system", "led",         "u8",     onoff),
 }
 for i in range(1, 9):

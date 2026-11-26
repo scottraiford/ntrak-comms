@@ -15,6 +15,7 @@
 //   POST /api/scan        scan for WiFi networks, then /api/state
 //   GET  /api/status      users on the server now, and the channels
 //   GET  /api/heap        memory and connection counters (make server-load)
+//   GET  /api/log?after=N the event log: the server's lines and stations' syslog
 //   POST /api/restart     restart (applies saved changes)
 //   POST /ota             a signed image into the inactive slot, then restart
 //

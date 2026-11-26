@@ -41,6 +41,7 @@ typedef struct {
     char     timezone[48];           // POSIX TZ
     char     syslog_host[64];        // empty: no syslog
     uint16_t syslog_port;
+    uint8_t  syslog_listen;          // 0 off, 1 on: accept stations' syslog on UDP 514
     uint8_t  led;                    // 0 off, 1 on
 } server_config_t;
 

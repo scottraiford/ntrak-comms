@@ -13,13 +13,13 @@ int main(void)
     CHECK(server_config_check(&c) == NULL);
     CHECK(c.max_users == 44);                                       // the default (50) clipped to the device's limit
     CHECK(!strcmp(c.lobby, "Lobby") && !strcmp(c.sub[0], "Red") && !strcmp(c.sub[3], "Purple") && !c.sub[4][0]);
-    CHECK(c.lobby_hears_all == 1 && c.led == 1 && c.syslog_port == 514);
+    CHECK(c.lobby_hears_all == 1 && c.led == 1 && c.syslog_port == 514 && c.syslog_listen == 1);
 
     // ---- the table: unique keys, known groups, offsets inside the struct, NVS keys within NVS's 15 ----
     size_t nf, ng;
     const scf_field_t *f = server_config_fields(&nf);
     const scf_group_t *g = server_config_groups(&ng);
-    CHECK(nf == 20 && ng == 4);                                  // 2 WiFi, 3 server, 10 channels, 5 system
+    CHECK(nf == 21 && ng == 4);                                  // 2 WiFi, 3 server, 10 channels, 6 system
     for (size_t i = 0; i < nf; i++) {
         CHECK(server_config_field(f[i].key) == &f[i]);
         bool group = false;
