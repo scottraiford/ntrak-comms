@@ -56,5 +56,6 @@ with it.
   the server, and makes discovery accept only that server; put it in the `cert_fp` column.
 - **Button labels.** `Button 1`-`4` are the firmware defaults; labels such as `Dispatch` or
   `Yard` go in the `b<N>_label` columns.
-- **Syslog.** Off. Set `syslog_host` to a machine running a collector to log every connection,
-  join and transmission.
+- **Syslog.** Off. `syslog_to` = `server` sends every connection, join and transmission to the
+  server the station uses, which shows them in its page's Log card (and forwards them to its own
+  syslog host if it has one); `address` sends them to `syslog_host`:`syslog_port` instead.

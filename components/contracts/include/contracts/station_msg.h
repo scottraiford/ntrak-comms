@@ -10,6 +10,9 @@
 #define STATION_BUTTONS   4
 // How a PTT button transmits (docs/ui.md §4): a tap toggles transmission, or it lasts while held.
 enum { STATION_PTT_LATCHING = 0, STATION_PTT_MOMENTARY = 1 };
+// Where the station's syslog goes: nowhere, the server it connects to, or the Syslog host setting.
+enum { STATION_SYSLOG_OFF = 0, STATION_SYSLOG_SERVER = 1, STATION_SYSLOG_ADDRESS = 2 };
+#define STATION_SYSLOG_SERVER_PORT 514   // the server listens for stations' syslog only there
 
 #define STATION_VOLUME_BOOT 75      // the Initial volume setting's default
 #define STATION_STR_MAX  65   // the longest field (cert_fp, 64 hex) plus its terminator
@@ -52,7 +55,8 @@ typedef struct {
     uint8_t  ptt_mode;               // STATION_PTT_LATCHING (0, the default) or STATION_PTT_MOMENTARY
     char     ntp_server[64];         // SNTP fallback when DHCP offers none
     char     timezone[48];           // POSIX TZ string for the clock
-    char     syslog_host[64];        // empty = no logging
+    uint8_t  syslog_to;              // STATION_SYSLOG_*
+    char     syslog_host[64];        // the destination for STATION_SYSLOG_ADDRESS; empty = no logging
     uint16_t syslog_port;
     uint8_t  led_brightness;         // the Module Audio's lights while transmitting, 0..100 %; 0 = off
 } station_config_t;
@@ -62,7 +66,7 @@ typedef enum {
     STATION_FIELD_NAME, STATION_FIELD_HOST, STATION_FIELD_PORT, STATION_FIELD_CERT_FP,
     STATION_FIELD_BUTTON_LABEL, STATION_FIELD_BUTTON_CHANNEL, STATION_FIELD_BUTTON_COLOR,
     STATION_FIELD_BITRATE, STATION_FIELD_INITIAL_VOLUME, STATION_FIELD_SIDETONE, STATION_FIELD_PTT_MODE,
-    STATION_FIELD_NTP_SERVER, STATION_FIELD_TIMEZONE, STATION_FIELD_SYSLOG_HOST, STATION_FIELD_SYSLOG_PORT, STATION_FIELD_LED_BRIGHTNESS,
+    STATION_FIELD_NTP_SERVER, STATION_FIELD_TIMEZONE, STATION_FIELD_SYSLOG_TO, STATION_FIELD_SYSLOG_HOST, STATION_FIELD_SYSLOG_PORT, STATION_FIELD_LED_BRIGHTNESS,
     STATION_FIELD_COUNT,             // one past the last field; the schema covers 0..COUNT-1
 } station_field_t;
 
@@ -158,6 +162,8 @@ typedef struct {
     uint32_t mem_psram_free;
     bool     update_mode;                         // this boot is an update-mode boot (docs/architecture.md, OTA)
     char     version[32];                         // the running firmware's version, stamped by the platform
+    char     server_addr[64];                     // the server's address - configured, or found by discovery - from the
+                                                  // latest connection attempt; kept after a loss; "" before the first
     uint8_t  volume;                              // live earpiece volume 0..100: config.initial_volume at boot, then the PTT drag
     bool     server_scanning;                     // a SERVER_SCAN is under way
     uint8_t  server_count;                        // what the last discovery found

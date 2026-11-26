@@ -23,6 +23,7 @@ bool station_config_set_field(station_config_t *c, int field, int index, const c
     case STATION_FIELD_PTT_MODE:       c->ptt_mode = arg == STATION_PTT_MOMENTARY ? STATION_PTT_MOMENTARY : STATION_PTT_LATCHING; return true;
     case STATION_FIELD_NTP_SERVER:     put(c->ntp_server, sizeof c->ntp_server, str); return true;
     case STATION_FIELD_TIMEZONE:       put(c->timezone, sizeof c->timezone, str); return true;
+    case STATION_FIELD_SYSLOG_TO:      c->syslog_to = (uint8_t)(arg == STATION_SYSLOG_SERVER || arg == STATION_SYSLOG_ADDRESS ? arg : STATION_SYSLOG_OFF); return true;
     case STATION_FIELD_SYSLOG_HOST:    put(c->syslog_host, sizeof c->syslog_host, str); return true;
     case STATION_FIELD_SYSLOG_PORT:    c->syslog_port = (uint16_t)arg; return true;
     case STATION_FIELD_LED_BRIGHTNESS: c->led_brightness = (uint8_t)(arg < 0 ? 0 : arg > 100 ? 100 : arg); return true;
@@ -50,6 +51,7 @@ bool station_config_get_field(const station_config_t *c, int field, int index, c
     case STATION_FIELD_PTT_MODE:       snprintf(out, cap, "%u", c->ptt_mode); return true;
     case STATION_FIELD_NTP_SERVER:     snprintf(out, cap, "%s", c->ntp_server); return true;
     case STATION_FIELD_TIMEZONE:       snprintf(out, cap, "%s", c->timezone); return true;
+    case STATION_FIELD_SYSLOG_TO:      snprintf(out, cap, "%u", c->syslog_to); return true;
     case STATION_FIELD_SYSLOG_HOST:    snprintf(out, cap, "%s", c->syslog_host); return true;
     case STATION_FIELD_SYSLOG_PORT:    snprintf(out, cap, "%u", c->syslog_port); return true;
     case STATION_FIELD_LED_BRIGHTNESS: snprintf(out, cap, "%u", c->led_brightness); return true;

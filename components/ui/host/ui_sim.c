@@ -214,7 +214,7 @@ static void fs_init(bool configured)
     c->port = 64738; c->bitrate = 32000; c->sidetone_db = -12; c->initial_volume = STATION_VOLUME_BOOT; c->led_brightness = 100;
     fs.snap.volume = c->initial_volume;
     snprintf(c->ntp_server, sizeof c->ntp_server, "pool.ntp.org"); snprintf(c->timezone, sizeof c->timezone, "EST5EDT,M3.2.0,M11.1.0");
-    snprintf(c->syslog_host, sizeof c->syslog_host, "192.168.8.1"); c->syslog_port = 514;
+    snprintf(c->syslog_host, sizeof c->syslog_host, "192.168.8.1"); c->syslog_port = 514; c->syslog_to = STATION_SYSLOG_ADDRESS;
     const char *labels[] = { "Dispatch", "Yard", "Mainline East", "Helpers" };
     const char *chans[] = { "Lobby", "Red", "Blue", "Nonexistent" };
     for (int i = 0; i < STATION_BUTTONS; i++) {
@@ -391,6 +391,13 @@ static void s_rescanned(void)    { shot("config-server-list"); }
 static void s_save_down(void)    { sdl_mouse(SDL_MOUSEMOTION, 288, 18); sdl_mouse(SDL_MOUSEBUTTONDOWN, 288, 18); }
 static void s_save_up(void)      { sdl_mouse(SDL_MOUSEBUTTONUP, 288, 18); }
 static void s_saved(void)        { shot("config-audio-server-pinned"); }
+// Syslog to the server: the choice, picked with a real tap, then the System pane without the
+// address fields and naming where the lines go.
+static void s_syslog_choice(void) { ui_debug_close_config(); snprintf(fs.snap.server_addr, sizeof fs.snap.server_addr, "192.168.1.1");
+                                    ui_open_config(); ui_config_debug_goto(6, 3); ui_config_debug_goto(10, STATION_FIELD_SYSLOG_TO); shot("config-syslog-to"); }
+static void s_syslog_down(void)   { sdl_mouse(SDL_MOUSEMOTION, 120, 216); sdl_mouse(SDL_MOUSEBUTTONDOWN, 120, 216); }
+static void s_syslog_up(void)     { sdl_mouse(SDL_MOUSEBUTTONUP, 120, 216); }
+static void s_syslog_shot(void)   { shot("config-system-syslog-server"); }
 static void s_done(void)
 {
     note_lv_heap();
@@ -410,7 +417,8 @@ static const step_t tour[] = {
     { 15100, s_chanlist }, { 15250, s_audio_limited }, { 15400, s_deny }, { 15700, s_denied }, { 16100, s_reconnecting },
     { 16500, s_update_on }, { 18000, s_update_splash }, { 18200, s_update_root },
     { 18300, s_choose }, { 18400, s_choose_open }, { 18500, s_pick_down }, { 18600, s_pick_up }, { 18700, s_picked },
-    { 18800, s_rescan }, { 19300, s_rescanned }, { 19400, s_save_down }, { 19500, s_save_up }, { 19650, s_saved }, { 19800, s_done },
+    { 18800, s_rescan }, { 19300, s_rescanned }, { 19400, s_save_down }, { 19500, s_save_up }, { 19650, s_saved },
+    { 19800, s_syslog_choice }, { 19900, s_syslog_down }, { 20000, s_syslog_up }, { 20150, s_syslog_shot }, { 20300, s_done },
 };
 
 // ---------------------------------------------------------------- main

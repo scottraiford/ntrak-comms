@@ -130,7 +130,7 @@ static const char *CSV_HEADER =
     "station,name,wifi_ssid,wifi_psk,host,port,cert_fp,"
     "b1_label,b1_channel,b1_color,b2_label,b2_channel,b2_color,"
     "b3_label,b3_channel,b3_color,b4_label,b4_channel,b4_color,bitrate,initial_volume,sidetone_db,ptt_mode,"
-    "ntp_server,timezone,syslog_host,syslog_port,led_brightness";
+    "ntp_server,timezone,syslog_to,syslog_host,syslog_port,led_brightness";
 
 // Splits a CSV line in place; a field in double quotes may hold commas (the time zone does).
 static int split(char *line, char **f, int max)
@@ -169,7 +169,7 @@ static bool column_field(const char *col, int *field, int *index)
         { "name", STATION_FIELD_NAME }, { "wifi_ssid", STATION_FIELD_WIFI_SSID }, { "wifi_psk", STATION_FIELD_WIFI_PSK },
         { "host", STATION_FIELD_HOST }, { "port", STATION_FIELD_PORT }, { "cert_fp", STATION_FIELD_CERT_FP },
         { "bitrate", STATION_FIELD_BITRATE }, { "initial_volume", STATION_FIELD_INITIAL_VOLUME }, { "sidetone_db", STATION_FIELD_SIDETONE }, { "ptt_mode", STATION_FIELD_PTT_MODE },
-        { "ntp_server", STATION_FIELD_NTP_SERVER }, { "timezone", STATION_FIELD_TIMEZONE },
+        { "ntp_server", STATION_FIELD_NTP_SERVER }, { "timezone", STATION_FIELD_TIMEZONE }, { "syslog_to", STATION_FIELD_SYSLOG_TO },
         { "syslog_host", STATION_FIELD_SYSLOG_HOST }, { "syslog_port", STATION_FIELD_SYSLOG_PORT }, { "led_brightness", STATION_FIELD_LED_BRIGHTNESS },
     };
     *index = 0;
@@ -195,7 +195,7 @@ static void cfg_row(const station_config_t *c, const char *station, char *out, s
     static const char *cols[] = { "name", "wifi_ssid", "wifi_psk", "host", "port", "cert_fp",
         "b1_label", "b1_channel", "b1_color", "b2_label", "b2_channel", "b2_color",
         "b3_label", "b3_channel", "b3_color", "b4_label", "b4_channel", "b4_color", "bitrate", "initial_volume", "sidetone_db", "ptt_mode",
-        "ntp_server", "timezone", "syslog_host", "syslog_port", "led_brightness" };
+        "ntp_server", "timezone", "syslog_to", "syslog_host", "syslog_port", "led_brightness" };
     size_t n = (size_t)snprintf(out, cap, "%s", station);
     for (size_t k = 0; k < sizeof cols / sizeof cols[0] && n < cap; k++) {
         char v[80] = "";
@@ -314,12 +314,22 @@ static void op_volume(void *c, uint8_t v) { (void)c; a_volume = v; }
 static void op_bitrate(void *c, uint32_t b) { (void)c; a_bitrate = (int)b; fprintf(stderr, "encoder bitrate %u bps\n", (unsigned)b); }
 // Syslog over UDP, like the device; `nc -ul 514` on this Mac shows the lines.
 static int syslog_fd = -1; static struct sockaddr_in syslog_addr; static char syslog_host[64]; static uint16_t syslog_port;
+static bool syslog_failed;                                   // this destination did not resolve; the next one is tried afresh
+static void syslog_target(const station_config_t *cfg, const char *server_addr)
+{
+    char h[64]; uint16_t p = 0;
+    if (!station_syslog_dest(cfg, server_addr, h, sizeof h, &p)) h[0] = 0;
+    if (!strcmp(h, syslog_host) && p == syslog_port) return;
+    if (syslog_fd >= 0) close(syslog_fd);
+    syslog_fd = -1; syslog_failed = false;
+    snprintf(syslog_host, sizeof syslog_host, "%s", h); syslog_port = p;
+}
 static void syslog_send(const char *line, size_t len)
 {
-    if (!len || !syslog_host[0]) return;
+    if (!len || !syslog_host[0] || syslog_failed) return;
     if (syslog_fd < 0) {
         struct addrinfo hints = { .ai_family = AF_INET, .ai_socktype = SOCK_DGRAM }, *res = NULL;
-        if (getaddrinfo(syslog_host, NULL, &hints, &res) != 0 || !res) { syslog_host[0] = 0; fprintf(stderr, "syslog host not found\n"); return; }
+        if (getaddrinfo(syslog_host, NULL, &hints, &res) != 0 || !res) { syslog_failed = true; fprintf(stderr, "syslog host not found\n"); return; }
         syslog_addr = *(struct sockaddr_in *)res->ai_addr; syslog_addr.sin_port = htons(syslog_port); freeaddrinfo(res);
         syslog_fd = socket(AF_INET, SOCK_DGRAM, 0);
     }
@@ -334,9 +344,11 @@ static void op_save(void *c, const station_config_t *cfg)
     csv_save(csv_path, station_id, cfg);
     a_sidetone = cfg->sidetone_db;
     char line[512]; station_syslog_ctx_t sc = syslog_ctx();
-    pthread_mutex_lock(&snap_m); size_t n = station_syslog_config(line, sizeof line, &prev_cfg, cfg, &snap_shared, &sc); pthread_mutex_unlock(&snap_m);
+    pthread_mutex_lock(&snap_m);
+    size_t n = station_syslog_config(line, sizeof line, &prev_cfg, cfg, &snap_shared, &sc);
+    syslog_target(cfg, snap_shared.server_addr);
+    pthread_mutex_unlock(&snap_m);
     if (strcmp(prev_cfg.timezone, cfg->timezone)) apply_timezone(cfg->timezone);
-    if (strcmp(prev_cfg.syslog_host, cfg->syslog_host) || prev_cfg.syslog_port != cfg->syslog_port) { if (syslog_fd >= 0) close(syslog_fd); syslog_fd = -1; snprintf(syslog_host, sizeof syslog_host, "%s", cfg->syslog_host); syslog_port = cfg->syslog_port; }
     prev_cfg = *cfg;
     syslog_send(line, n);
 }
@@ -358,6 +370,7 @@ static void op_publish(void *c, const station_evt_t *ev, const station_snapshot_
     snprintf(snap_shared.version, sizeof snap_shared.version, "%s", NTRAK_VERSION);
     char line[512]; station_syslog_ctx_t sc = syslog_ctx();
     size_t n = station_syslog_event(line, sizeof line, ev, snap, &sc);
+    syslog_target(&snap->config, snap->server_addr);         // "the server" follows it as it is found
     pthread_mutex_unlock(&snap_m);
     syslog_send(line, n);
     if (!mq_push(&evt_q, ev)) fprintf(stderr, "event queue full\n");
@@ -506,7 +519,9 @@ int main(int argc, char **argv)
 
     station_config_t cfg;
     cfg_defaults(&cfg);
+    cfg.syslog_to = 0xff;                                    // unset: decided below, as the device decides it
     if (!csv_load(csv_path, station_id, &cfg)) fprintf(stderr, "no row '%s' in %s; using defaults (save in the configuration UI to create it)\n", station_id, csv_path);
+    if (cfg.syslog_to == 0xff) cfg.syslog_to = cfg.syslog_host[0] ? STATION_SYSLOG_ADDRESS : STATION_SYSLOG_OFF;   // a row from before Syslog to
     if (server) snprintf(cfg.host, sizeof cfg.host, "%s", server);
     snprintf(cfg.wifi_ssid, sizeof cfg.wifi_ssid, "mac");     // the Mac has a network; the core proceeds to the server
     find_local_ip();
@@ -555,7 +570,7 @@ int main(int argc, char **argv)
     };
     prev_cfg = cfg;
     apply_timezone(cfg.timezone);
-    snprintf(syslog_host, sizeof syslog_host, "%s", cfg.syslog_host); syslog_port = cfg.syslog_port;
+    syslog_target(&cfg, NULL);
     core = station_core_create(&ops, &cfg);                 // publishes BOOT/WIFI_CONNECTING into evt_q
     station_core_set_update_mode(core, update_mode, web_port);
     station_bridge_set_core(bridge, core);

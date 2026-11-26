@@ -8,7 +8,9 @@
 //
 // Facility is local0. The timestamp is "-" until the clock has been set.
 
+#include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <time.h>
 #include "contracts/station_msg.h"
 
@@ -28,6 +30,11 @@ size_t station_syslog_kvn(char *msg, size_t cap, size_t len, const char *key, lo
 // syslog-safe (spaces to '-', ASCII only; "-" when empty).
 size_t station_syslog_line(char *out, size_t cap, const station_snapshot_t *snap, const station_syslog_ctx_t *ctx,
                            int severity, const char *msgid, const char *msg);
+
+// Where lines go now: the Syslog host and port, or the server's address (snapshot.server_addr)
+// and port 514, per cfg->syslog_to. False when they go nowhere: off, no host set, or the
+// server not yet known (lines before the first connection attempt are dropped).
+bool station_syslog_dest(const station_config_t *cfg, const char *server_addr, char *host, size_t cap, uint16_t *port);
 
 // A station event as a line; 0 when the event is not worth a line (status ticks, scans, list refreshes).
 size_t station_syslog_event(char *out, size_t cap, const station_evt_t *ev, const station_snapshot_t *snap,

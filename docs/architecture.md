@@ -313,8 +313,12 @@ plus the glue's own moments: `boot` (version, reset reason, mode, pending-verify
 `remote_config` enter/leave, `ota` written/rejected, `rollback` confirmed, `time` synced. Events
 map to MSGIDs `state`, `join`, `ptt`, `talker`, `error`; status ticks, scans and channel-list
 refreshes are not logged. Transport is one UDP socket opened lazily (a failed lookup retries a
-minute later), `sendto` from the station task, never from `audio`; `syslog_host` empty turns it
-off. The Mac app sends the same lines (`nc -ul 514` to watch). Cost: ~0.5 KB of internal RAM for
+minute later), `sendto` from the station task, never from `audio`. **Syslog to** picks the
+destination (`station_syslog_dest`): Off; **The server** - the address of the server the station
+connects to, configured or found by discovery (`snapshot.server_addr`, kept after a loss), at port
+514, where the server shows the lines in its page's log (`docs/server.md`); or **Address** - the
+Syslog host and port. The glue re-derives it on every event, so a server found at a new address
+is followed; with The server, lines before the first connection attempt go nowhere. The Mac app sends the same lines (`nc -ul 514` to watch). Cost: ~0.5 KB of internal RAM for
 the socket, ~5 KB of flash.
 
 ## What `main` does

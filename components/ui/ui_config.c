@@ -498,8 +498,13 @@ static void render_info(void)
         const station_group_t *g = station_groups(&ng);
         if (fr->index < (int)ng && !strcmp(g[fr->index].id, "system")) {
             info_line("Clock: %s", clock_text());
-            if (edit.syslog_host[0]) { snprintf(buf, sizeof buf, "%s:%u", edit.syslog_host, edit.syslog_port); info_line("Syslog: %s", buf); }
-            else info_line("Syslog: %s", "off");
+            if (edit.syslog_to == STATION_SYSLOG_SERVER) {
+                if (s->server_addr[0]) snprintf(buf, sizeof buf, "the server, %s:%u", s->server_addr, STATION_SYSLOG_SERVER_PORT);
+                else snprintf(buf, sizeof buf, "the server, once found");
+                info_line("Syslog: %s", buf);
+            } else if (edit.syslog_to == STATION_SYSLOG_ADDRESS && edit.syslog_host[0]) {
+                snprintf(buf, sizeof buf, "%s:%u", edit.syslog_host, edit.syslog_port); info_line("Syslog: %s", buf);
+            } else info_line("Syslog: %s", "off");
             info_line("Firmware: %s", s->version);
             break;
         }
@@ -588,6 +593,8 @@ static void render_list(void)
         const station_group_t *g = station_groups(&ng);
         for (size_t k = 0; k < n; k++) {
             if (sc[k].per_button || fr->index >= (int)ng || strcmp(sc[k].group, g[fr->index].id)) continue;
+            if ((sc[k].field == STATION_FIELD_SYSLOG_HOST || sc[k].field == STATION_FIELD_SYSLOG_PORT) &&
+                edit.syslog_to != STATION_SYSLOG_ADDRESS) continue;     // only an Address needs them
             if (sc[k].kind == STATION_KIND_DB) { item_kv(sc[k].label, sidetone_name(edit.sidetone_db), field_cb, sc[k].field); continue; }
             if (sc[k].kind == STATION_KIND_CHOICE) { item_kv(sc[k].label, choice_name(sc[k].field, 0), field_cb, sc[k].field); continue; }
             if (sc[k].field == STATION_FIELD_HOST) { item_kv(sc[k].label, server_text(), field_cb, sc[k].field); continue; }

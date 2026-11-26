@@ -93,6 +93,20 @@ static bool syslog_ready(void)
     return true;
 }
 
+// The destination as the configuration and the server's address make it now; a change closes
+// the socket so the next line resolves the new one.
+static void syslog_target(const station_config_t *cfg, const char *server_addr)
+{
+    char h[64];
+    uint16_t p = 0;
+    if (!station_syslog_dest(cfg, server_addr, h, sizeof h, &p)) h[0] = 0;
+    if (!strcmp(h, syslog_host) && p == syslog_port) return;
+    syslog_close();
+    syslog_retry_at = 0;
+    snprintf(syslog_host, sizeof syslog_host, "%s", h);
+    syslog_port = p;
+}
+
 static void syslog_send(const char *line, size_t len)
 {
     if (len && syslog_ready()) sendto(syslog_fd, line, len, 0, (struct sockaddr *)&syslog_addr, sizeof syslog_addr);
@@ -109,6 +123,7 @@ void station_log_event(int severity, const char *msgid, const char *msg)
     station_syslog_ctx_t ctx = syslog_ctx();
     xSemaphoreTake(contracts->snapshot_mutex, portMAX_DELAY);
     size_t n = station_syslog_line(line, sizeof line, contracts->snapshot, &ctx, severity, msgid, msg);
+    syslog_target(&contracts->snapshot->config, contracts->snapshot->server_addr);
     xSemaphoreGive(contracts->snapshot_mutex);
     syslog_send(line, n);
 }
@@ -340,14 +355,11 @@ static void op_config_save(void *ctx, const station_config_t *cfg)
         station_syslog_ctx_t sc = syslog_ctx();
         xSemaphoreTake(contracts->snapshot_mutex, portMAX_DELAY);
         size_t n = station_syslog_config(line, sizeof line, prev_cfg, cfg, contracts->snapshot, &sc);
+        syslog_target(cfg, contracts->snapshot->server_addr);
         xSemaphoreGive(contracts->snapshot_mutex);
         if (strcmp(prev_cfg->timezone, cfg->timezone)) apply_timezone(cfg->timezone);
         if (prev_cfg->led_brightness != cfg->led_brightness) bsp_module_led_brightness(cfg->led_brightness);
         if (strcmp(prev_cfg->ntp_server, cfg->ntp_server)) { esp_netif_sntp_deinit(); sntp_setup(cfg->ntp_server); if (wifi_up_once) esp_netif_sntp_start(); }
-        if (strcmp(prev_cfg->syslog_host, cfg->syslog_host) || prev_cfg->syslog_port != cfg->syslog_port) {
-            syslog_close(); syslog_retry_at = 0;
-            snprintf(syslog_host, sizeof syslog_host, "%s", cfg->syslog_host); syslog_port = cfg->syslog_port;
-        }
         *prev_cfg = *cfg;
         syslog_send(line, n);                                    // after the new destination applies
     }
@@ -366,6 +378,7 @@ static void op_publish(void *ctx, const station_evt_t *ev, const station_snapsho
     {
         char line[512];
         station_syslog_ctx_t sc = syslog_ctx();
+        syslog_target(&snap->config, snap->server_addr);          // "the server" follows it as it is found
         syslog_send(line, station_syslog_event(line, sizeof line, ev, snap, &sc));
     }
     if (xQueueSend(contracts->evt_q, ev, 0) != pdTRUE) ESP_LOGW(TAG, "event queue full, dropped %d", ev->kind);
@@ -491,7 +504,7 @@ esp_err_t station_init(contracts_t *c)
     apply_audio_settings(&cfg);
     apply_timezone(cfg.timezone);
     bsp_module_led_brightness(cfg.led_brightness);
-    snprintf(syslog_host, sizeof syslog_host, "%s", cfg.syslog_host); syslog_port = cfg.syslog_port;
+    syslog_target(&cfg, NULL);
     prev_cfg = heap_caps_malloc(sizeof *prev_cfg, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (prev_cfg) *prev_cfg = cfg;
 

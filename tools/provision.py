@@ -40,6 +40,7 @@ FIELDS = {
     "sidetone_db": ("audio",   "sidetone_db", "i8",     n(-60, 0)),
     "ntp_server":  ("system",  "ntp",         "string", s(63)),
     "timezone":    ("system",  "tz",          "string", s(47)),   # POSIX TZ; quote it in the CSV, it holds commas
+    "syslog_to":   ("system",  "syslog_to",   "u8",     lambda v: {"off": "0", "server": "1", "address": "2"}.get(v.lower(), n(0, 2)(v))),   # empty: address if syslog_host is set, else off
     "syslog_host": ("system",  "syslog",      "string", s(63)),
     "syslog_port": ("system",  "syslog_port", "u16",    n(1, 65535)),
     "led_brightness": ("system", "led_bright", "u8",    n(0, 100)),

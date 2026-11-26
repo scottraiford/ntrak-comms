@@ -137,6 +137,7 @@ static void connect_server(station_core_t *s)
     s->found[0] = 0;
     const station_config_t *cfg = &s->snap.config;
     if (cfg->host[0]) {
+        snprintf(s->snap.server_addr, sizeof s->snap.server_addr, "%s", cfg->host);
         set_reason(s, NULL);
         set_state(s, STATION_STATE_CONNECTING);
         s->ops.server_connect(s->ops.ctx, cfg);
@@ -163,6 +164,7 @@ static void connect_server(station_core_t *s)
     }
     snprintf(s->found, sizeof s->found, "%.27s at %s", pick->name[0] ? pick->name : "server", pick->host);   // fits the reason
     set_reason(s, s->found);
+    snprintf(s->snap.server_addr, sizeof s->snap.server_addr, "%s", pick->host);
     station_config_t c = *cfg;
     snprintf(c.host, sizeof c.host, "%s", pick->host);
     c.port = pick->port;

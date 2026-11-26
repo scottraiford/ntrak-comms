@@ -595,6 +595,45 @@ int main(void)
         station_syslog_config(line, sizeof line, &a, &b, &sn, &ctx);
         CHECK(!strcmp(line, "<133>1 2025-01-01T00:00:00Z Yard-tower ntrak-comms - config - wifi_psk=\"***\" b3_label=\"Yard\" bitrate=24000"));
         CHECK(station_syslog_config(line, sizeof line, &a, &a, &sn, &ctx) == 0);
+        b = a; b.syslog_to = STATION_SYSLOG_SERVER;
+        station_syslog_config(line, sizeof line, &a, &b, &sn, &ctx);
+        CHECK(strstr(line, " - config - syslog_to=\"The server\"") != NULL);
+    }
+
+    // ---- where syslog goes: off, an address, or the server the station connects to ----
+    {
+        station_config_t sc = { .syslog_port = 1514 };
+        char h[64]; uint16_t port = 0;
+        CHECK(!station_syslog_dest(&sc, "10.0.0.9", h, sizeof h, &port));             // off
+        sc.syslog_to = STATION_SYSLOG_ADDRESS;
+        CHECK(!station_syslog_dest(&sc, "10.0.0.9", h, sizeof h, &port));             // an Address with none set
+        snprintf(sc.syslog_host, sizeof sc.syslog_host, "logs.local");
+        CHECK(station_syslog_dest(&sc, "10.0.0.9", h, sizeof h, &port) && !strcmp(h, "logs.local") && port == 1514);
+        sc.syslog_to = STATION_SYSLOG_SERVER;
+        CHECK(!station_syslog_dest(&sc, "", h, sizeof h, &port));                     // not found yet: nowhere
+        CHECK(!station_syslog_dest(&sc, NULL, h, sizeof h, &port));
+        CHECK(station_syslog_dest(&sc, "10.0.0.9", h, sizeof h, &port) && !strcmp(h, "10.0.0.9") && port == 514);
+        station_config_set_field(&sc, STATION_FIELD_SYSLOG_TO, 0, NULL, 7);            // out of range: off
+        CHECK(sc.syslog_to == STATION_SYSLOG_OFF);
+
+        // the snapshot carries the server's address: configured, or found; kept after a loss
+        reset_log(); disc_n = 1; strcpy(disc[0].host, "10.0.0.9");
+        station_config_t cc = configured();
+        station_core_t *cs = station_core_create(&ops, &cc);
+        CHECK(station_core_snapshot(cs)->server_addr[0] == 0);
+        station_core_on_wifi_up(cs, "10.0.0.7");
+        CHECK(!strcmp(station_core_snapshot(cs)->server_addr, "10.0.0.1"));
+        station_core_destroy(cs);
+        cc.host[0] = 0;
+        cs = station_core_create(&ops, &cc);
+        station_core_on_wifi_up(cs, "10.0.0.7");
+        CHECK(!strcmp(station_core_snapshot(cs)->server_addr, "10.0.0.9"));
+        station_core_on_server_connected(cs);
+        station_core_on_server_lost(cs, -2, "server unreachable");
+        disc_n = 0;
+        clock_ms += STATION_BACKOFF_MAX_MS; station_core_tick(cs);
+        CHECK(!strcmp(station_core_snapshot(cs)->server_addr, "10.0.0.9"));            // nothing found: the last one stands
+        station_core_destroy(cs);
     }
     DONE();
 }

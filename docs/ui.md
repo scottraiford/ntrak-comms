@@ -188,7 +188,7 @@ The data model (`station_nvs.c`):
 | `station` | `host`, `port`, `cert_fp` | str, u16, str | Audio configuration pane |
 | `ch0`..`ch3` | `label`, `channel`, `color` | str, str (path, ≤63), u8 | `color` indexes the palette |
 | `audio` | `bitrate`, `init_vol`, `sidetone_db`, `ptt_mode` | u32, u8, i8, u8 | init_vol: the volume at boot, 0..100 (the PTT drag is never stored); sidetone: -60 = off, never above 0; ptt_mode: 0 latching (default), 1 momentary |
-| `system` | `ntp`, `tz`, `syslog`, `syslog_port` | str, str, str, u16 | SNTP fallback server, POSIX TZ, syslog destination (empty = off) |
+| `system` | `ntp`, `tz`, `syslog_to`, `syslog`, `syslog_port` | str, str, u8, str, u16 | SNTP fallback server, POSIX TZ; syslog_to: 0 off, 1 the server (port 514), 2 the `syslog` host and port - absent, as before it existed, it is 2 when `syslog` is set and 0 otherwise |
 | `station` | `update` | u8 | set by `Enable remote configuration`; the next boot serves the page, and leaving the mode clears it |
 | `station` | `chans` | blob | the server's channel paths as last seen, '\n'-joined, for the page and the touch list in that mode |
 
@@ -275,7 +275,9 @@ drag pressed a button and that a still press still does.
 **The root pane shows the clock** (`Clock: Mon Oct 26 01:02`, local time to the minute, refreshed
 by the status tick; `not set` until SNTP has run) above the memory line; the information area
 grew to 112 px so a wrapped status, the clock and the memory line all fit. The System pane's
-information area shows the clock, the syslog destination and the firmware version.
+information area shows the clock, the syslog destination and the firmware version. **Syslog to**
+is a choice - Off, The server, Address - and the Syslog host and port items are listed only with
+Address; with The server the information area names the server's address, or "once found".
 
 **The root pane shows memory**: "Memory: 203 KB + 7.7 MB PSRAM free" - free internal heap and
 free PSRAM, stamped by the device glue at every publish (`heap_caps_get_free_size`) and refreshed
