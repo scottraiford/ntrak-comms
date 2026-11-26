@@ -1,5 +1,5 @@
 #include "check.h"
-#include "pb.h"
+#include "mumble_wire/pb.h"
 #include <string.h>
 
 int main(void)

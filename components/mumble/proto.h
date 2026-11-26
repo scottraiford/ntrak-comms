@@ -8,13 +8,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "mumble/mumble.h"
-
-enum {
-    MT_VERSION = 0, MT_UDPTUNNEL = 1, MT_AUTHENTICATE = 2, MT_PING = 3, MT_REJECT = 4,
-    MT_SERVERSYNC = 5, MT_CHANNELREMOVE = 6, MT_CHANNELSTATE = 7, MT_USERREMOVE = 8,
-    MT_USERSTATE = 9, MT_TEXTMESSAGE = 11, MT_PERMISSIONDENIED = 12, MT_CRYPTSETUP = 15,
-    MT_CODECVERSION = 21, MT_SERVERCONFIG = 24,
-};
+#include "mumble_wire/wire.h"          // the MT_* message type ids
 
 // ---- encoders: return payload length, 0 if it did not fit ----
 size_t proto_encode_version(uint8_t *buf, size_t cap, uint32_t version,

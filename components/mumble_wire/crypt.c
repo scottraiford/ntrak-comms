@@ -1,4 +1,4 @@
-#include "crypt.h"
+#include "mumble_wire/crypt.h"
 #include <string.h>
 
 #define BS 16
@@ -99,19 +99,19 @@ static bool ocb_decrypt(mumble_crypt_t *c, const uint8_t *enc, uint8_t *plain, s
     return ok;
 }
 
-void mumble_crypt_init(mumble_crypt_t *c, const uint8_t key[16], const uint8_t client_nonce[16],
-                       const uint8_t server_nonce[16])
+void mumble_crypt_init(mumble_crypt_t *c, const uint8_t key[16], const uint8_t encrypt_nonce[16],
+                       const uint8_t decrypt_nonce[16])
 {
     memset(c, 0, sizeof *c);
     aes128_set_key(&c->aes, key);
-    memcpy(c->encrypt_iv, client_nonce, 16);
-    memcpy(c->decrypt_iv, server_nonce, 16);
+    memcpy(c->encrypt_iv, encrypt_nonce, 16);
+    memcpy(c->decrypt_iv, decrypt_nonce, 16);
     c->ready = true;
 }
 
-void mumble_crypt_set_decrypt_iv(mumble_crypt_t *c, const uint8_t server_nonce[16])
+void mumble_crypt_set_decrypt_iv(mumble_crypt_t *c, const uint8_t peer_nonce[16])
 {
-    memcpy(c->decrypt_iv, server_nonce, 16);
+    memcpy(c->decrypt_iv, peer_nonce, 16);
 }
 
 void mumble_crypt_encrypt(mumble_crypt_t *c, const uint8_t *plain, size_t len, uint8_t *dst)

@@ -1,4 +1,4 @@
-#include "pb.h"
+#include "mumble_wire/pb.h"
 #include <string.h>
 
 static void put_varint(pb_writer_t *w, uint64_t v)

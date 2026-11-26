@@ -1,4 +1,4 @@
-#include "mvarint.h"
+#include "mumble_wire/mvarint.h"
 
 size_t mvarint_encode(uint8_t *out, size_t cap, int64_t v)
 {

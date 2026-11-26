@@ -132,7 +132,7 @@ No complete public ESP32 Mumble voice client appeared to exist - the projects th
 at the control channel - so this one is written from scratch, host-buildable, with no ESP-IDF
 header:
 
-1. **TLS/TCP control channel.** A hand-rolled protobuf codec (`pb.c`, the dozen message types
+1. **TLS/TCP control channel.** A hand-rolled protobuf codec (`components/mumble_wire/pb.c`, shared with the server; the dozen message types
    the client needs, no generator): `Version`, `Authenticate`, `CryptSetup`, `ServerSync`,
    `ChannelState`/`ChannelRemove`, `UserState`/`UserRemove`, `PermissionDenied`, `Reject`,
    `Ping`, `UDPTunnel`. Servers almost universally use self-signed certificates, so the client

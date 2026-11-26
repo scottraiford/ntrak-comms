@@ -1,6 +1,6 @@
 #include "check.h"
-#include "aes128.h"
-#include "crypt.h"
+#include "mumble_wire/aes128.h"
+#include "mumble_wire/crypt.h"
 #include <string.h>
 
 int main(void)

@@ -220,8 +220,10 @@ HOST_CC        ?= cc
 OPENSSL_DIR    ?= $(shell brew --prefix openssl@3 2>/dev/null)
 HOST_CFLAGS    := -std=gnu17 -g -O1 -Wall -Wextra -Wno-unused-parameter \
                   -Icomponents/contracts/include -Icomponents/contracts/host
-MUMBLE_CFLAGS  := -Icomponents/mumble -Icomponents/mumble/include -Icomponents/mumble/host
-MUMBLE_SRCS    := $(wildcard components/mumble/*.c)
+MUMBLE_CFLAGS  := -Icomponents/mumble -Icomponents/mumble/include -Icomponents/mumble/host -Icomponents/mumble_wire/include
+WIRE_SRCS      := $(wildcard components/mumble_wire/*.c)
+MUMBLE_SRCS    := $(wildcard components/mumble/*.c) $(WIRE_SRCS)
+WIRE_TESTS     := $(patsubst components/mumble_wire/host/test_%.c,$(HOST_BUILD)/test_%,$(wildcard components/mumble_wire/host/test_*.c))
 MUMBLE_TESTS   := $(patsubst components/mumble/host/test_%.c,$(HOST_BUILD)/test_%,$(wildcard components/mumble/host/test_*.c))
 UI_TESTS       := $(HOST_BUILD)/test_gesture
 STATION_TESTS  := $(HOST_BUILD)/test_station
@@ -250,8 +252,11 @@ UI_CFLAGS      := -Icomponents/ui -Icomponents/ui/include
 
 .PHONY: host-test host-cli host-itest host-voice ui-sim ui-shots logo mac mac-app mac-run
 
-host-test: $(MUMBLE_TESTS) $(UI_TESTS) $(STATION_TESTS) $(AUDIO_TESTS)
+host-test: $(WIRE_TESTS) $(MUMBLE_TESTS) $(UI_TESTS) $(STATION_TESTS) $(AUDIO_TESTS)
 	@for t in $^; do printf '%-26s ' "$$t"; $$t || exit 1; done
+
+$(HOST_BUILD)/test_%: components/mumble_wire/host/test_%.c $(WIRE_SRCS) | $(HOST_BUILD)
+	@$(HOST_CC) $(HOST_CFLAGS) -Icomponents/mumble_wire/include -o $@ $(filter %.c,$^)
 
 $(HOST_BUILD)/test_%: components/mumble/host/test_%.c $(MUMBLE_SRCS) | $(HOST_BUILD)
 	@$(HOST_CC) $(HOST_CFLAGS) $(MUMBLE_CFLAGS) -o $@ $(filter %.c,$^)

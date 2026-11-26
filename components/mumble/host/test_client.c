@@ -5,8 +5,8 @@
 
 #include "check.h"
 #include "mumble/mumble.h"
-#include "mvarint.h"
-#include "pb.h"
+#include "mumble_wire/mvarint.h"
+#include "mumble_wire/pb.h"
 #include "proto.h"
 #include <string.h>
 
