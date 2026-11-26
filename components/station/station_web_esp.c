@@ -184,14 +184,14 @@ static void restart_cb(void *arg) { (void)arg; esp_restart(); }
 static esp_err_t post_image(httpd_req_t *req)
 {
     const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
-    if (!part) return reply_text(req, "500 Internal Server Error", "no inactive OTA partition");
+    if (!part) return reply_text(req, "500 Internal Server Error", "This station has no space set aside for an update.");
     char msg[200];
     if (req->content_len == 0 || req->content_len > part->size) {
-        snprintf(msg, sizeof msg, "Rejected: %u bytes does not fit the %u-byte slot %s.", (unsigned)req->content_len, (unsigned)part->size, part->label);
+        snprintf(msg, sizeof msg, "Rejected: the file (%u bytes) is not a firmware image that fits this station (up to %u bytes).", (unsigned)req->content_len, (unsigned)part->size);
         return reply_text(req, "400 Bad Request", msg);
     }
     uint8_t *buf = heap_caps_malloc(OTA_CHUNK, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    if (!buf) return reply_text(req, "500 Internal Server Error", "no memory for the receive buffer");
+    if (!buf) return reply_text(req, "500 Internal Server Error", "The station is short of memory; restart it and try again.");
 
     ESP_LOGI(TAG, "receiving %u bytes into %s", (unsigned)req->content_len, part->label);
     esp_ota_handle_t h = 0;
@@ -204,14 +204,15 @@ static esp_err_t post_image(httpd_req_t *req)
         err = esp_ota_write(h, buf, (size_t)n);
         left -= (size_t)n;
     }
-    if (err == ESP_OK) err = esp_ota_end(h);          // header, checksum, SHA-256 and the signature block
+    if (err == ESP_OK) err = esp_ota_end(h);          // header, chip, checksum and SHA-256
     else if (h) esp_ota_abort(h);
     if (err == ESP_OK) err = esp_ota_set_boot_partition(part);
     free(buf);
 
     if (err != ESP_OK) {
-        const char *why = err == ESP_ERR_OTA_VALIDATE_FAILED ? "the image failed validation (not signed with this station's key, or corrupt)" : esp_err_to_name(err);
-        ESP_LOGE(TAG, "update failed: %s", why);
+        const char *why = err == ESP_ERR_OTA_VALIDATE_FAILED ? "the file is damaged, or is not firmware for this station"
+                        : "the upload was interrupted, or the file is not a firmware image for this station";
+        ESP_LOGE(TAG, "update failed: %s (%s)", why, esp_err_to_name(err));
         { char m[200]; size_t n = station_syslog_kv(m, sizeof m, 0, "event", "rejected"); station_syslog_kv(m, sizeof m, n, "reason", why); station_log_event(SYSLOG_WARNING, "ota", m); }
         snprintf(msg, sizeof msg, "Rejected: %s. The running firmware is unchanged.", why);
         return reply_text(req, "400 Bad Request", msg);
@@ -219,7 +220,7 @@ static esp_err_t post_image(httpd_req_t *req)
     esp_app_desc_t d;
     const char *ver = esp_ota_get_partition_description(part, &d) == ESP_OK ? d.version : "?";
     station_nvs_set_update_flag(false);               // the new image boots normally and must prove itself
-    snprintf(msg, sizeof msg, "Wrote %s to %s. Restarting into it; if it cannot reach the server within 5 minutes it rolls back.", ver, part->label);
+    snprintf(msg, sizeof msg, "Installed version %s. Restarting into it; if it cannot reach the server within five minutes, the station goes back to the version it was running.", ver);
     ESP_LOGW(TAG, "%s", msg);
     { char m[160]; size_t n = station_syslog_kv(m, sizeof m, 0, "event", "written"); station_syslog_kv(m, sizeof m, n, "version", ver); station_log_event(SYSLOG_NOTICE, "ota", m); }
     reply_text(req, "200 OK", msg);
@@ -241,7 +242,7 @@ esp_err_t station_web_start(const contracts_t *c, const char *name)
                              .version = esp_app_get_description()->version, .built = esp_app_get_description()->date,
                              .partition = run ? run->label : "?" };
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
-    cfg.stack_size = 8192;              // esp_ota_end verifies an RSA signature on this stack
+    cfg.stack_size = 8192;              // sized for the RSA check updates no longer have; not re-measured since
     cfg.max_open_sockets = 4;
     cfg.max_uri_handlers = 12;
     cfg.lru_purge_enable = true;

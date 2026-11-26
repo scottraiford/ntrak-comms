@@ -46,7 +46,7 @@ and `bsp` with the esp_lcd panel, touch, SPI, I2C and I2S drivers, plus the OTA 
 the firmware uses **122 KB of it statically, leaving 220 KB** for every heap allocation and
 task stack. (The bare scaffold used 57 KB; WiFi, mbedTLS and LVGL's statics were 65 KB; the
 display and bus drivers 13 KB. An earlier figure of 135 KB was measured against a stale
-`sdkconfig` that lacked later defaults; regenerating it is what gave the 13 KB back.) The signed app image is 1.64 MB, 48% of a 3 MB OTA slot free.
+`sdkconfig` that lacked later defaults; regenerating it is what gave the 13 KB back.) The app image is 1.64 MB, 48% of a 3 MB OTA slot free.
 `sizeof(mumble_client_t)` on the Xtensa target is **12,608 bytes** and lands in PSRAM.
 
 What the running firmware will put in that 220 KB, with measured figures where they exist:
