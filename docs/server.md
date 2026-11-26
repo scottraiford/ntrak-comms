@@ -51,9 +51,9 @@ holds the choice. The user LED is GPIO15.
 1. Shared protocol pieces (protobuf, varint, OCB2-AES, message ids) split out of
    `components/mumble`; the server core, platform-free, running on the Mac against the
    stations' CLI and a desktop client. See "Milestone 1" below.
-2. The C6 port: the real stations connect.
-3. Configuration page, status, OTA, a setup access point when WiFi cannot join.
-4. Syslog, NTP, deployment notes.
+2. The C6 port: the real stations connect. See "Milestone 2" below.
+3. Configuration page, status, OTA, a setup access point when WiFi cannot join. See "Milestone 3".
+4. Syslog, NTP, deployment notes. See "Milestone 4".
 
 ## Milestone 0 results (2026-11-25)
 
@@ -148,12 +148,61 @@ Ping every 5 s):
 `make host-itest` and `make host-voice` against the XIAO: 25/25 packets over UDP, and two
 whole stations decoding 101 frames of a 2 s transmission.
 
-**Open: a transient when many users leave at once.** With 44 users leaving 50 ms apart the
-lowest free heap fell to 58 KB, ~100 KB below the 44-user level (still above the admission
-reserve; nothing failed). Each departure sends a UserRemove to everyone left - ~950 tiny TLS
-records in two seconds - and with `TCP_NODELAY` each is a segment lwIP holds until it is
-acknowledged. The cost grows with the square of the user count (~15 KB at 15 users). The
-likely remedy is to coalesce each connection's writes per loop pass into one record.
+**The transient when many users leave at once, found and reduced.** With 44 users leaving 50 ms
+apart the lowest free heap first fell to 58 KB, ~100 KB below the 44-user level. Each
+departure sends a UserRemove to everyone left, and IDF builds lwIP with
+`LWIP_NETIF_TX_SINGLE_PBUF`, under which every TCP segment's pbuf is allocated at the MSS
+(1440 by default) however little it carries, and held until acknowledged - 43 tiny records
+held 65 KB. lwIP's oversize option cannot be turned off in that mode, so the MSS is now 536
+(TCP's minimum), and `control.c` coalesces consecutive writes to one connection into one TLS
+record per locked call (a newcomer's ~55-message sync is one record). Measured again: leaving
+no longer dips at all; the lowest point, 82 KB, now comes while the server is full (the last
+logins and the pings), twice the admission reserve.
+
+## Milestone 3: administration (2026-11-25)
+
+- **Configuration in one table** (`server/components/server_config`, platform-free,
+  `test_config`): key, label, group, kind, limits, help and NVS location for every setting -
+  WiFi (network with a scan, password), Server (welcome text, maximum users, Lobby hears all
+  channels), Channels (server name, Lobby, channels 1-8), System (time server, time zone,
+  syslog host and port, status light). Channel names are checked: present, unique under Lobby,
+  no '/' (stations use it in paths). The device loads and saves NVS through the table
+  (`config_nvs.c`); `tools/server_provision.py` writes the same keys from `server.csv`.
+  Changes apply on restart; the page says when saved changes are waiting for one.
+- **The page** (`server/main/web/index.html`, embedded, the stations' look and logo): "On the
+  air" - every channel with who is in it, UDP or TCP, talking - refreshed every 2 s; the
+  certificate fingerprint with a Copy button; the settings, rendered from `/api/schema`;
+  firmware upload; restart. The WiFi password is never sent to the page; an empty field keeps it.
+- **Signed OTA with rollback.** `POST /ota` (the page's Upload, or `make server-ota HOST=`)
+  writes the inactive slot; `esp_ota_end` checks the RSA-3072 signature against the server's
+  key. A new image is confirmed after a minute with WiFi; one that never joins WiFi restarts
+  after five minutes and the bootloader returns to the old one. Measured: 1.18 MB in 44 s over
+  WiFi; the certificate (in NVS) survives, so stations' pins do too.
+- **The setup network.** With no network configured, or none joined within two minutes, the
+  server also opens `ntrak-server-XXXX` (open; the MAC's last two bytes) with the page at
+  `http://192.168.4.1/`, retrying its network every 30 s (retrying at once keeps the radio
+  hopping channels and the setup network unusable); it closes once the network is joined.
+  The LED blinks slowly while it is open.
+
+## Milestone 4: time and syslog (2026-11-25)
+
+- **Time.** SNTP with DHCP's server (option 42) first and the configured one as fallback,
+  smooth after the first set, the POSIX time zone from the configuration. The page shows the
+  local time. Measured: set 8 s after boot.
+- **Syslog.** RFC 5424 over UDP in the stations' format (`srv_syslog.c`, `test_syslog`),
+  facility local0, `key="value"` messages, MSGIDs `boot`, `join`, `leave`, `move`, `talk`
+  (`event="start"`/`"stop"`), `config` (every changed key; the password as `***`), `ota`,
+  `rollback`, `restart`, `time`. Lines are formatted where the event happens - often inside the
+  core's lock - and queued; a priority-1 task resolves the host (every ten minutes) and sends,
+  so DNS never holds up voice. With no host configured nothing is formatted.
+
+## Using a desktop Mumble client
+
+Any Mumble 1.4 or later connects: server address, port 64738, any user name; accept the
+self-signed certificate. On macOS, Mumble needs the Local Network permission (System Settings >
+Privacy & Security > Local Network); an unsigned build cannot hold it and fails with "host
+unreachable" for every machine on the LAN - give it an ad-hoc signature
+(`codesign --force --deep --sign - /Applications/Mumble.app`) and allow it when asked.
 
 ## Bringing it up
 
@@ -165,5 +214,10 @@ make server-flash            # hardware access
 make server-flash-config     # hardware access: writes only the nvs partition
                              # LED dark afterwards? press RESET on the XIAO
 make server-log              # hardware access: 20 s of serial, no reset
-make server-load HOST=<ip>   # milestone 0
+make server-load HOST=<ip>   # how many clients, and what each costs
+make server-ota HOST=<ip>    # hardware access: a new build over WiFi (or the page's Upload)
 ```
+
+Then open `http://<ip>/`: the server's address is on the page header, and in the router's
+client list as `ntrak-server`. Without WiFi settings, join `ntrak-server-XXXX` and open
+`http://192.168.4.1/` instead. Back up `server/server_signing_key.pem`.
