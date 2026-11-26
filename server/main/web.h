@@ -1,8 +1,23 @@
 #pragma once
 
+#include <stdint.h>
 #include "esp_err.h"
+#include "server_config/server_config.h"
 #include "tls_identity.h"
 
-// The always-on web server on port 80. Milestone 0 serves only what the
-// measurement needs: GET /api/heap (JSON) and a one-line page at /.
-esp_err_t web_start(const tls_identity_t *id);
+// The always-on web server, port 80, no password (docs/server.md):
+//
+//   GET  /                the page (web/index.html), built from /api/schema
+//   GET  /api/schema      the configuration table
+//   GET  /api/config      the saved configuration (the WiFi password is never sent)
+//   POST /api/config      JSON keyed by schema key; validated, saved; applies on restart
+//   GET  /api/state       firmware, network, memory, certificate, last scan
+//   POST /api/scan        scan for WiFi networks, then /api/state
+//   GET  /api/status      users on the server now, and the channels
+//   GET  /api/heap        memory and connection counters (make server-load)
+//   POST /api/restart     restart (applies saved changes)
+//   POST /ota             a signed image into the inactive slot, then restart
+//
+// `running` is the configuration the server started with; saved changes are
+// compared with it to tell the page a restart is needed.
+esp_err_t web_start(const tls_identity_t *id, const server_config_t *running, uint16_t max_users_limit);

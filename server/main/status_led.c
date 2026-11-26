@@ -23,7 +23,8 @@ static void led_task(void *arg)
         uint32_t ms = (uint32_t)(esp_timer_get_time() / 1000);
         float level;
         if (!net_up()) {
-            level = (ms / 250) % 2 ? perceived(LEVEL_TOP) : 0.0f;
+            uint32_t half = net_ap_active() ? 500 : 125;
+            level = (ms / half) % 2 ? perceived(LEVEL_TOP) : 0.0f;
         } else {
             int talking = 0;
             srv_t *s = control_core();
@@ -43,7 +44,8 @@ static void led_task(void *arg)
     }
 }
 
-esp_err_t status_led_start(void)
+esp_err_t status_led_start(bool enabled)
 {
+    if (!enabled) { board_led(0); return ESP_OK; }
     return xTaskCreate(led_task, "led", 2048, NULL, 2, NULL) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM;
 }

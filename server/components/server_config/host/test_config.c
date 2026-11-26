@@ -1,0 +1,76 @@
+// The server's configuration table: every row is reachable and consistent,
+// the defaults are valid, and the setters and the cross-field check refuse
+// what would break the server or the stations' channel paths.
+
+#include "check.h"
+#include "server_config/server_config.h"
+#include <string.h>
+
+int main(void)
+{
+    server_config_t c;
+    server_config_defaults(&c, 44);
+    CHECK(server_config_check(&c) == NULL);
+    CHECK(c.max_users == 44);                                       // the default (50) clipped to the device's limit
+    CHECK(!strcmp(c.lobby, "Lobby") && !strcmp(c.sub[0], "Red") && !strcmp(c.sub[3], "Purple") && !c.sub[4][0]);
+    CHECK(c.lobby_hears_all == 1 && c.led == 1 && c.syslog_port == 514);
+
+    // ---- the table: unique keys, known groups, offsets inside the struct, NVS keys within NVS's 15 ----
+    size_t nf, ng;
+    const scf_field_t *f = server_config_fields(&nf);
+    const scf_group_t *g = server_config_groups(&ng);
+    CHECK(nf == 20 && ng == 4);                                  // 2 WiFi, 3 server, 10 channels, 5 system
+    for (size_t i = 0; i < nf; i++) {
+        CHECK(server_config_field(f[i].key) == &f[i]);
+        bool group = false;
+        for (size_t k = 0; k < ng; k++) group = group || !strcmp(g[k].id, f[i].group);
+        CHECK(group);
+        CHECK(f[i].off + f[i].size <= sizeof c);
+        CHECK(strlen(f[i].ns) <= 15 && strlen(f[i].nvs_key) <= 15);
+        if (f[i].type == 's') CHECK((size_t)f[i].max_len < f[i].size);
+        if (f[i].type == 'h') CHECK(f[i].size == 2);
+        if (f[i].type == 'b') CHECK(f[i].size == 1);
+        for (size_t k = i + 1; k < nf; k++)
+            CHECK(strcmp(f[i].key, f[k].key) && (strcmp(f[i].ns, f[k].ns) || strcmp(f[i].nvs_key, f[k].nvs_key)));
+    }
+    CHECK(server_config_field("nope") == NULL);
+
+    // ---- setters ----
+    const scf_field_t *ch5 = server_config_field("ch5"), *mu = server_config_field("max_users"),
+                      *psk = server_config_field("wifi_psk"), *lha = server_config_field("lobby_hears_all"),
+                      *port = server_config_field("syslog_port");
+    CHECK(server_config_set_str(&c, ch5, "Yard") == NULL && !strcmp(c.sub[4], "Yard"));
+    CHECK(!strcmp(server_config_str(&c, ch5), "Yard"));
+    CHECK(server_config_set_str(&c, ch5, "0123456789012345678901234567890123") != NULL);   // over 31 bytes
+    CHECK(server_config_set_str(&c, ch5, "bad\tname") != NULL);
+    CHECK(server_config_set_int(&c, mu, 44, 44) == NULL && server_config_int(&c, mu) == 44);
+    CHECK(server_config_set_int(&c, mu, 45, 44) != NULL && server_config_set_int(&c, mu, 0, 44) != NULL);
+    CHECK(server_config_set_int(&c, lha, 0, 44) == NULL && c.lobby_hears_all == 0);
+    CHECK(server_config_set_int(&c, lha, 2, 44) != NULL);
+    CHECK(server_config_set_int(&c, port, 6514, 44) == NULL && server_config_int(&c, port) == 6514);
+    CHECK(server_config_set_int(&c, port, 70000, 44) != NULL);
+    CHECK(server_config_set_str(&c, psk, "secret") == NULL && !strcmp(c.wifi_psk, "secret"));
+    CHECK(server_config_set_str(&c, psk, "") == NULL && !strcmp(c.wifi_psk, "secret"));      // empty keeps it
+    CHECK(server_config_set_str(&c, mu, "4") != NULL);                                        // not text
+
+    // ---- across fields ----
+    CHECK(server_config_check(&c) == NULL);
+    strcpy(c.sub[5], "Red");
+    CHECK(server_config_check(&c) != NULL);                         // a duplicate under Lobby
+    strcpy(c.sub[5], "Lobby");
+    CHECK(server_config_check(&c) != NULL);                         // Lobby's own name under it
+    strcpy(c.sub[5], "Red/East");
+    CHECK(server_config_check(&c) != NULL);                         // breaks paths
+    c.sub[5][0] = 0;
+    strcpy(c.root, "Red");
+    CHECK(server_config_check(&c) == NULL);                         // the root is in no path
+    c.lobby[0] = 0;
+    CHECK(server_config_check(&c) != NULL);
+    strcpy(c.lobby, "Lobby");
+
+    // ---- what the core gets ----
+    srv_cfg_t s;
+    server_config_to_srv(&c, &s);
+    CHECK(!strcmp(s.root, "Red") && !strcmp(s.lobby, "Lobby") && !strcmp(s.sub[4], "Yard") && !s.lobby_hears_all && s.max_users == 44);
+    DONE();
+}

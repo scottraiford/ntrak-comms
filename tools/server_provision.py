@@ -19,11 +19,32 @@ NVS_SIZE = 0x6000           # server/partitions.csv
 def s(maxlen):
     return lambda v: v if len(v.encode()) <= maxlen else sys.exit(f"'{v}' longer than {maxlen} bytes")
 
-# column -> (namespace, key, type, validator)
+def n(lo, hi):
+    return lambda v: str(int(v)) if lo <= int(v) <= hi else sys.exit(f"{v} not in {lo}..{hi}")
+def onoff(v):
+    return {"off": "0", "on": "1"}.get(v.lower()) or n(0, 1)(v)
+def name(v):
+    if "/" in v: sys.exit(f"'{v}': channel names cannot contain '/'")
+    return s(31)(v)
+
+# column -> (namespace, key, type, validator): the same namespaces and keys as
+# the table in server/components/server_config/server_config.c.
 FIELDS = {
-    "wifi_ssid": ("wifi", "ssid", "string", s(32)),
-    "wifi_psk":  ("wifi", "psk",  "string", s(63)),
+    "wifi_ssid":       ("wifi",   "ssid",        "string", s(32)),
+    "wifi_psk":        ("wifi",   "psk",         "string", s(63)),
+    "welcome":         ("server", "welcome",     "string", s(127)),
+    "max_users":       ("server", "max_users",   "u16",    n(1, 44)),
+    "lobby_hears_all": ("server", "lobby_all",   "u8",     onoff),
+    "root":            ("chans",  "root",        "string", name),
+    "lobby":           ("chans",  "lobby",       "string", name),
+    "ntp_server":      ("system", "ntp",         "string", s(63)),
+    "timezone":        ("system", "tz",          "string", s(47)),    # POSIX TZ; quote it in the CSV, it holds commas
+    "syslog_host":     ("system", "syslog",      "string", s(63)),
+    "syslog_port":     ("system", "syslog_port", "u16",    n(1, 65535)),
+    "led":             ("system", "led",         "u8",     onoff),
 }
+for i in range(1, 9):
+    FIELDS[f"ch{i}"] = ("chans", f"c{i}", "string", name)
 
 def main():
     ap = argparse.ArgumentParser()
@@ -44,7 +65,8 @@ def main():
         if not v: continue
         by_ns.setdefault(ns, []).append((key, typ, check(v)))
     if "wifi" not in by_ns:
-        sys.exit(f"{args.csv}: wifi_ssid is empty - the server has no screen to set it on")
+        print(f"{args.csv}: no wifi_ssid - the server will open its setup network, ntrak-server-XXXX, "
+              "with its page at http://192.168.4.1/")
     lines = ["key,type,encoding,value"]
     for ns, items in by_ns.items():
         lines.append(f"{ns},namespace,,")

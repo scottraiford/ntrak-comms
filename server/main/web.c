@@ -2,15 +2,274 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include "cJSON.h"
+#include "config_nvs.h"
 #include "control.h"
+#include "esp_app_desc.h"
 #include "esp_heap_caps.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
+#include "esp_ota_ops.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "net.h"
 
 static const char *TAG = "web";
+
+#define OTA_CHUNK   4096
+#define BODY_MAX    4096
+#define SCAN_MAX      20
+
+extern const uint8_t index_html_start[] asm("_binary_index_html_start");
+extern const uint8_t index_html_end[]   asm("_binary_index_html_end");
+extern const uint8_t logo_jpg_start[]   asm("_binary_logo_jpg_start");
+extern const uint8_t logo_jpg_end[]     asm("_binary_logo_jpg_end");
+
 static const tls_identity_t *ident;
+static server_config_t running, saved;     // saved: what NVS holds now, maybe changed since boot
+static uint16_t limit;
+static net_ap_t scan[SCAN_MAX];
+static int scan_n;
+
+// ---------------------------------------------------------------- helpers
+
+static esp_err_t send_json(httpd_req_t *req, cJSON *root)
+{
+    char *text = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (!text) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no memory");
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    esp_err_t r = httpd_resp_sendstr(req, text);
+    free(text);
+    return r;
+}
+
+static esp_err_t reply_text(httpd_req_t *req, const char *status, const char *text)
+{
+    httpd_resp_set_status(req, status);
+    httpd_resp_set_type(req, "text/plain");
+    return httpd_resp_sendstr(req, text);
+}
+
+static void restart_cb(void *arg) { (void)arg; esp_restart(); }
+
+static void restart_soon(void)
+{
+    const esp_timer_create_args_t ta = { .callback = restart_cb, .name = "restart" };
+    esp_timer_handle_t t;
+    if (esp_timer_create(&ta, &t) == ESP_OK) esp_timer_start_once(t, 1500 * 1000);   // let the reply leave first
+}
+
+// Field by field (bytes after a string's NUL may differ); the password, which
+// the page never sees, counts too.
+static bool restart_needed(void)
+{
+    size_t nf;
+    const scf_field_t *f = server_config_fields(&nf);
+    for (size_t i = 0; i < nf; i++) {
+        if (f[i].type == 's' ? strcmp(server_config_str(&running, &f[i]), server_config_str(&saved, &f[i]))
+                             : server_config_int(&running, &f[i]) != server_config_int(&saved, &f[i])) return true;
+    }
+    return false;
+}
+
+// ---------------------------------------------------------------- the page
+
+static esp_err_t get_index(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "text/html");
+    return httpd_resp_send(req, (const char *)index_html_start, index_html_end - index_html_start);
+}
+
+static esp_err_t get_logo(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "image/jpeg");
+    httpd_resp_set_hdr(req, "Cache-Control", "max-age=86400");
+    return httpd_resp_send(req, (const char *)logo_jpg_start, logo_jpg_end - logo_jpg_start);
+}
+
+// ---------------------------------------------------------------- configuration
+
+static const char *kind_name(scf_kind_t k)
+{
+    switch (k) {
+    case SCF_PASSWORD: return "password";
+    case SCF_NUMBER:   return "number";
+    case SCF_SSID:     return "ssid";
+    case SCF_CHOICE:   return "choice";
+    default:           return "text";
+    }
+}
+
+static esp_err_t get_schema(httpd_req_t *req)
+{
+    cJSON *root = cJSON_CreateObject();
+    cJSON *gs = cJSON_AddArrayToObject(root, "groups");
+    size_t ng, nf;
+    const scf_group_t *g = server_config_groups(&ng);
+    const scf_field_t *f = server_config_fields(&nf);
+    for (size_t k = 0; k < ng; k++) {
+        cJSON *go = cJSON_CreateObject();
+        cJSON_AddStringToObject(go, "id", g[k].id);
+        cJSON_AddStringToObject(go, "title", g[k].title);
+        cJSON *fs = cJSON_AddArrayToObject(go, "fields");
+        for (size_t i = 0; i < nf; i++) {
+            if (strcmp(f[i].group, g[k].id)) continue;
+            cJSON *fo = cJSON_CreateObject();
+            cJSON_AddStringToObject(fo, "key", f[i].key);
+            cJSON_AddStringToObject(fo, "label", f[i].label);
+            cJSON_AddStringToObject(fo, "kind", kind_name(f[i].kind));
+            cJSON_AddNumberToObject(fo, "min", f[i].min);
+            cJSON_AddNumberToObject(fo, "max", !strcmp(f[i].key, "max_users") ? limit : f[i].max);
+            cJSON_AddNumberToObject(fo, "maxLen", f[i].max_len);
+            if (f[i].help) cJSON_AddStringToObject(fo, "help", f[i].help);
+            if (f[i].n_choices) {
+                cJSON *ch = cJSON_AddArrayToObject(fo, "choices");
+                for (int c = 0; c < f[i].n_choices; c++) cJSON_AddItemToArray(ch, cJSON_CreateString(f[i].choices[c]));
+            }
+            cJSON_AddItemToArray(fs, fo);
+        }
+        cJSON_AddItemToArray(gs, go);
+    }
+    return send_json(req, root);
+}
+
+static cJSON *config_json(const server_config_t *c)
+{
+    cJSON *root = cJSON_CreateObject();
+    size_t nf;
+    const scf_field_t *f = server_config_fields(&nf);
+    for (size_t i = 0; i < nf; i++) {
+        if (f[i].kind == SCF_PASSWORD) cJSON_AddStringToObject(root, f[i].key, "");    // never sent back
+        else if (f[i].type == 's') cJSON_AddStringToObject(root, f[i].key, server_config_str(c, &f[i]));
+        else cJSON_AddNumberToObject(root, f[i].key, server_config_int(c, &f[i]));
+    }
+    cJSON_AddBoolToObject(root, "_restartNeeded", restart_needed());
+    return root;
+}
+
+static esp_err_t get_config(httpd_req_t *req) { return send_json(req, config_json(&saved)); }
+
+static esp_err_t post_config(httpd_req_t *req)
+{
+    if (req->content_len == 0 || req->content_len > BODY_MAX) return reply_text(req, "400 Bad Request", "Expected a JSON object.");
+    char *body = malloc(req->content_len + 1);
+    if (!body) return reply_text(req, "500 Internal Server Error", "No memory.");
+    size_t got = 0;
+    while (got < req->content_len) {
+        int n = httpd_req_recv(req, body + got, req->content_len - got);
+        if (n == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        if (n <= 0) { free(body); return ESP_FAIL; }
+        got += (size_t)n;
+    }
+    body[got] = 0;
+    cJSON *in = cJSON_Parse(body);
+    free(body);
+    if (!cJSON_IsObject(in)) { cJSON_Delete(in); return reply_text(req, "400 Bad Request", "Expected a JSON object."); }
+
+    server_config_t next = saved;
+    char err[160] = "";
+    size_t nf;
+    const scf_field_t *f = server_config_fields(&nf);
+    for (size_t i = 0; i < nf && !err[0]; i++) {
+        cJSON *v = cJSON_GetObjectItemCaseSensitive(in, f[i].key);
+        if (!v) continue;
+        const char *why;
+        if (f[i].type == 's') why = cJSON_IsString(v) ? server_config_set_str(&next, &f[i], v->valuestring) : "expected text";
+        else why = cJSON_IsNumber(v) ? server_config_set_int(&next, &f[i], (long)v->valuedouble, limit) : "expected a number";
+        if (why) snprintf(err, sizeof err, "%s: %s", f[i].label, why);
+    }
+    cJSON_Delete(in);
+    const char *why = err[0] ? NULL : server_config_check(&next);
+    if (why) snprintf(err, sizeof err, "%s", why);
+    if (err[0]) return reply_text(req, "400 Bad Request", err);
+    if (config_save(&next) != ESP_OK) return reply_text(req, "500 Internal Server Error", "Could not save to flash.");
+    saved = next;
+    ESP_LOGI(TAG, "configuration saved%s", restart_needed() ? "; applies on restart" : "");
+    return send_json(req, config_json(&saved));
+}
+
+// ---------------------------------------------------------------- state
+
+static cJSON *state_json(void)
+{
+    const esp_app_desc_t *d = esp_app_get_description();
+    const esp_partition_t *run = esp_ota_get_running_partition();
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddStringToObject(root, "name", running.root);
+    cJSON_AddStringToObject(root, "version", d->version);
+    char built[40];
+    snprintf(built, sizeof built, "%s %s", d->date, d->time);
+    cJSON_AddStringToObject(root, "built", built);
+    cJSON_AddStringToObject(root, "partition", run ? run->label : "?");
+    cJSON_AddStringToObject(root, "ip", net_ip());
+    cJSON_AddBoolToObject(root, "ap", net_ap_active());
+    cJSON_AddStringToObject(root, "apSsid", net_ap_ssid());
+    cJSON_AddNumberToObject(root, "uptime", (double)(esp_timer_get_time() / 1000000));
+    cJSON_AddNumberToObject(root, "free", heap_caps_get_free_size(MALLOC_CAP_8BIT));
+    cJSON_AddNumberToObject(root, "minFree", heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT));
+    cJSON_AddStringToObject(root, "fingerprint", ident->sha256_hex);
+    cJSON_AddNumberToObject(root, "maxUsers", running.max_users);
+    cJSON_AddBoolToObject(root, "restartNeeded", restart_needed());
+    cJSON *sc = cJSON_AddArrayToObject(root, "scan");
+    for (int i = 0; i < scan_n; i++) {
+        cJSON *o = cJSON_CreateObject();
+        cJSON_AddStringToObject(o, "ssid", scan[i].ssid);
+        cJSON_AddNumberToObject(o, "rssi", scan[i].rssi);
+        cJSON_AddBoolToObject(o, "secure", scan[i].secure);
+        cJSON_AddItemToArray(sc, o);
+    }
+    return root;
+}
+
+static esp_err_t get_state(httpd_req_t *req) { return send_json(req, state_json()); }
+
+static esp_err_t post_scan(httpd_req_t *req)
+{
+    int n = net_scan(scan, SCAN_MAX);
+    scan_n = n < 0 ? 0 : n;
+    return send_json(req, state_json());
+}
+
+static esp_err_t get_status(httpd_req_t *req)
+{
+    int cap = CONTROL_MAX_CONNS;
+    srv_user_info_t *u = malloc((size_t)cap * sizeof *u);
+    if (!u) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no memory");
+    cJSON *root = cJSON_CreateObject();
+    cJSON *chans = cJSON_AddArrayToObject(root, "channels");
+    core_lock();
+    srv_t *s = control_core();
+    int n = s ? srv_users(s, u, cap) : 0;
+    int nch = s ? srv_channel_count(s) : 0;
+    for (int i = 0; i < nch; i++) {
+        char path[2 * SRV_NAME_MAX];
+        if (srv_channel_path(s, (uint32_t)i, path, sizeof path)) cJSON_AddItemToArray(chans, cJSON_CreateString(path));
+    }
+    core_unlock();
+    cJSON_AddNumberToObject(root, "uptime", (double)(esp_timer_get_time() / 1000000));
+    cJSON_AddNumberToObject(root, "free", heap_caps_get_free_size(MALLOC_CAP_8BIT));
+    cJSON *us = cJSON_AddArrayToObject(root, "users");
+    for (int i = 0; i < n; i++) {
+        cJSON *o = cJSON_CreateObject();
+        cJSON_AddNumberToObject(o, "session", u[i].session);
+        cJSON_AddStringToObject(o, "name", u[i].name);
+        cJSON_AddStringToObject(o, "channel", u[i].channel);
+        cJSON_AddBoolToObject(o, "udp", u[i].udp);
+        cJSON_AddBoolToObject(o, "talking", u[i].talking);
+        cJSON_AddBoolToObject(o, "mute", u[i].self_mute);
+        cJSON_AddBoolToObject(o, "deaf", u[i].self_deaf);
+        cJSON_AddNumberToObject(o, "idleMs", u[i].idle_ms);
+        cJSON_AddNumberToObject(o, "good", u[i].udp_good);
+        cJSON_AddNumberToObject(o, "late", u[i].udp_late);
+        cJSON_AddNumberToObject(o, "lost", u[i].udp_lost);
+        cJSON_AddItemToArray(us, o);
+    }
+    free(u);
+    return send_json(req, root);
+}
 
 static esp_err_t get_heap(httpd_req_t *req)
 {
@@ -32,73 +291,96 @@ static esp_err_t get_heap(httpd_req_t *req)
     return httpd_resp_send(req, buf, n);
 }
 
-// JSON string body: quotes, backslashes and control characters escaped.
-static void json_str(char *out, size_t cap, const char *s)
+static esp_err_t post_restart(httpd_req_t *req)
 {
-    size_t o = 0;
-    for (; *s && o + 7 < cap; s++) {
-        unsigned char c = (unsigned char)*s;
-        if (c == '"' || c == '\\') { out[o++] = '\\'; out[o++] = (char)c; }
-        else if (c < 0x20) o += (size_t)snprintf(out + o, cap - o, "\\u%04x", c);
-        else out[o++] = (char)c;
+    ESP_LOGW(TAG, "restart requested from the page");
+    reply_text(req, "200 OK", "Restarting. The page comes back in about ten seconds.");
+    restart_soon();
+    return ESP_OK;
+}
+
+// ---------------------------------------------------------------- firmware
+
+static esp_err_t post_image(httpd_req_t *req)
+{
+    const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
+    if (!part) return reply_text(req, "500 Internal Server Error", "No inactive OTA partition.");
+    char msg[200];
+    if (req->content_len == 0 || req->content_len > part->size) {
+        snprintf(msg, sizeof msg, "Rejected: %u bytes does not fit the %u-byte slot %s.", (unsigned)req->content_len, (unsigned)part->size, part->label);
+        return reply_text(req, "400 Bad Request", msg);
     }
-    out[o] = 0;
-}
+    uint8_t *buf = malloc(OTA_CHUNK);
+    if (!buf) return reply_text(req, "500 Internal Server Error", "No memory for the receive buffer.");
 
-// The users on the server now: name, channel, voice path, talking, idle time.
-static esp_err_t get_status(httpd_req_t *req)
-{
-    int cap = CONTROL_MAX_CONNS;
-    srv_user_info_t *u = malloc((size_t)cap * sizeof *u);
-    if (!u) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no memory");
-    core_lock();
-    int n = srv_users(control_core(), u, cap);
-    core_unlock();
-    httpd_resp_set_type(req, "application/json");
-    char line[1024], name[SRV_NAME_MAX * 6], chan[2 * SRV_NAME_MAX * 6];    // escaping can grow a byte to six
-    snprintf(line, sizeof line, "{\"ip\":\"%s\",\"uptime_s\":%lu,\"free\":%u,\"users\":[",
-             net_ip(), (unsigned long)(esp_timer_get_time() / 1000000), (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT));
-    httpd_resp_sendstr_chunk(req, line);
-    for (int i = 0; i < n; i++) {
-        json_str(name, sizeof name, u[i].name);
-        json_str(chan, sizeof chan, u[i].channel);
-        snprintf(line, sizeof line,
-                 "%s{\"session\":%lu,\"name\":\"%s\",\"channel\":\"%s\",\"udp\":%s,\"talking\":%s,"
-                 "\"self_mute\":%s,\"self_deaf\":%s,\"idle_ms\":%lu,\"udp_good\":%lu,\"udp_late\":%lu,\"udp_lost\":%lu}",
-                 i ? "," : "", (unsigned long)u[i].session, name, chan, u[i].udp ? "true" : "false",
-                 u[i].talking ? "true" : "false", u[i].self_mute ? "true" : "false", u[i].self_deaf ? "true" : "false",
-                 (unsigned long)u[i].idle_ms, (unsigned long)u[i].udp_good, (unsigned long)u[i].udp_late, (unsigned long)u[i].udp_lost);
-        httpd_resp_sendstr_chunk(req, line);
+    ESP_LOGW(TAG, "receiving %u bytes into %s (voice may stutter while flash is written)", (unsigned)req->content_len, part->label);
+    esp_ota_handle_t h = 0;
+    esp_err_t err = esp_ota_begin(part, OTA_WITH_SEQUENTIAL_WRITES, &h);
+    size_t left = req->content_len;
+    while (err == ESP_OK && left > 0) {
+        int n = httpd_req_recv(req, (char *)buf, left < OTA_CHUNK ? left : OTA_CHUNK);
+        if (n == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        if (n <= 0) { err = ESP_FAIL; break; }
+        err = esp_ota_write(h, buf, (size_t)n);
+        left -= (size_t)n;
     }
-    free(u);
-    httpd_resp_sendstr_chunk(req, "]}");
-    return httpd_resp_sendstr_chunk(req, NULL);
+    if (err == ESP_OK) err = esp_ota_end(h);            // header, checksum, SHA-256 and the signature block
+    else if (h) esp_ota_abort(h);
+    if (err == ESP_OK) err = esp_ota_set_boot_partition(part);
+    free(buf);
+    if (err != ESP_OK) {
+        const char *why = err == ESP_ERR_OTA_VALIDATE_FAILED ? "the image failed validation (not signed with this server's key, or corrupt)" : esp_err_to_name(err);
+        ESP_LOGE(TAG, "update failed: %s", why);
+        snprintf(msg, sizeof msg, "Rejected: %s. The running firmware is unchanged.", why);
+        return reply_text(req, "400 Bad Request", msg);
+    }
+    esp_app_desc_t d;
+    const char *ver = esp_ota_get_partition_description(part, &d) == ESP_OK ? d.version : "?";
+    snprintf(msg, sizeof msg, "Wrote %s to %s. Restarting into it; if it cannot join WiFi within 5 minutes it rolls back.", ver, part->label);
+    ESP_LOGW(TAG, "%s", msg);
+    reply_text(req, "200 OK", msg);
+    restart_soon();
+    return ESP_OK;
 }
 
-static esp_err_t get_root(httpd_req_t *req)
+static esp_err_t get_redirect_root(httpd_req_t *req)
 {
-    char buf[200];
-    int n = snprintf(buf, sizeof buf, "ntrak-server\ncertificate SHA-256 %s\nstatus: /api/status\n", ident->sha256_hex);
-    httpd_resp_set_type(req, "text/plain");
-    return httpd_resp_send(req, buf, n);
+    httpd_resp_set_status(req, "303 See Other");
+    httpd_resp_set_hdr(req, "Location", "/");
+    return httpd_resp_send(req, NULL, 0);
 }
 
-esp_err_t web_start(const tls_identity_t *id)
+// ---------------------------------------------------------------- entry point
+
+esp_err_t web_start(const tls_identity_t *id, const server_config_t *run, uint16_t max_users_limit)
 {
     ident = id;
+    running = *run;
+    limit = max_users_limit;
+    config_load(&saved, max_users_limit);
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.max_open_sockets = 3;
     cfg.lru_purge_enable = true;
-    cfg.stack_size = 5120;
+    cfg.stack_size = 8192;              // esp_ota_end verifies an RSA signature on this stack
+    cfg.max_uri_handlers = 14;
     httpd_handle_t h;
     esp_err_t err = httpd_start(&h, &cfg);
     if (err != ESP_OK) { ESP_LOGE(TAG, "httpd_start: %s", esp_err_to_name(err)); return err; }
-    static const httpd_uri_t heap = { .uri = "/api/heap", .method = HTTP_GET, .handler = get_heap };
-    static const httpd_uri_t status = { .uri = "/api/status", .method = HTTP_GET, .handler = get_status };
-    static const httpd_uri_t root = { .uri = "/", .method = HTTP_GET, .handler = get_root };
-    httpd_register_uri_handler(h, &heap);
-    httpd_register_uri_handler(h, &status);
-    httpd_register_uri_handler(h, &root);
+    static const httpd_uri_t uris[] = {
+        { .uri = "/",            .method = HTTP_GET,  .handler = get_index },
+        { .uri = "/logo.jpg",    .method = HTTP_GET,  .handler = get_logo },
+        { .uri = "/api/schema",  .method = HTTP_GET,  .handler = get_schema },
+        { .uri = "/api/config",  .method = HTTP_GET,  .handler = get_config },
+        { .uri = "/api/config",  .method = HTTP_POST, .handler = post_config },
+        { .uri = "/api/state",   .method = HTTP_GET,  .handler = get_state },
+        { .uri = "/api/scan",    .method = HTTP_POST, .handler = post_scan },
+        { .uri = "/api/status",  .method = HTTP_GET,  .handler = get_status },
+        { .uri = "/api/heap",    .method = HTTP_GET,  .handler = get_heap },
+        { .uri = "/api/restart", .method = HTTP_POST, .handler = post_restart },
+        { .uri = "/ota",         .method = HTTP_POST, .handler = post_image },
+        { .uri = "/ota",         .method = HTTP_GET,  .handler = get_redirect_root },
+    };
+    for (size_t i = 0; i < sizeof uris / sizeof uris[0]; i++) httpd_register_uri_handler(h, &uris[i]);
     ESP_LOGI(TAG, "page on port %d", cfg.server_port);
     return ESP_OK;
 }
