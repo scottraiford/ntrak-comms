@@ -163,7 +163,12 @@ N          ?= 40
 HOLD       ?= 30
 
 .PHONY: server-ota-key server-check-key server-build server-flash server-log server-monitor server-size \
-        server-clean server-provision server-flash-config server-load
+        server-clean server-provision server-flash-config server-load server-test
+
+# The variables are defined with the host builds below, so expand them at run time.
+server-test:
+	@$(MAKE) --no-print-directory $(SERVER_TESTS)
+	@for t in $(SERVER_TESTS); do printf '%-26s ' "$$t"; $$t || exit 1; done
 
 server-ota-key: check-idf
 	@test ! -f "$(SERVER_KEY)" || { echo "$(SERVER_KEY) exists; not overwriting it"; exit 1; }
@@ -228,6 +233,10 @@ MUMBLE_TESTS   := $(patsubst components/mumble/host/test_%.c,$(HOST_BUILD)/test_
 UI_TESTS       := $(HOST_BUILD)/test_gesture
 STATION_TESTS  := $(HOST_BUILD)/test_station
 AUDIO_TESTS    := $(HOST_BUILD)/test_pipeline
+SERVER_CORE    := server/components/server_core
+SERVER_CFLAGS  := -I$(SERVER_CORE)/include -I$(SERVER_CORE)
+SERVER_SRCS    := $(wildcard $(SERVER_CORE)/*.c)
+SERVER_TESTS   := $(HOST_BUILD)/test_server
 
 # The vendored libopus, built on the host with the device's configuration.
 OPUS_SRC_DIR   := components/opus/opus
@@ -252,8 +261,12 @@ UI_CFLAGS      := -Icomponents/ui -Icomponents/ui/include
 
 .PHONY: host-test host-cli host-itest host-voice ui-sim ui-shots logo mac mac-app mac-run
 
-host-test: $(WIRE_TESTS) $(MUMBLE_TESTS) $(UI_TESTS) $(STATION_TESTS) $(AUDIO_TESTS)
+host-test: $(WIRE_TESTS) $(MUMBLE_TESTS) $(UI_TESTS) $(STATION_TESTS) $(AUDIO_TESTS) $(SERVER_TESTS)
 	@for t in $^; do printf '%-26s ' "$$t"; $$t || exit 1; done
+
+# The server core against the stations' own client, in one process (server/).
+$(HOST_BUILD)/test_server: $(SERVER_CORE)/host/test_server.c $(SERVER_SRCS) $(MUMBLE_SRCS) | $(HOST_BUILD)
+	@$(HOST_CC) $(HOST_CFLAGS) $(MUMBLE_CFLAGS) $(SERVER_CFLAGS) -o $@ $(filter %.c,$^)
 
 $(HOST_BUILD)/test_%: components/mumble_wire/host/test_%.c $(WIRE_SRCS) | $(HOST_BUILD)
 	@$(HOST_CC) $(HOST_CFLAGS) -Icomponents/mumble_wire/include -o $@ $(filter %.c,$^)
