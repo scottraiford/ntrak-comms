@@ -19,7 +19,7 @@ export IDF_CCACHE_ENABLE := 1
 IDF := source "$(IDF_EXPORT)" >/dev/null &&
 
 .DEFAULT_GOAL := help
-.PHONY: help setup doctor check-idf check-port check-key build flash erase monitor log menuconfig size clean fullclean provision flash-config ota-key ota
+.PHONY: help setup doctor check-idf check-port build flash erase monitor log menuconfig size clean fullclean provision flash-config ota
 
 help:
 	@echo "ntrak-comms — M5Stack CoreS3 / CoreS3 SE (ESP32-S3)"
@@ -38,7 +38,6 @@ help:
 	@echo "  make provision STATION=n   build-host/nvs-n.bin from stations.csv (CSV=... to override)"
 	@echo "  make flash-config STATION=n  rebuild that image from the CSV and write it to the nvs partition"
 	@echo ""
-	@echo "  make ota-key     create $(OTA_KEY), the image signing key (once; back it up; gitignored)"
 	@echo "  make ota HOST=ip push build/ntrak-comms.bin to a station in remote-configuration mode"
 	@echo ""
 	@echo "  make host-test   build and run the mumble unit tests on this Mac"
@@ -84,13 +83,7 @@ check-port: check-idf
 	  echo "Or name it explicitly:  make $(MAKECMDGOALS) PORT=/dev/cu.usbmodemXXXX"; \
 	  exit 1; }
 
-OTA_KEY ?= ota_signing_key.pem
-
-# Images are signed (sdkconfig.defaults, OTA); the build needs the key.
-check-key:
-	@test -f "$(OTA_KEY)" || { echo "$(OTA_KEY) missing: images are signed for OTA. Run: make ota-key  (then back the key up: a station only accepts updates signed with the key that signed the firmware it runs)"; exit 1; }
-
-build: check-idf check-key
+build: check-idf
 	@$(IDF) idf.py build
 
 flash: check-port
@@ -134,12 +127,7 @@ flash-config: check-port
 	@$(IDF) python -m esptool --chip esp32s3 -p "$(PORT)" write_flash 0x9000 "$(HOST_BUILD)/nvs-$(STATION).bin"
 
 # ---- OTA (docs/architecture.md, "OTA") ----
-ota-key: check-idf
-	@test ! -f "$(OTA_KEY)" || { echo "$(OTA_KEY) exists; not overwriting it"; exit 1; }
-	@$(IDF) python -m espsecure generate_signing_key --version 2 --scheme rsa3072 "$(OTA_KEY)"
-	@echo "wrote $(OTA_KEY) - back it up. It is gitignored and every station's updates depend on it."
-
-# Pushes the signed image to a station's page. The station must be in remote-
+# Pushes the image to a station's page. The station must be in remote-
 # configuration mode (Configuration > Enable remote configuration); it restarts into the new image.
 ota: check-idf
 	@test -n "$(HOST)" || { echo "usage: make ota HOST=<station ip>   (the station shows it in remote-configuration mode)"; exit 1; }
@@ -148,6 +136,70 @@ ota: check-idf
 
 fullclean: clean
 	@rm -f sdkconfig sdkconfig.old dependencies.lock
+
+# ---------------------------------------------------------------- the server
+# The Mumble server, a second firmware for a Seeed XIAO ESP32-C6 (server/,
+# docs/server.md). Same rules as the stations: server-flash, server-flash-config,
+# server-log and server-monitor are hardware access. esptool checks the chip, so
+# these refuse a station's S3 even when it is the first /dev/cu.usbmodem*.
+
+SERVER_DIR := server
+SERVER_IDF := $(IDF) idf.py -C $(SERVER_DIR) -B $(SERVER_DIR)/build
+SERVER_CSV ?= server.csv
+N          ?= 40
+HOLD       ?= 30
+
+.PHONY: server-build server-flash server-log server-monitor server-size \
+        server-clean server-provision server-flash-config server-load server-test server-ota
+
+# The variables are defined with the host builds below, so expand them at run time.
+server-test:
+	@$(MAKE) --no-print-directory $(SERVER_TESTS)
+	@for t in $(SERVER_TESTS); do printf '%-26s ' "$$t"; $$t || exit 1; done
+
+server-build: check-idf
+	@$(SERVER_IDF) build
+
+server-flash: check-port
+	@$(SERVER_IDF) -p "$(PORT)" flash
+
+# Attaches without resetting: opening a log must not drop the server's clients (and on
+# this C6 a reset over USB can leave it in the ROM's download mode). The firmware prints
+# a status line every 10 s until WiFi is up, then every minute.
+server-log: check-port
+	@command -v gtimeout >/dev/null || { echo "gtimeout missing: brew install coreutils"; exit 1; }
+	@$(IDF) gtimeout $(LOG_SECONDS) idf.py -C $(SERVER_DIR) -B $(SERVER_DIR)/build -p "$(PORT)" monitor --no-reset | tee "$(LOG_FILE)" || true
+	@echo "--- captured to $(LOG_FILE)"
+
+server-monitor: check-port
+	@$(SERVER_IDF) -p "$(PORT)" monitor
+
+server-size: check-idf
+	@$(SERVER_IDF) size
+
+server-clean: check-idf
+	@$(SERVER_IDF) fullclean; rm -f $(SERVER_DIR)/sdkconfig $(SERVER_DIR)/sdkconfig.old
+
+server-provision: check-idf
+	@test -f "$(SERVER_CSV)" || { echo "$(SERVER_CSV) not found - copy server.example.csv to server.csv and fill it in"; exit 1; }
+	@$(IDF) python tools/server_provision.py --csv "$(SERVER_CSV)"
+
+# Pushes the image to the server's page; the server restarts into it. Upload is open
+# only for ten minutes after someone holds the server's button.
+server-ota: check-idf
+	@test -n "$(HOST)" || { echo "usage: make server-ota HOST=<server ip>"; exit 1; }
+	@test -f $(SERVER_DIR)/build/ntrak-server.bin || { echo "run: make server-build"; exit 1; }
+	@curl -sS --fail-with-body -H "Content-Type: application/octet-stream" --data-binary @$(SERVER_DIR)/build/ntrak-server.bin "http://$(HOST)/ota"; echo
+
+# Writes only the nvs partition (server/partitions.csv); rebuilt from the CSV every time.
+server-flash-config: check-port
+	@$(MAKE) --no-print-directory server-provision SERVER_CSV="$(SERVER_CSV)"
+	@$(IDF) python -m esptool --chip esp32c6 -p "$(PORT)" write_flash 0x9000 "$(HOST_BUILD)/server-nvs.bin"
+
+# Milestone 0: TLS clients one at a time against a running server, heap read after each.
+server-load: check-idf
+	@test -n "$(HOST)" || { echo "usage: make server-load HOST=<server ip> [N=40] [HOLD=30]"; exit 1; }
+	@$(IDF) python tools/server_load.py "$(HOST)" -n $(N) --hold $(HOLD)
 
 # ---------------------------------------------------------------- host builds
 # `mumble` and the UI screens include no ESP-IDF header, so their unit tests
@@ -159,12 +211,18 @@ HOST_CC        ?= cc
 OPENSSL_DIR    ?= $(shell brew --prefix openssl@3 2>/dev/null)
 HOST_CFLAGS    := -std=gnu17 -g -O1 -Wall -Wextra -Wno-unused-parameter \
                   -Icomponents/contracts/include -Icomponents/contracts/host
-MUMBLE_CFLAGS  := -Icomponents/mumble -Icomponents/mumble/include -Icomponents/mumble/host
-MUMBLE_SRCS    := $(wildcard components/mumble/*.c)
+MUMBLE_CFLAGS  := -Icomponents/mumble -Icomponents/mumble/include -Icomponents/mumble/host -Icomponents/mumble_wire/include
+WIRE_SRCS      := $(wildcard components/mumble_wire/*.c)
+MUMBLE_SRCS    := $(wildcard components/mumble/*.c) $(WIRE_SRCS)
+WIRE_TESTS     := $(patsubst components/mumble_wire/host/test_%.c,$(HOST_BUILD)/test_%,$(wildcard components/mumble_wire/host/test_*.c))
 MUMBLE_TESTS   := $(patsubst components/mumble/host/test_%.c,$(HOST_BUILD)/test_%,$(wildcard components/mumble/host/test_*.c))
 UI_TESTS       := $(HOST_BUILD)/test_gesture
 STATION_TESTS  := $(HOST_BUILD)/test_station
 AUDIO_TESTS    := $(HOST_BUILD)/test_pipeline $(HOST_BUILD)/test_aec
+SERVER_CORE    := server/components/server_core
+SERVER_CFLAGS  := -I$(SERVER_CORE)/include -I$(SERVER_CORE)
+SERVER_SRCS    := $(wildcard $(SERVER_CORE)/*.c)
+SERVER_TESTS   := $(HOST_BUILD)/test_server $(HOST_BUILD)/test_config $(HOST_BUILD)/test_syslog $(HOST_BUILD)/test_logring
 
 # The vendored libopus, built on the host with the device's configuration.
 OPUS_SRC_DIR   := components/opus/opus
@@ -189,8 +247,45 @@ UI_CFLAGS      := -Icomponents/ui -Icomponents/ui/include
 
 .PHONY: host-test host-cli host-itest host-voice ui-sim ui-shots logo mac mac-app mac-run
 
-host-test: $(MUMBLE_TESTS) $(UI_TESTS) $(STATION_TESTS) $(AUDIO_TESTS)
+host-test: $(WIRE_TESTS) $(MUMBLE_TESTS) $(UI_TESTS) $(STATION_TESTS) $(AUDIO_TESTS) $(SERVER_TESTS)
 	@for t in $^; do printf '%-26s ' "$$t"; $$t || exit 1; done
+
+# The server core against the stations' own client, in one process (server/).
+$(HOST_BUILD)/test_server: $(SERVER_CORE)/host/test_server.c $(SERVER_SRCS) $(MUMBLE_SRCS) | $(HOST_BUILD)
+	@$(HOST_CC) $(HOST_CFLAGS) $(MUMBLE_CFLAGS) $(SERVER_CFLAGS) -o $@ $(filter %.c,$^)
+
+$(HOST_BUILD)/test_syslog: $(SERVER_CORE)/host/test_syslog.c $(SERVER_CORE)/srv_syslog.c | $(HOST_BUILD)
+	@$(HOST_CC) $(HOST_CFLAGS) $(SERVER_CFLAGS) -o $@ $(filter %.c,$^)
+
+$(HOST_BUILD)/test_logring: $(SERVER_CORE)/host/test_logring.c $(SERVER_CORE)/srv_logring.c | $(HOST_BUILD)
+	@$(HOST_CC) $(HOST_CFLAGS) $(SERVER_CFLAGS) -o $@ $(filter %.c,$^)
+
+$(HOST_BUILD)/test_config: server/components/server_config/host/test_config.c server/components/server_config/server_config.c $(SERVER_SRCS) $(WIRE_SRCS) | $(HOST_BUILD)
+	@$(HOST_CC) $(HOST_CFLAGS) $(SERVER_CFLAGS) -Iserver/components/server_config/include -Icomponents/mumble_wire/include -o $@ $(filter %.c,$^)
+
+# The server on this Mac: the core behind OpenSSL with the device's TLS settings.
+$(HOST_BUILD)/ntrak_server: server/host/server_mac.c $(SERVER_SRCS) $(WIRE_SRCS) | $(HOST_BUILD)
+	@test -n "$(OPENSSL_DIR)" || { echo "openssl@3 not found: brew install openssl@3"; exit 1; }
+	@$(HOST_CC) $(HOST_CFLAGS) $(SERVER_CFLAGS) -Icomponents/mumble_wire/include -I$(OPENSSL_DIR)/include \
+	   -o $@ $(filter %.c,$^) -L$(OPENSSL_DIR)/lib -lssl -lcrypto
+
+.PHONY: server-run server-itest
+# Foreground until Ctrl-C. SERVER_ARGS: --port N, --max-users N, -v.
+server-run: $(HOST_BUILD)/ntrak_server
+	@$(HOST_BUILD)/ntrak_server $(SERVER_ARGS)
+
+# The stations' host clients through a server on this Mac: 25 packets relayed
+# over UDP (host-itest), then a talking and a listening station (host-voice).
+# Nothing reaches a shared server.
+server-itest: $(HOST_BUILD)/ntrak_server $(HOST_BUILD)/mumble_cli $(HOST_BUILD)/station_cli
+	@$(HOST_BUILD)/ntrak_server > $(HOST_BUILD)/server-itest.log 2>&1 & pid=$$!; sleep 1; \
+	 $(MAKE) --no-print-directory host-itest MUMBLE_SERVER=127.0.0.1 MUMBLE_CHANNEL=Red && \
+	 $(MAKE) --no-print-directory host-voice MUMBLE_SERVER=127.0.0.1; rc=$$?; \
+	 kill $$pid; wait $$pid 2>/dev/null; \
+	 if [ $$rc -ne 0 ]; then echo "--- server log:"; cat $(HOST_BUILD)/server-itest.log; fi; exit $$rc
+
+$(HOST_BUILD)/test_%: components/mumble_wire/host/test_%.c $(WIRE_SRCS) | $(HOST_BUILD)
+	@$(HOST_CC) $(HOST_CFLAGS) -Icomponents/mumble_wire/include -o $@ $(filter %.c,$^)
 
 $(HOST_BUILD)/test_%: components/mumble/host/test_%.c $(MUMBLE_SRCS) | $(HOST_BUILD)
 	@$(HOST_CC) $(HOST_CFLAGS) $(MUMBLE_CFLAGS) -o $@ $(filter %.c,$^)
@@ -221,7 +316,7 @@ host-cli: $(HOST_BUILD)/mumble_cli
 # The whole station minus hardware: core + bridge + real Mumble client (TLS, UDP)
 # + audio pipeline with the vendored libopus, as talker and listener.
 STATION_CLI_SRCS := components/station/host/station_cli.c components/station/station_core.c components/contracts/station_config.c \
-                    components/station/station_bridge.c components/audio/audio_pipeline.c components/audio/audio_aec.c \
+                    components/station/station_bridge.c components/station/station_discover.c components/audio/audio_pipeline.c components/audio/audio_aec.c \
                     components/audio/codec_libopus.c components/mumble/host/transport_openssl.c \
                     components/mumble/host/udp_posix.c $(MUMBLE_SRCS)
 $(HOST_BUILD)/station_cli: $(STATION_CLI_SRCS) $(OPUS_OBJS) | $(HOST_BUILD)
@@ -272,7 +367,7 @@ MAC_BIN  := $(HOST_BUILD)/ntrak-comms
 MAC_APP  := $(HOST_BUILD)/NTrak Comms.app
 CJSON_SRC := $(IDF_PATH)/components/json/cJSON/cJSON.c
 MAC_SRCS := components/station/host/station_mac.c components/station/station_core.c \
-            components/station/station_bridge.c components/audio/audio_pipeline.c components/audio/audio_aec.c \
+            components/station/station_bridge.c components/station/station_discover.c components/audio/audio_pipeline.c components/audio/audio_aec.c \
             components/station/station_web_api.c components/station/host/station_web_mac.c $(CJSON_SRC) \
             components/station/station_syslog.c \
             components/audio/codec_libopus.c components/mumble/host/transport_openssl.c \

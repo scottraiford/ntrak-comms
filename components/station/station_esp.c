@@ -7,6 +7,7 @@
 #include "station/station.h"
 #include "station/station_core.h"
 #include "station/station_bridge.h"
+#include "station/station_discover.h"
 #include "station_nvs.h"
 #include "station_web_esp.h"
 #include "bsp/bsp.h"
@@ -31,6 +32,7 @@
 #include "esp_event.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_mac.h"
 #include "esp_netif.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
@@ -92,6 +94,20 @@ static bool syslog_ready(void)
     return true;
 }
 
+// The destination as the configuration and the server's address make it now; a change closes
+// the socket so the next line resolves the new one.
+static void syslog_target(const station_config_t *cfg, const char *server_addr)
+{
+    char h[64];
+    uint16_t p = 0;
+    if (!station_syslog_dest(cfg, server_addr, h, sizeof h, &p)) h[0] = 0;
+    if (!strcmp(h, syslog_host) && p == syslog_port) return;
+    syslog_close();
+    syslog_retry_at = 0;
+    snprintf(syslog_host, sizeof syslog_host, "%s", h);
+    syslog_port = p;
+}
+
 static void syslog_send(const char *line, size_t len)
 {
     if (len && syslog_ready()) sendto(syslog_fd, line, len, 0, (struct sockaddr *)&syslog_addr, sizeof syslog_addr);
@@ -108,6 +124,7 @@ void station_log_event(int severity, const char *msgid, const char *msg)
     station_syslog_ctx_t ctx = syslog_ctx();
     xSemaphoreTake(contracts->snapshot_mutex, portMAX_DELAY);
     size_t n = station_syslog_line(line, sizeof line, contracts->snapshot, &ctx, severity, msgid, msg);
+    syslog_target(&contracts->snapshot->config, contracts->snapshot->server_addr);
     xSemaphoreGive(contracts->snapshot_mutex);
     syslog_send(line, n);
 }
@@ -285,6 +302,11 @@ static void op_wifi_connect(void *ctx, const char *ssid, const char *psk)
     strncpy((char *)wc.sta.ssid, ssid, sizeof wc.sta.ssid - 1);
     strncpy((char *)wc.sta.password, psk, sizeof wc.sta.password - 1);
     wc.sta.threshold.authmode = psk[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
+    // Every channel, then the strongest access point with this name. The driver's default joins
+    // the first one it hears, which on a mesh can be a far node at -80 dBm while a near one is at
+    // -45. Costs a full scan (~1-2 s) before each association; nothing once connected.
+    wc.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+    wc.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
     wifi_attempts = 0;
     wifi_had_ip = false;
     // A rejected configuration (a WPA2 password under 8 characters, for one)
@@ -340,14 +362,11 @@ static void op_config_save(void *ctx, const station_config_t *cfg)
         station_syslog_ctx_t sc = syslog_ctx();
         xSemaphoreTake(contracts->snapshot_mutex, portMAX_DELAY);
         size_t n = station_syslog_config(line, sizeof line, prev_cfg, cfg, contracts->snapshot, &sc);
+        syslog_target(cfg, contracts->snapshot->server_addr);
         xSemaphoreGive(contracts->snapshot_mutex);
         if (strcmp(prev_cfg->timezone, cfg->timezone)) apply_timezone(cfg->timezone);
         if (prev_cfg->led_brightness != cfg->led_brightness) bsp_module_led_brightness(cfg->led_brightness);
         if (strcmp(prev_cfg->ntp_server, cfg->ntp_server)) { esp_netif_sntp_deinit(); sntp_setup(cfg->ntp_server); if (wifi_up_once) esp_netif_sntp_start(); }
-        if (strcmp(prev_cfg->syslog_host, cfg->syslog_host) || prev_cfg->syslog_port != cfg->syslog_port) {
-            syslog_close(); syslog_retry_at = 0;
-            snprintf(syslog_host, sizeof syslog_host, "%s", cfg->syslog_host); syslog_port = cfg->syslog_port;
-        }
         *prev_cfg = *cfg;
         syslog_send(line, n);                                    // after the new destination applies
     }
@@ -366,6 +385,7 @@ static void op_publish(void *ctx, const station_evt_t *ev, const station_snapsho
     {
         char line[512];
         station_syslog_ctx_t sc = syslog_ctx();
+        syslog_target(&snap->config, snap->server_addr);          // "the server" follows it as it is found
         syslog_send(line, station_syslog_event(line, sizeof line, ev, snap, &sc));
     }
     if (xQueueSend(contracts->evt_q, ev, 0) != pdTRUE) ESP_LOGW(TAG, "event queue full, dropped %d", ev->kind);
@@ -402,7 +422,7 @@ static station_ops_t ops = {
     .mic_enable = op_mic_enable, .set_bitrate = op_set_bitrate, .config_save = op_config_save, .publish = op_publish,
     .alloc = psram_zalloc,
     .update_mode = op_update_mode, .ota_serve = op_ota_serve, .app_healthy = op_app_healthy,
-    .set_volume = op_set_volume,
+    .set_volume = op_set_volume, .server_discover = station_discover,
 };
 
 // ---------------------------------------------------------------- the task
@@ -440,6 +460,20 @@ static void station_task(void *arg)
                     n = station_syslog_kvn(msg, sizeof msg, n, "pending_verify", rollback_pending);
                     (void)n;
                     station_log_event(SYSLOG_NOTICE, "boot", msg);
+                }
+                {                                        // which access point, as the server logs its own join
+                    wifi_ap_record_t ap;
+                    if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
+                        char bssid[18], msg[120]; size_t n = 0;
+                        snprintf(bssid, sizeof bssid, MACSTR, MAC2STR(ap.bssid));
+                        ESP_LOGI(TAG, "joined %s on channel %u at %d dBm", bssid, ap.primary, ap.rssi);
+                        n = station_syslog_kv(msg, sizeof msg, n, "event", "joined");
+                        n = station_syslog_kv(msg, sizeof msg, n, "ap", bssid);
+                        n = station_syslog_kvn(msg, sizeof msg, n, "channel", ap.primary);
+                        n = station_syslog_kvn(msg, sizeof msg, n, "dbm", ap.rssi);
+                        (void)n;
+                        station_log_event(SYSLOG_INFO, "wifi", msg);
+                    }
                 }
                 break;
             case PLAT_WIFI_DOWN: station_core_on_wifi_down(core, pe.failed, pe.reason); break;
@@ -491,7 +525,7 @@ esp_err_t station_init(contracts_t *c)
     apply_audio_settings(&cfg);
     apply_timezone(cfg.timezone);
     bsp_module_led_brightness(cfg.led_brightness);
-    snprintf(syslog_host, sizeof syslog_host, "%s", cfg.syslog_host); syslog_port = cfg.syslog_port;
+    syslog_target(&cfg, NULL);
     prev_cfg = heap_caps_malloc(sizeof *prev_cfg, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (prev_cfg) *prev_cfg = cfg;
 

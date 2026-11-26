@@ -10,17 +10,21 @@
 #define STATION_BUTTONS   4
 // How a PTT button transmits (docs/ui.md §4): a tap toggles transmission, or it lasts while held.
 enum { STATION_PTT_LATCHING = 0, STATION_PTT_MOMENTARY = 1 };
+// Where the station's syslog goes: nowhere, the server it connects to, or the Syslog host setting.
+enum { STATION_SYSLOG_OFF = 0, STATION_SYSLOG_SERVER = 1, STATION_SYSLOG_ADDRESS = 2 };
+#define STATION_SYSLOG_SERVER_PORT 514   // the server listens for stations' syslog only there
 
 #define STATION_VOLUME_BOOT 75      // the Initial volume setting's default
 #define STATION_STR_MAX  65   // the longest field (cert_fp, 64 hex) plus its terminator
 #define STATION_SCAN_MAX 12
 #define STATION_CHANNELS_MAX 16
+#define STATION_SERVERS_MAX 6       // servers kept from one discovery (docs/server.md, "Discovery")
 
 // ---------------------------------------------------------------- state
 
 typedef enum {
     STATION_STATE_BOOT = 0,
-    STATION_STATE_UNCONFIGURED,      // no WiFi SSID in NVS
+    STATION_STATE_UNCONFIGURED,      // no WiFi SSID in NVS, or no server address and several servers found
     STATION_STATE_WIFI_CONNECTING,
     STATION_STATE_WIFI_FAILED,       // association failed
     STATION_STATE_CONNECTING,        // TLS, Authenticate, ServerSync
@@ -52,7 +56,8 @@ typedef struct {
     uint8_t  echo_cancel;            // 1 (the default): the echo canceller runs; 0: ducking alone
     char     ntp_server[64];         // SNTP fallback when DHCP offers none
     char     timezone[48];           // POSIX TZ string for the clock
-    char     syslog_host[64];        // empty = no logging
+    uint8_t  syslog_to;              // STATION_SYSLOG_*
+    char     syslog_host[64];        // the destination for STATION_SYSLOG_ADDRESS; empty = no logging
     uint16_t syslog_port;
     uint8_t  led_brightness;         // the Module Audio's lights while transmitting, 0..100 %; 0 = off
 } station_config_t;
@@ -62,7 +67,7 @@ typedef enum {
     STATION_FIELD_NAME, STATION_FIELD_HOST, STATION_FIELD_PORT, STATION_FIELD_CERT_FP,
     STATION_FIELD_BUTTON_LABEL, STATION_FIELD_BUTTON_CHANNEL, STATION_FIELD_BUTTON_COLOR,
     STATION_FIELD_BITRATE, STATION_FIELD_INITIAL_VOLUME, STATION_FIELD_SIDETONE, STATION_FIELD_PTT_MODE, STATION_FIELD_ECHO_CANCEL,
-    STATION_FIELD_NTP_SERVER, STATION_FIELD_TIMEZONE, STATION_FIELD_SYSLOG_HOST, STATION_FIELD_SYSLOG_PORT, STATION_FIELD_LED_BRIGHTNESS,
+    STATION_FIELD_NTP_SERVER, STATION_FIELD_TIMEZONE, STATION_FIELD_SYSLOG_TO, STATION_FIELD_SYSLOG_HOST, STATION_FIELD_SYSLOG_PORT, STATION_FIELD_LED_BRIGHTNESS,
     STATION_FIELD_COUNT,             // one past the last field; the schema covers 0..COUNT-1
 } station_field_t;
 
@@ -80,6 +85,7 @@ typedef enum {
     STATION_CMD_RECONNECT,
     STATION_CMD_UPDATE_MODE,         // arg 1: persist the flag and restart into update mode; 0: clear it and restart
     STATION_CMD_SET_VOLUME,          // arg 0..100: the earpiece volume, live, never saved
+    STATION_CMD_SERVER_SCAN,         // look for servers on the network (blocks the station ~1.5 s) -> SERVER_LIST
 } station_cmd_kind_t;
 
 typedef struct {
@@ -108,6 +114,7 @@ typedef enum {
     STATION_EVT_CHANNEL_LIST,        // snapshot.channels refreshed from the server (live)
     STATION_EVT_STATUS,              // periodic: snapshot.mem_* refreshed; nothing else changed
     STATION_EVT_ERROR,
+    STATION_EVT_SERVER_LIST,         // snapshot.servers / server_scanning refreshed
 } station_evt_kind_t;
 
 typedef struct {
@@ -125,6 +132,14 @@ typedef struct {
 } station_scan_entry_t;
 
 typedef struct { char path[64]; } station_channel_t;    // "Lobby/Red"; the root is "/"
+
+// A server that answered a discovery probe.
+typedef struct {
+    char     host[16];               // dotted IPv4, where the reply came from
+    char     name[32];
+    char     cert_fp[65];            // its certificate's SHA-256, lowercase hex: what picking it pins
+    uint16_t port, users, max_users;
+} station_server_t;
 
 typedef struct {
     station_state_t  state;
@@ -147,6 +162,11 @@ typedef struct {
     uint32_t mem_internal_free;                   // bytes; 0 = unknown (filled by the platform at publish)
     uint32_t mem_psram_free;
     bool     update_mode;                         // this boot is an update-mode boot (docs/architecture.md, OTA)
-    char     version[32];
-    uint8_t  volume;                              // live earpiece volume 0..100: config.initial_volume at boot, then the PTT drag                         // the running firmware's version, stamped by the platform
+    char     version[32];                         // the running firmware's version, stamped by the platform
+    char     server_addr[64];                     // the server's address - configured, or found by discovery - from the
+                                                  // latest connection attempt; kept after a loss; "" before the first
+    uint8_t  volume;                              // live earpiece volume 0..100: config.initial_volume at boot, then the PTT drag
+    bool     server_scanning;                     // a SERVER_SCAN is under way
+    uint8_t  server_count;                        // what the last discovery found
+    station_server_t servers[STATION_SERVERS_MAX];
 } station_snapshot_t;

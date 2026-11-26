@@ -21,7 +21,7 @@ Shared by all six, as the bench station has them:
 | Setting | Value |
 |---|---|
 | WiFi | `N-Trak` (password in `stations.csv`) |
-| Server | `192.168.8.1:64738`, no certificate pin |
+| Server | empty: the station finds the server on the network (docs/server.md, "Discovery"); no certificate pin |
 | Buttons | `Button 1`-`4` on `Lobby/Red`, `Lobby/Green`, `Lobby/Blue`, `Lobby/Purple`; colours red, green, blue, pink |
 | Audio | 32 kbps, Initial volume 75%, sidetone Medium (-12 dB), PTT mode Latching, echo canceller On |
 | System | NTP `pool.ntp.org` (DHCP's server first), time zone `EST5EDT,M3.2.0,M11.1.0`, syslog off |
@@ -45,16 +45,17 @@ unique on the server); everything else can be changed per row the same way.
    hears you. Tap again to stop.
 
 After the first USB flash, updates go over WiFi: `Configuration > Enable remote configuration`,
-then upload `build/ntrak-comms.bin` on the station's page or `make ota HOST=<ip>`. Back up
-`ota_signing_key.pem` before flashing the first unit - every station only accepts images signed
-with it.
+then upload `build/ntrak-comms.bin` on the station's page or `make ota HOST=<ip>`. Images are
+not signed. A station still running an older, signed build rejects unsigned uploads: flash it
+over USB once.
 
 ## Worth deciding before the layout opens
 
-- **Certificate pinning.** The bench station accepts any certificate. Pinning the test server's
-  (`365b3703f08838c5b2c24d350634a9af1a42c335ccd9e8a0fea6baae1110ced5`, valid to 2027-10-25)
-  stops another machine on the LAN posing as the server; put it in the `cert_fp` column.
+- **Certificate pinning.** The bench station accepts any certificate. Pinning the server's
+  (the XIAO shows it on its page, with a Copy button) stops another machine on the LAN posing as
+  the server, and makes discovery accept only that server; put it in the `cert_fp` column.
 - **Button labels.** `Button 1`-`4` are the firmware defaults; labels such as `Dispatch` or
   `Yard` go in the `b<N>_label` columns.
-- **Syslog.** Off. Set `syslog_host` to a machine running a collector to log every connection,
-  join and transmission.
+- **Syslog.** Off. `syslog_to` = `server` sends every connection, join and transmission to the
+  server the station uses, which shows them in its page's Log card (and forwards them to its own
+  syslog host if it has one); `address` sends them to `syslog_host`:`syslog_port` instead.

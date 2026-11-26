@@ -1,0 +1,7 @@
+## The server's only managed component: mDNS, so desktop Mumble lists the
+## server under LAN servers (_mumble._tcp), browsers find its page (_http._tcp)
+## and ntrak-server.local resolves. Stations do not need it: they find the
+## server with the broadcast probe (components/mumble_wire/discovery.h).
+dependencies:
+  idf: ">=5.5"
+  espressif/mdns: "^1.8"

@@ -16,6 +16,7 @@ struct station_core {
     uint32_t join_deadline;
     uint32_t backoff_ms, retry_at;
     bool     retry_pending;
+    char     found[sizeof ((station_snapshot_t *)0)->reason];   // "<name> at <ip>" when discovery found the server
 };
 
 // ---------------------------------------------------------------- helpers
@@ -108,17 +109,66 @@ static void enter_update(station_core_t *s)
     if (s->ops.ota_serve) s->ops.ota_serve(s->ops.ctx);
 }
 
-// WiFi is up: the server, unless there is none to connect to.
+// Discovery, by the platform's server_discover; the list goes into the snapshot for the Server pane.
+static int discover(station_core_t *s, const char *pin)
+{
+    int n = s->wifi_up && s->ops.server_discover
+          ? s->ops.server_discover(s->ops.ctx, pin, s->snap.servers, STATION_SERVERS_MAX) : 0;
+    s->snap.server_count = (uint8_t)(n < 0 ? 0 : n > STATION_SERVERS_MAX ? STATION_SERVERS_MAX : n);
+    s->snap.server_scanning = false;
+    emit(s, STATION_EVT_SERVER_LIST, s->snap.server_count);
+    return s->snap.server_count;
+}
+
+static bool same_fp(const char *a, const char *b)
+{
+    for (; *a && *b; a++, b++) if ((*a | 0x20) != (*b | 0x20)) return false;    // hex digits, either case
+    return *a == *b;
+}
+
+// WiFi is up: the server. With no address configured it is found on the
+// network first (a broadcast probe, docs/server.md "Discovery"): the pinned
+// server if a certificate is set, else the only one that answered. Several
+// answering with none pinned is a choice for whoever configures the station,
+// not one to guess: the station connects to none and the Server pane lists
+// them. Finding nothing is a lost connection like any other, retried with backoff.
 static void connect_server(station_core_t *s)
 {
-    if (!s->snap.config.host[0]) {                    // nothing to retry: say so, and configuration opens
-        set_reason(s, "no server set");
-        set_state(s, STATION_STATE_UNCONFIGURED);
-        if (s->splash_done) emit(s, STATION_EVT_OPEN_CONFIG, 0);
+    s->found[0] = 0;
+    const station_config_t *cfg = &s->snap.config;
+    if (cfg->host[0]) {
+        snprintf(s->snap.server_addr, sizeof s->snap.server_addr, "%s", cfg->host);
+        set_reason(s, NULL);
+        set_state(s, STATION_STATE_CONNECTING);
+        s->ops.server_connect(s->ops.ctx, cfg);
         return;
     }
+    set_reason(s, "finding the server");
     set_state(s, STATION_STATE_CONNECTING);
-    s->ops.server_connect(s->ops.ctx, &s->snap.config);
+    const char *pin = cfg->cert_fp[0] ? cfg->cert_fp : NULL;
+    int n = discover(s, pin);
+    const station_server_t *pick = NULL;
+    for (int k = 0; pin && k < n && !pick; k++) if (same_fp(s->snap.servers[k].cert_fp, pin)) pick = &s->snap.servers[k];
+    if (!pin && n == 1) pick = &s->snap.servers[0];
+    if (!pick && !pin && n > 1) {
+        char r[sizeof s->snap.reason];
+        snprintf(r, sizeof r, "%d servers found - choose one", n);
+        set_reason(s, r);
+        set_state(s, STATION_STATE_UNCONFIGURED);
+        if (s->splash_done && !s->ever_ready) emit(s, STATION_EVT_OPEN_CONFIG, 0);   // as at boot; later the splash says why
+        return;
+    }
+    if (!pick) {
+        station_core_on_server_lost(s, -2, pin ? "no server with this certificate found" : "no server found on the network");
+        return;
+    }
+    snprintf(s->found, sizeof s->found, "%.27s at %s", pick->name[0] ? pick->name : "server", pick->host);   // fits the reason
+    set_reason(s, s->found);
+    snprintf(s->snap.server_addr, sizeof s->snap.server_addr, "%s", pick->host);
+    station_config_t c = *cfg;
+    snprintf(c.host, sizeof c.host, "%s", pick->host);
+    c.port = pick->port;
+    s->ops.server_connect(s->ops.ctx, &c);
 }
 
 static void start_connecting(station_core_t *s)
@@ -214,7 +264,7 @@ void station_core_on_server_connected(station_core_t *s)
 {
     if (!s->healthy) { s->healthy = true; if (s->ops.app_healthy) s->ops.app_healthy(s->ops.ctx); }   // once per boot
     s->ever_ready = true;
-    set_reason(s, NULL);
+    set_reason(s, s->found[0] ? s->found : NULL);     // a found server stays named: "Ready - ntrak at 10.0.0.9"
     s->backoff_ms = STATION_BACKOFF_MIN_MS;
     s->retry_pending = false;
     set_state(s, STATION_STATE_READY);
@@ -382,6 +432,11 @@ void station_core_command(station_core_t *s, const station_cmd_t *cmd)
         if (s->ops.set_volume) s->ops.set_volume(s->ops.ctx, v);
         break;
     }
+    case STATION_CMD_SERVER_SCAN:
+        s->snap.server_scanning = true;
+        emit(s, STATION_EVT_SERVER_LIST, s->snap.server_count);     // the pane says it is looking
+        discover(s, NULL);
+        break;
     case STATION_CMD_UPDATE_MODE:
         if (s->ops.update_mode) s->ops.update_mode(s->ops.ctx, cmd->arg != 0);   // the platform restarts; nothing to do here
         break;

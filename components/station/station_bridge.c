@@ -106,7 +106,7 @@ void station_bridge_server_connect(void *ctx, const station_config_t *cfg)
     station_bridge_t *b = ctx;
     if (b->client) { mumble_client_destroy(b->client); b->client = NULL; }   // the configuration may have changed
     mumble_config_t mc = {
-        .host = cfg->host, .port = cfg->port, .username = cfg->name,
+        .host = cfg->host, .port = cfg->port, .username = cfg->name,     // a found server's address, filled in by the core
         .cert_sha256_hex = cfg->cert_fp[0] ? cfg->cert_fp : NULL,
         .os = "ntrak-comms", .os_version = "station",
         .now_ms = b->io.now_ms, .on_event = on_event, .user = b,

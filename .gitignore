@@ -9,3 +9,5 @@ managed_components/
 build-host/
 stations.csv
 ota_signing_key.pem
+server.csv
+server_signing_key.pem

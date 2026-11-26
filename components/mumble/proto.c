@@ -1,5 +1,5 @@
 #include "proto.h"
-#include "pb.h"
+#include "mumble_wire/pb.h"
 #include <string.h>
 
 static size_t finish(const pb_writer_t *w) { return w->overflow ? 0 : w->len; }

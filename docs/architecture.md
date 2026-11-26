@@ -271,16 +271,14 @@ station enters:
   `SAVE_CONFIG` through the same queue the touch UI uses, runs a scan with `POST /api/scan`, and
   ends the mode with `POST /api/restart`. The core does not reconnect on a save in this mode,
   so a new WiFi password cannot cut the session that set it.
-- **The upload.** `POST /ota` streams a signed image into the inactive slot through
+- **The upload.** `POST /ota` streams an image into the inactive slot through
   `esp_ota_begin/write/end`; the page's Firmware card and `make ota HOST=<ip>` both use it. On
   success the flag is cleared and the station restarts into the new image; on any failure the
   running firmware is untouched and the page says why.
-- **Signed images.** `CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT` + RSA-3072: the build appends a
-  signature block (`make ota-key` makes the key once; it is gitignored and must be backed up),
-  and `esp_ota_end` rejects an image whose signature does not verify against the public key in
-  the *running* app's own signature block. So the key that signed what a station runs is the
-  only key it accepts, from the first USB flash onward; changing keys means a USB flash. Secure
-  Boot proper (which burns eFuses and cannot be undone) is not enabled.
+- **Images are not signed.** The upload page exists only after someone at the station turns on
+  remote configuration on its touch screen, and that is the protection. `esp_ota_end` still
+  rejects an image that is damaged or built for another chip (its header, checksum and SHA-256).
+  Secure Boot is not enabled, so USB flashing is never restricted.
 - **Rollback.** `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`: a new image boots once as
   PENDING_VERIFY. The core calls `app_healthy` on its first ServerSync and the glue marks the
   image valid; if five minutes pass without one, the glue restarts and the bootloader boots the
@@ -290,7 +288,7 @@ The page is styled after the club's site - white, a light-blue header band with 
 Bevan headings in orange, green pill buttons - and needs nothing from the internet but the two
 fonts, which it falls back from. Costs: ~115 KB of flash for the HTTP server, cJSON, the page
 and the logo, and 0 bytes of internal RAM in a normal boot. The partition table has had two 3 MB
-slots since the scaffold; the signed image is 1.7 MB.
+slots since the scaffold; the image is 1.7 MB.
 
 ## Time and logging
 
@@ -309,13 +307,18 @@ link pins a fingerprint, so there is no certificate validity to check.
 HOST APP - MSGID - MSG`, facility local0, HOSTNAME the station name made safe, TS `-` until the
 clock is set), MSG a run of `key="value"` pairs with quotes and backslashes escaped. Lines come
 from one place - the core's `publish` op in the device glue, where every event already passes -
-plus the glue's own moments: `boot` (version, reset reason, mode, pending-verify), `config`
+plus the glue's own moments: `boot` (version, reset reason, mode, pending-verify), `wifi`
+(`event="joined"` with the access point's BSSID, channel and dBm, at every association), `config`
 (every changed field with its new value, the WiFi password as `***`, diffed through the schema),
 `remote_config` enter/leave, `ota` written/rejected, `rollback` confirmed, `time` synced. Events
 map to MSGIDs `state`, `join`, `ptt`, `talker`, `error`; status ticks, scans and channel-list
 refreshes are not logged. Transport is one UDP socket opened lazily (a failed lookup retries a
-minute later), `sendto` from the station task, never from `audio`; `syslog_host` empty turns it
-off. The Mac app sends the same lines (`nc -ul 514` to watch). Cost: ~0.5 KB of internal RAM for
+minute later), `sendto` from the station task, never from `audio`. **Syslog to** picks the
+destination (`station_syslog_dest`): Off; **The server** - the address of the server the station
+connects to, configured or found by discovery (`snapshot.server_addr`, kept after a loss), at port
+514, where the server shows the lines in its page's log (`docs/server.md`); or **Address** - the
+Syslog host and port. The glue re-derives it on every event, so a server found at a new address
+is followed; with The server, lines before the first connection attempt go nowhere. The Mac app sends the same lines (`nc -ul 514` to watch). Cost: ~0.5 KB of internal RAM for
 the socket, ~5 KB of flash.
 
 ## What `main` does

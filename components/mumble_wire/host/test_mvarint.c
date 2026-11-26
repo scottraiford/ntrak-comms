@@ -1,5 +1,5 @@
 #include "check.h"
-#include "mvarint.h"
+#include "mumble_wire/mvarint.h"
 #include <string.h>
 
 static void rt(int64_t v, const char *hex)

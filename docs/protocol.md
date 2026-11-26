@@ -46,7 +46,7 @@ and `bsp` with the esp_lcd panel, touch, SPI, I2C and I2S drivers, plus the OTA 
 the firmware uses **122 KB of it statically, leaving 220 KB** for every heap allocation and
 task stack. (The bare scaffold used 57 KB; WiFi, mbedTLS and LVGL's statics were 65 KB; the
 display and bus drivers 13 KB. An earlier figure of 135 KB was measured against a stale
-`sdkconfig` that lacked later defaults; regenerating it is what gave the 13 KB back.) The signed app image is 1.64 MB, 48% of a 3 MB OTA slot free.
+`sdkconfig` that lacked later defaults; regenerating it is what gave the 13 KB back.) The app image is 1.64 MB, 48% of a 3 MB OTA slot free.
 `sizeof(mumble_client_t)` on the Xtensa target is **12,608 bytes** and lands in PSRAM.
 
 What the running firmware will put in that 220 KB, with measured figures where they exist:
@@ -65,7 +65,7 @@ What the running firmware will put in that 220 KB, with measured figures where t
 Everything that is not real-time is already in PSRAM: the TLS session (`MBEDTLS_EXTERNAL_MEM_ALLOC`),
 WiFi/lwIP's eligible buffers, the Mumble client (12.6 KB), the core and bridge, the snapshot,
 the queues and both voice rings, the three jitter FIFOs, and LVGL's 48 KB pool (**measured peak
-~28.5 KB** over every screen). The projection leaves **~14 KB** of margin; the root pane's
+~32.5 KB** over every screen). The projection leaves **~14 KB** of margin; the root pane's
 Memory line and the heap log line after boot replace this table the day hardware runs. The
 levers if hardware disagrees, in order:
 
@@ -132,7 +132,7 @@ No complete public ESP32 Mumble voice client appeared to exist - the projects th
 at the control channel - so this one is written from scratch, host-buildable, with no ESP-IDF
 header:
 
-1. **TLS/TCP control channel.** A hand-rolled protobuf codec (`pb.c`, the dozen message types
+1. **TLS/TCP control channel.** A hand-rolled protobuf codec (`components/mumble_wire/pb.c`, shared with the server; the dozen message types
    the client needs, no generator): `Version`, `Authenticate`, `CryptSetup`, `ServerSync`,
    `ChannelState`/`ChannelRemove`, `UserState`/`UserRemove`, `PermissionDenied`, `Reject`,
    `Ping`, `UDPTunnel`. Servers almost universally use self-signed certificates, so the client

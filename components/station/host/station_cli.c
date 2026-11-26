@@ -7,6 +7,7 @@
 
 #include "station/station_core.h"
 #include "station/station_bridge.h"
+#include "station/station_discover.h"
 #include "audio_pipeline.h"
 #include "transport_openssl.h"
 #include "udp_posix.h"
@@ -33,13 +34,14 @@ static uint32_t ops_now(void *c) { (void)c; return now_ms(); }
 
 static const char *state_name(station_state_t s)
 {
-    static const char *n[] = { "boot", "unconfigured", "wifi-connecting", "wifi-failed", "connecting", "ready", "backoff" };
-    return (unsigned)s < 7 ? n[s] : "?";
+    static const char *n[] = { "boot", "unconfigured", "wifi-connecting", "wifi-failed", "connecting", "ready", "backoff", "update" };
+    return (unsigned)s < sizeof n / sizeof n[0] ? n[s] : "?";
 }
 static const char *evt_name(station_evt_kind_t k)
 {
-    static const char *n[] = { "state", "open-config", "joining", "joined", "join-denied", "transmitting", "talker", "scan", "config", "error" };
-    return (unsigned)k < 10 ? n[k] : "?";
+    static const char *n[] = { "state", "open-config", "joining", "joined", "join-denied", "transmitting", "talker", "scan",
+                               "config", "channels", "status", "error", "servers" };   // station_evt_kind_t order
+    return (unsigned)k < sizeof n / sizeof n[0] ? n[k] : "?";
 }
 
 // ---- harness state ----
@@ -57,7 +59,12 @@ static void op_publish(void *c, const station_evt_t *ev, const station_snapshot_
 {
     (void)c;
     if (verbose || ev->kind != STATION_EVT_TALKER_CHANGED)
-        printf("[station] %-12s state=%s arg=%d joined=%d tx=%d\n", evt_name(ev->kind), state_name(snap->state), ev->arg, snap->joined, snap->transmitting);
+        printf("[station] %-12s state=%s arg=%d joined=%d tx=%d%s%s\n", evt_name(ev->kind), state_name(snap->state), ev->arg, snap->joined,
+               snap->transmitting, snap->reason[0] ? " - " : "", snap->reason);
+    if (ev->kind == STATION_EVT_SERVER_LIST && !snap->server_scanning)
+        for (int k = 0; k < snap->server_count; k++)
+            printf("[station]   server '%s' at %s:%u, %u/%u users, cert %.16s...\n", snap->servers[k].name, snap->servers[k].host,
+                   snap->servers[k].port, snap->servers[k].users, snap->servers[k].max_users, snap->servers[k].cert_fp);
     if (ev->kind == STATION_EVT_JOINING) n_joining++;
     if (ev->kind == STATION_EVT_JOIN_DENIED) n_denied++;
     if (ev->kind == STATION_EVT_TRANSMITTING && ev->arg) n_tx_on++;
@@ -95,16 +102,17 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--listen")) listen_s = atoi(argv[++i]);
         else host = argv[i];
     }
-    if (!host) { fprintf(stderr, "usage: station_cli HOST [-u NAME] [-b BUTTON] [--talk S | --listen S] [--tcp] [-v]\n"); return 2; }
+    if (!host) { fprintf(stderr, "usage: station_cli HOST|auto [-u NAME] [-b BUTTON] [--talk S | --listen S] [--tcp] [-v]\n"); return 2; }
 
     audio_pipeline_cfg_t pc = { .sample_rate = RATE, .frame_samples = F, .bitrate = 32000, .complexity = 5, .sidetone_db = -60, .volume = 100 };
     pipe_ = audio_pipeline_create(&audio_codec_libopus, &pc, malloc, malloc);
     mumble_transport_t *tr = transport_openssl_new();
     mumble_udp_t *udp = use_udp ? udp_posix_new() : NULL;
 
-    station_config_t cfg = { .port = 64738, .bitrate = 64000, .initial_volume = 100, .sidetone_db = -60 };   // above most limits: the clamp is exercised
+    station_config_t cfg = { .port = 64738, .bitrate = 64000, .initial_volume = 100, .sidetone_db = -60,   // above most limits: the clamp is exercised
+                             .ptt_mode = STATION_PTT_MOMENTARY };                                       // the sequence below holds the button to talk
     strcpy(cfg.wifi_ssid, "host");
-    snprintf(cfg.host, sizeof cfg.host, "%s", host);
+    snprintf(cfg.host, sizeof cfg.host, "%s", strcmp(host, "auto") ? host : "");   // "auto": find it (docs/server.md, "Discovery")
     snprintf(cfg.name, sizeof cfg.name, "%s", user);
     const char *chans[] = { "Lobby", "Red", "Blue", "Missing" };
     for (int i = 0; i < STATION_BUTTONS; i++) { strcpy(cfg.buttons[i].channel, chans[i]); snprintf(cfg.buttons[i].label, 16, "B%d", i + 1); }
@@ -116,6 +124,7 @@ int main(int argc, char **argv)
         .server_connect = station_bridge_server_connect, .server_disconnect = station_bridge_server_disconnect,
         .server_join = station_bridge_server_join, .resolve_channels = station_bridge_resolve_channels,
         .mic_enable = op_mic, .set_bitrate = op_bitrate, .config_save = op_save, .publish = op_publish,
+        .server_discover = station_discover,
     };
     core = station_core_create(&ops, &cfg);
     station_bridge_set_core(bridge, core);

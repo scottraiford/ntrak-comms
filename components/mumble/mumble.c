@@ -1,7 +1,8 @@
 #include "mumble/mumble.h"
-#include "crypt.h"
-#include "mvarint.h"
-#include "pb.h"
+#include "mumble_wire/crypt.h"
+#include "mumble_wire/mvarint.h"
+#include "mumble_wire/pb.h"
+#include "mumble_wire/wire.h"
 #include "proto.h"
 
 #include <stdarg.h>
@@ -15,10 +16,6 @@
 #define MAX_USERS       32
 #define CLIENT_VERSION  0x010204u     // 1.2.4 - see docs/protocol.md
 #define CLIENT_RELEASE  "ntrak-comms"
-#define VOICE_OPUS      4
-#define VOICE_PING      1
-#define VOICE_LAST_BIT  0x2000
-#define UDP_PING        0x20          // type 1 << 5
 #define UDP_TIMEOUT_MS  10000         // no datagram in this long: back to the tunnel
 #define UDP_RESYNC_MS   5000
 
@@ -194,7 +191,7 @@ static void handle_voice(mumble_client_t *c, const uint8_t *p, size_t n, bool vi
     pos += k;
     if (!(k = mvarint_decode(p + pos, n - pos, &hdr))) goto bad;
     pos += k;
-    size_t len = (size_t)(hdr & 0x1fff);
+    size_t len = (size_t)(hdr & VOICE_LEN_MASK);
     if (pos + len > n) goto bad;
 
     mumble_event_t ev = { .kind = MUMBLE_EVT_VOICE };

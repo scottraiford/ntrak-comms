@@ -41,6 +41,7 @@ FIELDS = {
     "echo_cancel": ("audio",   "aec",         "u8",     lambda v: {"off": "0", "on": "1"}.get(v.lower(), n(0, 1)(v))),   # 0 off, 1 on
     "ntp_server":  ("system",  "ntp",         "string", s(63)),
     "timezone":    ("system",  "tz",          "string", s(47)),   # POSIX TZ; quote it in the CSV, it holds commas
+    "syslog_to":   ("system",  "syslog_to",   "u8",     lambda v: {"off": "0", "server": "1", "address": "2"}.get(v.lower(), n(0, 2)(v))),   # empty: address if syslog_host is set, else off
     "syslog_host": ("system",  "syslog",      "string", s(63)),
     "syslog_port": ("system",  "syslog_port", "u16",    n(1, 65535)),
     "led_brightness": ("system", "led_bright", "u8",    n(0, 100)),

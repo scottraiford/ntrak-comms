@@ -45,17 +45,36 @@ lv_obj_t *ui_label(lv_obj_t *parent, const char *text, const lv_font_t *font, lv
     return l;
 }
 
+// Pressed, the colours swap and a border in the old background keeps the shape: the theme's
+// own pressed state (35% darker) does not show on the device's panel.
 lv_obj_t *ui_button(lv_obj_t *parent, const char *text, lv_color_t bg, lv_color_t fg)
 {
     lv_obj_t *b = lv_button_create(parent);
     lv_obj_set_style_bg_color(b, bg, 0);
+    lv_obj_set_style_bg_color(b, fg, LV_STATE_PRESSED);
     lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+    lv_obj_set_style_text_color(b, fg, 0);
+    lv_obj_set_style_text_color(b, bg, LV_STATE_PRESSED);
+    lv_obj_set_style_border_color(b, bg, 0);
+    lv_obj_set_style_border_width(b, 0, 0);
+    lv_obj_set_style_border_width(b, 2, LV_STATE_PRESSED);
+    lv_obj_set_style_recolor_opa(b, LV_OPA_TRANSP, LV_STATE_PRESSED);
     lv_obj_set_style_radius(b, 6, 0);
     lv_obj_set_style_shadow_width(b, 0, 0);
     lv_obj_set_style_pad_all(b, 6, 0);
     lv_obj_t *l = ui_label(b, text, ui_font_body, fg);
+    lv_obj_remove_local_style_prop(l, LV_STYLE_TEXT_COLOR, 0);   // inherits the button's, pressed or not
     lv_obj_center(l);
     return b;
+}
+
+void ui_row_pressed_style(lv_obj_t *b)
+{
+    lv_obj_set_style_bg_color(b, lv_color_hex(UI_COLOR_ROW_PRESSED), LV_STATE_PRESSED);
+    lv_obj_set_style_recolor_opa(b, LV_OPA_TRANSP, LV_STATE_PRESSED);
+    lv_obj_set_style_border_side(b, LV_BORDER_SIDE_LEFT, LV_STATE_PRESSED);
+    lv_obj_set_style_border_color(b, lv_color_hex(UI_COLOR_LIGHT), LV_STATE_PRESSED);
+    lv_obj_set_style_border_width(b, 5, LV_STATE_PRESSED);
 }
 
 // One UTF-8 sequence -> code point; advances *p past it.

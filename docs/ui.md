@@ -42,7 +42,10 @@ PTT
 ```
 
 WiFi association begins when the splash begins, so the decision at the 5 s timeout is "is it
-up", not "start trying". "No configuration set" means an empty WiFi SSID in NVS.
+up", not "start trying". "No configuration set" means an empty WiFi SSID in NVS - or an empty
+Server setting with no certificate pinned while several servers answer discovery
+(`docs/server.md`, "Discovery"): the station connects to none of them, and configuration opens
+at the Server pane with the servers listed.
 
 **The splash is the screen for every state that is not READY.** A disconnect or any other
 error after boot returns to it, with the status line saying why; it returns to PTT when the
@@ -151,6 +154,21 @@ information area shows the server's limit when it caps the configured value); **
 **sidetone** (Off / Low -18 dB / Medium -12 dB / High -6 dB, chosen from a list); and any other
 parameter the Mumble client exposes.
 
+**Server** opens its own pane, which saves the address, port and certificate together:
+
+- The **servers found** on the network, each with its name, address and users. Picking one pins
+  its certificate and takes its port, with no address stored, so the station follows that server
+  across DHCP changes and ignores any other. The list is whatever the last discovery found -
+  the station's own before connecting, or a scan.
+- **Scan** (**Scan again** once there is a list) looks for servers. It takes about 1.5 s, during
+  which the station handles nothing else: voice pauses if it is connected.
+- **Custom address** opens the keyboard for an address; a pinned certificate stays pinned.
+- **Find automatically** clears the address and the pin: the station connects to whichever
+  server answers, as long as only one does.
+
+Information: the address (or "found on the network"), what is pinned (by name when the last
+discovery saw it), how many servers were found, and the station's status.
+
 ### Keyboard
 
 One component, consistent across every view that takes text.
@@ -170,7 +188,7 @@ The data model (`station_nvs.c`):
 | `station` | `host`, `port`, `cert_fp` | str, u16, str | Audio configuration pane |
 | `ch0`..`ch3` | `label`, `channel`, `color` | str, str (path, ≤63), u8 | `color` indexes the palette |
 | `audio` | `bitrate`, `init_vol`, `sidetone_db`, `ptt_mode`, `aec` | u32, u8, i8, u8, u8 | init_vol: the volume at boot, 0..100 (the PTT drag is never stored); sidetone: -60 = off, never above 0; ptt_mode: 0 latching (default), 1 momentary; aec: the echo canceller, 1 on (default), 0 off |
-| `system` | `ntp`, `tz`, `syslog`, `syslog_port` | str, str, str, u16 | SNTP fallback server, POSIX TZ, syslog destination (empty = off) |
+| `system` | `ntp`, `tz`, `syslog_to`, `syslog`, `syslog_port` | str, str, u8, str, u16 | SNTP fallback server, POSIX TZ; syslog_to: 0 off, 1 the server (port 514), 2 the `syslog` host and port - absent, as before it existed, it is 2 when `syslog` is set and 0 otherwise |
 | `station` | `update` | u8 | set by `Enable remote configuration`; the next boot serves the page, and leaving the mode clears it |
 | `station` | `chans` | blob | the server's channel paths as last seen, '\n'-joined, for the page and the touch list in that mode |
 
@@ -190,7 +208,7 @@ the Mac as `make ui-sim` (an SDL window driven by a fake station; `c` two-finger
 the server, `x` deny the next join; with a text field open, keys type into it). **`make ui-shots` is how the screens are reviewed**: a
 headless scripted tour of every screen and transition writes `build-host/shots/*.png`.
 
-Measured on that tour: **LVGL heap peak ~28.5 KB** against the 48 KB device pool, which lives
+Measured on that tour: **LVGL heap peak ~32.5 KB** against the 48 KB device pool, which lives
 in PSRAM. The draw buffer is a **single 5-line stripe** (3.2 KB, internal DMA memory): single-buffered, a
 full-screen repaint takes ~35 ms, so the grow animation runs nearer 25 fps than 30. Draw
 speed is not a concern; internal RAM is. The grow animation is `flex_grow` 100 → 241 on the joined button and its row (the
@@ -257,7 +275,9 @@ drag pressed a button and that a still press still does.
 **The root pane shows the clock** (`Clock: Mon Oct 26 01:02`, local time to the minute, refreshed
 by the status tick; `not set` until SNTP has run) above the memory line; the information area
 grew to 112 px so a wrapped status, the clock and the memory line all fit. The System pane's
-information area shows the clock, the syslog destination and the firmware version.
+information area shows the clock, the syslog destination and the firmware version. **Syslog to**
+is a choice - Off, The server, Address - and the Syslog host and port items are listed only with
+Address; with The server the information area names the server's address, or "once found".
 
 **The root pane shows memory**: "Memory: 203 KB + 7.7 MB PSRAM free" - free internal heap and
 free PSRAM, stamped by the device glue at every publish (`heap_caps_get_free_size`) and refreshed
@@ -346,10 +366,21 @@ headset" indicator; press-and-hold PTT already gates the mic.
   would fight the backoff timer.
 - **Back drops the pane's unsaved edits.** Save is the commit; it sends the changed fields and
   `SAVE_CONFIG` in one burst.
+- **Presses show.** Back and Save invert (dark face, light text, a light border) while the finger
+  is down, and take touches a few pixels beyond their edges; a list row turns lighter with a bar at
+  its left; a palette swatch gains a border. LVGL's default pressed state (35% darker) did not
+  show on the panel.
+- **Save redraws before it sends.** The parent pane is drawn first, then the fields and
+  `SAVE_CONFIG` go to the station. The station task runs above the UI on the same core, and a
+  save that reconnects (a TLS handshake) or searches for the server holds that core for seconds;
+  until it finishes the screen does not change and touches wait.
 - **Information area contents.** Root: WiFi (with the failure reason), station name, status
   (with the server reason), free memory - or, in update mode, the upload address and firmware
   version. WiFi: SSID, status, IP. Audio: server, name, bitrate (and the server's limit when it
-  applies), firmware version. Channel: the button's label and channel path.
+  applies), firmware version. Server: address, pin, servers found, status. Channel: the button's
+  label and channel path.
+- **The splash's status line scrolls** when it is wider than the screen, as "Not configured -
+  3 servers found - choose one" is.
 
 ### Button palette
 

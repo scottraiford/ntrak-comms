@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Server</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css?family=Bevan|Battambang:400,700&display=swap" rel="stylesheet">
+<style>
+/* The stations' page look: white page, light-blue header band, Bevan headings in orange, green pill buttons. */
+:root{--band:#D2DFF7;--orange:#FF7F00;--green:#107900;--red:#A82400;--ink:#424242;--line:#e3e3e3}
+body{margin:0;font:16px/1.5 Battambang,Georgia,"Times New Roman",serif;color:var(--ink);background:#fff}
+header{background:var(--band);padding:14px 24px;display:flex;align-items:center;gap:22px;flex-wrap:wrap}
+header img{height:76px}
+h1{font:28px Bevan,Georgia,serif;color:var(--orange);margin:0;font-weight:400}
+h2{font:22px Bevan,Georgia,serif;color:var(--orange);margin:0 0 12px;font-weight:400}
+main{max-width:1060px;margin:0 auto;padding:18px 24px 60px}
+.status{display:flex;gap:20px;flex-wrap:wrap;margin:4px 0 20px;color:#666}
+.card{border:2px solid var(--orange);border-radius:10px;padding:18px 20px;margin-bottom:22px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px 22px}
+label{display:block;font-weight:700;margin-bottom:3px}
+small{display:block;color:#777;line-height:1.3}
+input,select{width:100%;box-sizing:border-box;font:inherit;padding:7px 9px;border:1px solid #bbb;border-radius:6px;background:#fff}
+.row{display:flex;gap:8px;align-items:flex-start}.row>div{flex:1}
+button{font:400 16px Bevan,Georgia,serif;color:#fff;background:var(--green);border:0;border-radius:24px;padding:9px 26px;cursor:pointer;white-space:nowrap}
+button.o{background:var(--orange)}button.r{background:var(--red)}button:disabled{opacity:.5}
+.bar{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+#msg{font-weight:700;color:var(--green)}#msg.err{color:var(--red)}
+.chans{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}
+.chan{border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+.chan h3{margin:0 0 6px;font:700 16px Battambang,Georgia,serif;color:var(--green)}
+.chan ul{list-style:none;margin:0;padding:0}.chan li{display:flex;justify-content:space-between;gap:8px}
+.chan .none{color:#999}
+.talk{color:#fff;background:var(--red);border-radius:10px;padding:0 8px;font-size:13px}
+.path{color:#999;font-size:13px}
+code{font-size:13px;word-break:break-all;background:#f4f4f4;padding:2px 5px;border-radius:4px}
+.warn{background:#fff3e0;border-color:var(--red)}
+.log{max-height:360px;overflow-y:auto;margin:10px 0 8px;border:1px solid var(--line);border-radius:8px}
+.log table{width:100%;border-collapse:collapse;font-size:14px}
+.log td{padding:3px 8px;border-bottom:1px solid #f0f0f0;vertical-align:top}
+.log td.t{color:#888;white-space:nowrap}.log td.h{color:var(--green);white-space:nowrap}
+.log td.m{font-weight:700;white-space:nowrap}.log tr.w td.m{color:var(--red)}
+.log .none{padding:8px;color:#999}
+</style>
+</head>
+<body>
+<header><img src="logo.jpg" alt=""><div><h1>Server</h1><div id="who">Loading…</div></div></header>
+<main>
+<div class="status" id="status"></div>
+<div class="card warn" id="restartCard" hidden><b>Saved changes are waiting for a restart.</b>
+  <button type="button" class="r" id="restart2">Restart now</button></div>
+<div class="card"><h2>On the air</h2><div class="chans" id="chans"></div></div>
+<div class="card"><h2>Log</h2>
+<div class="row"><div><input id="logq" placeholder="Filter: a station, an event, a channel..." autocomplete="off"></div></div>
+<div class="log" id="log"><div class="none">Nothing logged yet.</div></div>
+<small>The server's own events and, with "Accept syslog from stations" on, what the stations log - the
+last 64 lines, newest first. A station sends its log here when its "Syslog to" setting is "The server".</small></div>
+<div class="card"><h2>Certificate</h2>
+<p>A station that has pinned this certificate connects only to this server, wherever the network puts it.
+A station pins it when this server is picked from its list of servers found (Audio configuration, Server),
+or when this fingerprint is entered as its Certificate. The certificate was made on this server the first
+time it started and stays until its flash is erased.</p>
+<p><code id="fp"></code> <button type="button" class="o" id="copy">Copy</button></p></div>
+<form id="f"></form>
+<div class="card"><h2>Firmware</h2><p id="fw"></p>
+<div class="row"><div><input type="file" id="img" accept=".bin"></div><button type="button" class="o" id="up">Upload</button></div>
+<div id="fwmsg"></div></div>
+<div class="card"><h2>Restart</h2>
+<p>Settings are saved the moment you press Save and take effect when the server restarts. A restart
+drops everyone; stations reconnect by themselves within a few seconds.</p>
+<button type="button" class="r" id="restart">Restart the server</button> <span id="rmsg"></span></div>
+</main>
+<script>
+// The configuration form is built from /api/schema, so a setting added to the
+// server's table appears here without a change to this file.
+const $ = s => document.querySelector(s);
+let S, C, T;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const ssidOptions = () => T.scan.map(e => `<option value="${esc(e.ssid)}">${e.secure ? '\u{1F512} ' : ''}${e.rssi} dBm</option>`).join('');
+const dur = s => s < 120 ? s + ' s' : s < 7200 ? (s / 60 | 0) + ' min' : s < 172800 ? (s / 3600 | 0) + ' h' : (s / 86400 | 0) + ' days';
+
+async function load() {
+  [S, C, T] = await Promise.all(['/api/schema', '/api/config', '/api/state'].map(u => fetch(u).then(r => r.json())));
+  render();
+  live();
+  logPoll();
+  setInterval(live, 2000);
+  setInterval(logPoll, 2000);
+}
+
+// Upload opens for ten minutes when someone holds the button on the server.
+function fwCard() {
+  const open = T.otaOpen > 0;
+  $('#fw').textContent = `Running firmware ${T.version} (built ${T.built}). ` + (open
+    ? `Upload is open for another ${Math.ceil(T.otaOpen / 60)} min: choose the new firmware file and press Upload. ` +
+      `The server restarts into it (everyone reconnects for a moment) and goes back to this version if the new one cannot ` +
+      `join WiFi within five minutes. Voice may stutter while it is written.`
+    : `To install new firmware, hold the button on the server for 3 seconds - its light flashes - and upload within ` +
+      `ten minutes. (A short press blinks the last number of the server's address; a 10-second hold opens its ` +
+      `setup network.)`);
+  $('#up').disabled = !open;
+}
+
+function status() {
+  $('#who').textContent = (T.name || 'Server') + (T.ip ? ' at http://' + T.ip + '/' : '') +
+    (T.ap ? ' — setup network ' + T.apSsid + ' is open' : '');
+  $('#fp').textContent = T.fingerprint;
+  fwCard();
+  $('#restartCard').hidden = !(C._restartNeeded || T.restartNeeded);
+}
+
+// "WiFi -52 dBm on the built-in antenna (measured: built-in -52, external -61)".
+function antennaText(a) {
+  if (!a) return '';
+  const db = v => v <= -127 ? 'not heard' : v + ' dBm';
+  let t = `WiFi ${a.rssi ? a.rssi + ' dBm' : 'not joined'} on the ${a.using} antenna`;
+  if (a.mode === 'automatic' && a.builtin !== undefined) t += ` (measured: built-in ${db(a.builtin)}, external ${db(a.external)})`;
+  return `<span>${esc(t)}</span>`;
+}
+
+// Every channel with who is in it, refreshed every two seconds.
+async function live() {
+  try { const S2 = await (await fetch('/api/state')).json(); if (S2.otaOpen !== T.otaOpen) { T = S2; fwCard(); } } catch (e) {}
+  let L;
+  try { L = await (await fetch('/api/status')).json(); } catch (e) { return; }
+  $('#status').innerHTML = (L.clock ? `<span>${esc(L.clock)}</span>` : '') + `<span>Firmware ${esc(T.version)}</span><span>Up ${dur(L.uptime)}</span>` +
+    `<span>${L.users.length} of ${T.maxUsers} users</span><span>${L.free / 1024 | 0} KB free</span>` + antennaText(L.antenna);
+  $('#chans').innerHTML = L.channels.filter(c => c !== '/' || L.users.some(u => u.channel === '/')).map(c => {
+    const us = L.users.filter(u => u.channel === c);
+    const name = c === '/' ? (T.name || 'Root') : c.split('/').pop();
+    const items = us.length ? us.map(u => `<li><span>${esc(u.name)}${u.mute ? ' (muted)' : ''}</span>` +
+        `<span>${u.talking ? '<span class="talk">talking</span>' : `<span class="path">${u.udp ? 'UDP' : 'TCP'}</span>`}</span></li>`).join('')
+      : '<li class="none">nobody</li>';
+    return `<div class="chan"><h3>${esc(name)}</h3><div class="path">${esc(c)}</div><ul>${items}</ul></div>`;
+  }).join('');
+}
+
+// The log: fetched incrementally, kept newest first, parsed from RFC 5424 where it can be.
+let logNext = 0, logRows = [];
+function parse5424(e) {
+  const m = /^<(\d+)>1 (\S+) (\S+) (\S+) (\S+) (\S+) (?:-|\[.*?\]) ?(.*)$/.exec(e.line);
+  if (!m) return { sev: 6, host: e.from || '', id: '', msg: e.line.replace(/^<\d+>/, '') };
+  return { sev: +m[1] % 8, host: m[3] !== '-' ? m[3] : (e.from || ''), id: m[6] !== '-' ? m[6] : m[4], msg: m[7] };
+}
+function logRender() {
+  const q = $('#logq').value.trim().toLowerCase();
+  const rows = logRows.filter(r => !q || (r.host + ' ' + r.id + ' ' + r.msg).toLowerCase().includes(q));
+  $('#log').innerHTML = rows.length ? '<table>' + rows.map(r =>
+    `<tr class="${r.sev <= 4 ? 'w' : ''}"><td class="t">${esc(r.time || ('+' + dur(r.up)))}</td><td class="h">${esc(r.host)}</td>` +
+    `<td class="m">${esc(r.id)}</td><td>${esc(r.msg)}</td></tr>`).join('') + '</table>'
+    : `<div class="none">${logRows.length ? 'Nothing matches the filter.' : 'Nothing logged yet.'}</div>`;
+}
+async function logPoll() {
+  let L;
+  try { L = await (await fetch('/api/log?after=' + logNext)).json(); } catch (e) { return; }
+  if (L.next < logNext) logRows = [];                      // the server restarted: start over
+  logNext = L.next;
+  if (!L.lines.length) return;
+  for (const e of L.lines) logRows.unshift(Object.assign({ time: e.time, up: e.up }, parse5424(e)));
+  logRows = logRows.slice(0, 64);
+  logRender();
+}
+$('#logq').oninput = logRender;
+
+function field(f) {
+  const v = C[f.key];
+  let w;
+  if (f.kind === 'choice') {
+    w = `<select name="${f.key}">` + f.choices.map((c, k) => `<option value="${k}" ${k === v ? 'selected' : ''}>${esc(c)}</option>`).join('') + '</select>';
+  } else if (f.kind === 'number') {
+    w = `<input type="number" name="${f.key}" min="${f.min}" max="${f.max}" value="${v}">`;
+  } else if (f.kind === 'password') {
+    w = `<input type="password" name="${f.key}" maxlength="${f.maxLen}" value="" placeholder="unchanged" autocomplete="new-password">`;
+  } else if (f.kind === 'ssid') {
+    w = `<div class="row"><div><input name="${f.key}" list="ssids" maxlength="${f.maxLen}" value="${esc(v)}" autocomplete="off"></div>` +
+        `<button type="button" class="o" id="scan">Scan</button></div><datalist id="ssids">${ssidOptions()}</datalist>`;
+  } else {
+    w = `<input name="${f.key}" maxlength="${f.maxLen}" value="${esc(v)}" autocomplete="off" spellcheck="false">`;
+  }
+  return `<div><label>${esc(f.label)}</label>${w}${f.help ? `<small>${esc(f.help)}</small>` : ''}</div>`;
+}
+
+function render() {
+  status();
+  let h = '';
+  for (const g of S.groups) h += `<div class="card"><h2>${esc(g.title)}</h2><div class="grid">${g.fields.map(field).join('')}</div></div>`;
+  h += `<div class="card bar"><button type="submit">Save</button><span id="msg"></span>` +
+       `<small style="display:inline">Saved settings take effect when the server restarts.</small></div>`;
+  $('#f').innerHTML = h;
+  const sc = $('#scan');
+  if (sc) sc.onclick = async () => {
+    sc.disabled = true; sc.textContent = 'Scanning…';
+    try {
+      T = await (await fetch('/api/scan', { method: 'POST' })).json();
+      $('#ssids').innerHTML = ssidOptions();
+      msg(T.scan.length + ' networks found');
+    } catch (e) { msg('Scan failed: ' + e, true); }
+    sc.disabled = false; sc.textContent = 'Scan';
+  };
+}
+
+function collect() {
+  const o = {};
+  for (const g of S.groups) for (const f of g.fields) {
+    const el = document.querySelector(`#f [name="${f.key}"]`);
+    o[f.key] = f.kind === 'number' || f.kind === 'choice' ? +el.value : el.value;
+  }
+  return o;
+}
+
+function msg(t, err) { const m = $('#msg'); m.textContent = t; m.className = err ? 'err' : ''; }
+
+async function restart(span) {
+  if (!confirm('Restart the server? Everyone is dropped; stations reconnect by themselves.')) return;
+  try { span.textContent = await (await fetch('/api/restart', { method: 'POST' })).text(); }
+  catch (e) { span.textContent = 'Failed: ' + e; }
+  setTimeout(() => location.reload(), 10000);
+}
+
+$('#f').onsubmit = async e => {
+  e.preventDefault();
+  msg('Saving…');
+  try {
+    const r = await fetch('/api/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(collect()) });
+    if (!r.ok) throw new Error(await r.text());
+    C = await r.json();
+    render();
+    msg(C._restartNeeded ? 'Saved. Restart the server to apply.' : 'Saved (nothing to apply).');
+  } catch (e) { msg('Not saved: ' + e.message, true); }
+};
+$('#copy').onclick = () => navigator.clipboard && navigator.clipboard.writeText(T.fingerprint);
+$('#up').onclick = async () => {
+  const x = $('#img').files[0];
+  if (!x) return;
+  const b = $('#up');
+  b.disabled = true;
+  $('#fwmsg').textContent = `Uploading ${x.name} (${x.size} bytes)…`;
+  try { $('#fwmsg').textContent = await (await fetch('/ota', { method: 'POST', body: x })).text(); }
+  catch (e) { $('#fwmsg').textContent = 'Failed: ' + e; }
+  b.disabled = false;
+};
+$('#restart').onclick = () => restart($('#rmsg'));
+$('#restart2').onclick = () => restart($('#rmsg'));
+load().catch(e => { $('#who').textContent = 'Could not load the configuration: ' + e; });
+</script>
+</body>
+</html>

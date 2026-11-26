@@ -34,7 +34,7 @@ typedef struct {
     bool     splash_done, deny_next, held[STATION_BUTTONS], grown[STATION_BUTTONS];
     uint32_t t_next;                 // when the next state transition fires
     int      pending_join;           // button being joined, -1 none
-    uint32_t t_join, t_scan;
+    uint32_t t_join, t_scan, t_servers;
     int      downs;                  // BUTTON_DOWNs received: a volume drag must add none
 } fake_t;
 static fake_t fs;
@@ -108,6 +108,11 @@ static void fs_send(void *ctx, const station_cmd_t *c)
         fs.snap.scan_count = 0;
         fs.t_scan = now + 800;
         break;
+    case STATION_CMD_SERVER_SCAN:                   // the real one blocks the station ~1.5 s
+        fs.snap.server_scanning = true;
+        emit(STATION_EVT_SERVER_LIST, fs.snap.server_count);
+        fs.t_servers = now + 300;
+        break;
     case STATION_CMD_RECONNECT:
         fs_start_connecting(now);
         break;
@@ -123,6 +128,8 @@ static void fs_send(void *ctx, const station_cmd_t *c)
         break;
     }
 }
+
+static void fs_servers(void);
 
 static void fs_tick(uint32_t now)
 {
@@ -164,6 +171,28 @@ static void fs_tick(uint32_t now)
         for (int i = 0; i < 5; i++) { snprintf(fs.snap.scan[i].ssid, 33, "%s", names[i]); fs.snap.scan[i].secure = sec[i]; fs.snap.scan[i].rssi = (int8_t)(-40 - 8 * i); }
         emit(STATION_EVT_SCAN_RESULT, 0);
     }
+    if (fs.t_servers && (int32_t)(now - fs.t_servers) >= 0) {
+        fs.t_servers = 0;
+        fs_servers();
+        fs.snap.server_scanning = false;
+        emit(STATION_EVT_SERVER_LIST, fs.snap.server_count);
+    }
+}
+
+// Three servers answer discovery: one with the stations, a second club's, and a bench.
+static void fs_servers(void)
+{
+    static const char *names[] = { "Clubhouse", "NTRAK layout", "Test bench" }, *hosts[] = { "192.168.1.20", "192.168.1.1", "192.168.1.77" };
+    static const uint16_t users[] = { 3, 5, 0 }, max[] = { 20, 20, 8 };
+    fs.snap.server_count = 3;
+    for (int i = 0; i < 3; i++) {
+        station_server_t *e = &fs.snap.servers[i];
+        snprintf(e->name, sizeof e->name, "%s", names[i]);
+        snprintf(e->host, sizeof e->host, "%s", hosts[i]);
+        for (int k = 0; k < 64; k++) e->cert_fp[k] = "0123456789abcdef"[(k * 7 + i * 5 + 3) & 15];
+        e->cert_fp[64] = 0;
+        e->port = 64738; e->users = users[i]; e->max_users = max[i];
+    }
 }
 
 static void fs_drop_server(uint32_t now)
@@ -185,7 +214,7 @@ static void fs_init(bool configured)
     c->port = 64738; c->bitrate = 32000; c->sidetone_db = -12; c->initial_volume = STATION_VOLUME_BOOT; c->led_brightness = 100; c->echo_cancel = 1;
     fs.snap.volume = c->initial_volume;
     snprintf(c->ntp_server, sizeof c->ntp_server, "pool.ntp.org"); snprintf(c->timezone, sizeof c->timezone, "EST5EDT,M3.2.0,M11.1.0");
-    snprintf(c->syslog_host, sizeof c->syslog_host, "192.168.8.1"); c->syslog_port = 514;
+    snprintf(c->syslog_host, sizeof c->syslog_host, "192.168.8.1"); c->syslog_port = 514; c->syslog_to = STATION_SYSLOG_ADDRESS;
     const char *labels[] = { "Dispatch", "Yard", "Mainline East", "Helpers" };
     const char *chans[] = { "Lobby", "Red", "Blue", "Nonexistent" };
     for (int i = 0; i < STATION_BUTTONS; i++) {
@@ -320,6 +349,7 @@ static void s_palette(void)      { ui_config_debug_goto(5, 2); shot("config-pale
 static void s_audio(void)        { ui_debug_close_config(); ui_open_config(); ui_config_debug_goto(6, 2); shot("config-audio"); }
 static void s_sidetone(void)     { ui_config_debug_goto(8, 0); shot("config-sidetone"); }
 static void s_pttmode(void)      { ui_debug_close_config(); ui_open_config(); ui_config_debug_goto(6, 2); ui_config_debug_goto(10, STATION_FIELD_PTT_MODE); shot("config-ptt-mode"); }
+static void s_server_addr(void)  { ui_debug_close_config(); ui_open_config(); ui_config_debug_goto(6, 2); ui_config_debug_goto(11, 0); shot("config-server-address"); }
 static void s_system(void)       { ui_debug_close_config(); ui_open_config(); ui_config_debug_goto(6, 3); shot("config-system"); }
 static void s_configure(void)    { snprintf(fs.staged.wifi_ssid, 33, "NTRAK-Layout"); station_cmd_t c = { .kind = STATION_CMD_SAVE_CONFIG }; fs_send(NULL, &c); ui_debug_close_config(); shot("splash-connecting"); }
 static void s_ptt_idle(void)     { shot("ptt-idle"); }
@@ -339,6 +369,41 @@ static void s_reconnecting(void) { shot("splash-reconnecting"); }
 static void s_update_on(void)    { ui_open_config(); shot("config-root-ready"); station_cmd_t c = { .kind = STATION_CMD_UPDATE_MODE, .arg = 1 }; fs_send(NULL, &c); ui_debug_close_config(); }
 static void s_update_splash(void) { shot("splash-update"); }
 static void s_update_root(void)  { ui_open_config(); shot("config-root-update"); ui_debug_close_config(); }
+// No address, three servers answer, none pinned: the station connects to none and the
+// configuration opens at the choice. A pick (a real tap on the second row), a rescan, then Save.
+static void s_choose(void)
+{
+    ui_debug_close_config();
+    fs.snap.update_mode = false;
+    fs.snap.config.host[0] = 0; fs.snap.config.cert_fp[0] = 0; fs.staged = fs.snap.config;
+    fs.snap.wifi_connected = true;
+    fs_servers();
+    snprintf(fs.snap.reason, sizeof fs.snap.reason, "3 servers found - choose one");
+    set_state(STATION_STATE_UNCONFIGURED);
+    shot("splash-choose-server");
+}
+static void s_choose_open(void)  { emit(STATION_EVT_OPEN_CONFIG, 0); shot("config-server-choose"); }
+static void s_pick_down(void)    { sdl_mouse(SDL_MOUSEMOTION, 120, 216); sdl_mouse(SDL_MOUSEBUTTONDOWN, 120, 216); }
+static void s_pick_up(void)      { sdl_mouse(SDL_MOUSEBUTTONUP, 120, 216); }
+static void s_row_pressed(void)  { shot("config-row-pressed"); }
+static void s_picked(void)       { shot("config-server-picked"); }
+static void s_rescan(void)       { station_cmd_t c = { .kind = STATION_CMD_SERVER_SCAN }; fs_send(NULL, &c); shot("config-server-searching"); }
+static void s_rescanned(void)    { shot("config-server-list"); }
+static void s_save_down(void)    { sdl_mouse(SDL_MOUSEMOTION, 288, 18); sdl_mouse(SDL_MOUSEBUTTONDOWN, 288, 18); }
+static void s_save_up(void)      { sdl_mouse(SDL_MOUSEBUTTONUP, 288, 18); }
+static void s_save_pressed(void) { shot("config-save-pressed"); }
+static void s_saved(void)        { shot("config-audio-server-pinned"); }
+static void s_back_down(void)    { sdl_mouse(SDL_MOUSEMOTION, 36, 18); sdl_mouse(SDL_MOUSEBUTTONDOWN, 36, 18); }
+static void s_back_pressed(void) { shot("config-back-pressed"); }
+static void s_back_up(void)      { sdl_mouse(SDL_MOUSEBUTTONUP, 36, 18); }
+static void s_back_done(void)    { shot("config-after-back"); }
+// Syslog to the server: the choice, picked with a real tap, then the System pane without the
+// address fields and naming where the lines go.
+static void s_syslog_choice(void) { ui_debug_close_config(); snprintf(fs.snap.server_addr, sizeof fs.snap.server_addr, "192.168.1.1");
+                                    ui_open_config(); ui_config_debug_goto(6, 3); ui_config_debug_goto(10, STATION_FIELD_SYSLOG_TO); shot("config-syslog-to"); }
+static void s_syslog_down(void)   { sdl_mouse(SDL_MOUSEMOTION, 120, 216); sdl_mouse(SDL_MOUSEBUTTONDOWN, 120, 216); }
+static void s_syslog_up(void)     { sdl_mouse(SDL_MOUSEBUTTONUP, 120, 216); }
+static void s_syslog_shot(void)   { shot("config-system-syslog-server"); }
 static void s_done(void)
 {
     note_lv_heap();
@@ -348,7 +413,7 @@ static void s_done(void)
 static const step_t tour[] = {
     { 500, s_splash_early }, { 2600, s_splash_mid }, { 2800, s_splash_tap }, { 3000, s_splash_tapped }, { 5300, s_config_root }, { 5500, s_wifi }, { 5600, s_wifi_failed }, { 5700, s_scan },
     { 6800, s_scan_shot }, { 7000, s_keyboard }, { 7100, s_typed }, { 7300, s_channels }, { 7500, s_channel }, { 7700, s_palette },
-    { 7900, s_audio }, { 8000, s_sidetone }, { 8030, s_pttmode }, { 8050, s_system }, { 8100, s_configure }, { 10800, s_ptt_idle }, { 11000, s_press1 }, { 11200, s_growing },
+    { 7900, s_audio }, { 8000, s_sidetone }, { 8030, s_pttmode }, { 8040, s_server_addr }, { 8050, s_system }, { 8100, s_configure }, { 10800, s_ptt_idle }, { 11000, s_press1 }, { 11200, s_growing },
     { 11900, s_transmitting }, { 12300, s_joined_idle },
     { 12350, v1_down }, { 12400, v1_m1 }, { 12450, v1_m2 }, { 12500, v1_up }, { 12560, v1_shot },
     { 12600, v2_down }, { 12650, v2_m1 }, { 12700, v2_m2 }, { 12750, v2_up }, { 12810, v2_shot },
@@ -356,7 +421,11 @@ static const step_t tour[] = {
     { 13100, v4_down }, { 13150, v4_m1 }, { 13200, v4_m2 }, { 13250, v4_up }, { 13310, v4_shot },
     { 13350, p_down }, { 13650, p_up }, { 14000, s_press2 }, { 14200, s_switching }, { 14900, s_switched },
     { 15100, s_chanlist }, { 15250, s_audio_limited }, { 15400, s_deny }, { 15700, s_denied }, { 16100, s_reconnecting },
-    { 16500, s_update_on }, { 18000, s_update_splash }, { 18200, s_update_root }, { 18400, s_done },
+    { 16500, s_update_on }, { 18000, s_update_splash }, { 18200, s_update_root },
+    { 18300, s_choose }, { 18400, s_choose_open }, { 18500, s_pick_down }, { 18560, s_row_pressed }, { 18600, s_pick_up }, { 18700, s_picked },
+    { 18800, s_rescan }, { 19300, s_rescanned }, { 19400, s_save_down }, { 19460, s_save_pressed }, { 19500, s_save_up }, { 19650, s_saved },
+    { 19800, s_syslog_choice }, { 19900, s_syslog_down }, { 20000, s_syslog_up }, { 20150, s_syslog_shot },
+    { 20200, s_back_down }, { 20280, s_back_pressed }, { 20320, s_back_up }, { 20450, s_back_done }, { 20600, s_done },
 };
 
 // ---------------------------------------------------------------- main

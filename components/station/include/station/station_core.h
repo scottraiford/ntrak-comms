@@ -29,6 +29,9 @@ typedef struct {
     void (*ota_serve)(void *ctx);                                      // update mode, WiFi up: start serving the OTA page; idempotent
     void (*app_healthy)(void *ctx);                                    // first ServerSync of this boot: the image may cancel rollback
     void (*set_volume)(void *ctx, uint8_t volume);                     // the earpiece, live; called with the boot volume at create
+    // Servers on the network (station_discover): blocking, ~1.5 s; with pin_hex it may return as
+    // soon as that server answers. Returns how many were written to out.
+    int  (*server_discover)(void *ctx, const char *pin_hex, station_server_t *out, int max);
 } station_ops_t;
 
 typedef struct station_core station_core_t;

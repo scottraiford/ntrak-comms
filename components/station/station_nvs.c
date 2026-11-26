@@ -87,6 +87,9 @@ esp_err_t station_nvs_load(station_config_t *cfg)
         get_str(h, "tz", cfg->timezone, sizeof cfg->timezone);
         get_str(h, "syslog", cfg->syslog_host, sizeof cfg->syslog_host);
         nvs_get_u16(h, "syslog_port", &cfg->syslog_port);
+        // Saved before Syslog to existed: a host meant send there, none meant off.
+        if (nvs_get_u8(h, "syslog_to", &cfg->syslog_to) != ESP_OK)
+            cfg->syslog_to = cfg->syslog_host[0] ? STATION_SYSLOG_ADDRESS : STATION_SYSLOG_OFF;
         nvs_get_u8(h, "led_bright", &cfg->led_brightness);
         nvs_close(h);
     }
@@ -132,6 +135,7 @@ esp_err_t station_nvs_save(const station_config_t *cfg)
     nvs_set_str(h, "tz", cfg->timezone);
     nvs_set_str(h, "syslog", cfg->syslog_host);
     nvs_set_u16(h, "syslog_port", cfg->syslog_port);
+    nvs_set_u8(h, "syslog_to", cfg->syslog_to);
     nvs_set_u8(h, "led_bright", cfg->led_brightness);
     nvs_commit(h); nvs_close(h);
     ESP_LOGI(TAG, "configuration saved");

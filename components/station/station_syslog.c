@@ -57,6 +57,15 @@ size_t station_syslog_line(char *out, size_t cap, const station_snapshot_t *snap
     return n < 0 ? 0 : (size_t)n < cap ? (size_t)n : cap - 1;
 }
 
+bool station_syslog_dest(const station_config_t *c, const char *server_addr, char *host, size_t cap, uint16_t *port)
+{
+    const char *h = c->syslog_to == STATION_SYSLOG_ADDRESS ? c->syslog_host
+                  : c->syslog_to == STATION_SYSLOG_SERVER && server_addr ? server_addr : "";
+    *port = c->syslog_to == STATION_SYSLOG_SERVER ? STATION_SYSLOG_SERVER_PORT : c->syslog_port;
+    snprintf(host, cap, "%s", h);
+    return h[0] && *port;
+}
+
 static const char *state_name(station_state_t s)
 {
     switch (s) {
