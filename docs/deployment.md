@@ -21,7 +21,7 @@ Shared by all six, as the bench station has them:
 | Setting | Value |
 |---|---|
 | WiFi | `N-Trak` (password in `stations.csv`) |
-| Server | `192.168.8.1:64738`, no certificate pin |
+| Server | empty: the station finds the server on the network (docs/server.md, "Discovery"); no certificate pin |
 | Buttons | `Button 1`-`4` on `Lobby/Red`, `Lobby/Green`, `Lobby/Blue`, `Lobby/Purple`; colours red, green, blue, pink |
 | Audio | 32 kbps, Initial volume 75%, sidetone Medium (-12 dB), PTT mode Latching |
 | System | NTP `pool.ntp.org` (DHCP's server first), time zone `EST5EDT,M3.2.0,M11.1.0`, syslog off |
@@ -51,9 +51,9 @@ with it.
 
 ## Worth deciding before the layout opens
 
-- **Certificate pinning.** The bench station accepts any certificate. Pinning the test server's
-  (`365b3703f08838c5b2c24d350634a9af1a42c335ccd9e8a0fea6baae1110ced5`, valid to 2027-10-25)
-  stops another machine on the LAN posing as the server; put it in the `cert_fp` column.
+- **Certificate pinning.** The bench station accepts any certificate. Pinning the server's
+  (the XIAO shows it on its page, with a Copy button) stops another machine on the LAN posing as
+  the server, and makes discovery accept only that server; put it in the `cert_fp` column.
 - **Button labels.** `Button 1`-`4` are the firmware defaults; labels such as `Dispatch` or
   `Yard` go in the `b<N>_label` columns.
 - **Syslog.** Off. Set `syslog_host` to a machine running a collector to log every connection,

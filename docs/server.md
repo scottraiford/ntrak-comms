@@ -35,8 +35,7 @@ holds the choice. The user LED is GPIO15.
   Purple; no links. An option, on by default, lets Lobby hear every channel: a talker in Red
   is also sent to everyone in Lobby, while Lobby's talkers reach only Lobby. Channel changes
   take effect on restart.
-- **Addressing.** DHCP. Discovery (a broadcast Mumble ping the server answers, or mDNS) is for
-  later.
+- **Addressing.** DHCP, and discovery (below): stations need no address configured.
 - **Administration.** The web server is always on, port 80, no password (the server is a
   low-value device on a trusted network). Configuration, live status and signed OTA with
   rollback, with the server's own signing key (`make server-ota-key`, gitignored: back it up).
@@ -195,6 +194,29 @@ logins and the pings), twice the admission reserve.
   `rollback`, `restart`, `time`. Lines are formatted where the event happens - often inside the
   core's lock - and queued; a priority-1 task resolves the host (every ten minutes) and sends,
   so DNS never holds up voice. With no host configured nothing is formatted.
+
+## Discovery
+
+Stations find the server themselves: **a station whose Server setting is empty broadcasts a
+probe** to UDP port 64738 before each connection attempt, three times over 1.5 s, and connects
+to the first server that answers (`components/mumble_wire/discovery.h`):
+
+    probe  "NTRK?" version(1) nonce(4)
+    reply  "NTRK!" version(1) nonce(4) port(2) users(2) max_users(2) sha256(32) name_len(1) name
+
+The server answers from its voice socket, so discovery costs it nothing. **With a certificate
+pinned** (`cert_fp`), a station accepts only the server whose certificate matches - several
+servers on one network, or a stranger's, cannot capture it. Finding nothing is a failed
+connection like any other, retried with backoff. While searching the station's status reads
+"Connecting - finding the server"; once connected, "Ready - ntrak at 192.168.67.228" (the
+server's name is its root channel). A typed address still wins over discovery.
+`station_cli auto` uses the same code (`components/station/station_discover.c`, BSD sockets on
+both platforms). macOS does not hand a machine's own broadcasts back to it, so a station and a
+server on the same Mac cannot find each other; on the layout they never share a machine.
+
+The XIAO also **advertises over mDNS** (Espressif's `mdns` component): `_mumble._tcp`, which
+desktop Mumble lists under its LAN servers, `_http._tcp` for the page, and the name
+`ntrak-server.local`.
 
 ## Using a desktop Mumble client
 
