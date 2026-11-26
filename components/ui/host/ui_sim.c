@@ -385,12 +385,18 @@ static void s_choose(void)
 static void s_choose_open(void)  { emit(STATION_EVT_OPEN_CONFIG, 0); shot("config-server-choose"); }
 static void s_pick_down(void)    { sdl_mouse(SDL_MOUSEMOTION, 120, 216); sdl_mouse(SDL_MOUSEBUTTONDOWN, 120, 216); }
 static void s_pick_up(void)      { sdl_mouse(SDL_MOUSEBUTTONUP, 120, 216); }
+static void s_row_pressed(void)  { shot("config-row-pressed"); }
 static void s_picked(void)       { shot("config-server-picked"); }
 static void s_rescan(void)       { station_cmd_t c = { .kind = STATION_CMD_SERVER_SCAN }; fs_send(NULL, &c); shot("config-server-searching"); }
 static void s_rescanned(void)    { shot("config-server-list"); }
 static void s_save_down(void)    { sdl_mouse(SDL_MOUSEMOTION, 288, 18); sdl_mouse(SDL_MOUSEBUTTONDOWN, 288, 18); }
 static void s_save_up(void)      { sdl_mouse(SDL_MOUSEBUTTONUP, 288, 18); }
+static void s_save_pressed(void) { shot("config-save-pressed"); }
 static void s_saved(void)        { shot("config-audio-server-pinned"); }
+static void s_back_down(void)    { sdl_mouse(SDL_MOUSEMOTION, 36, 18); sdl_mouse(SDL_MOUSEBUTTONDOWN, 36, 18); }
+static void s_back_pressed(void) { shot("config-back-pressed"); }
+static void s_back_up(void)      { sdl_mouse(SDL_MOUSEBUTTONUP, 36, 18); }
+static void s_back_done(void)    { shot("config-after-back"); }
 // Syslog to the server: the choice, picked with a real tap, then the System pane without the
 // address fields and naming where the lines go.
 static void s_syslog_choice(void) { ui_debug_close_config(); snprintf(fs.snap.server_addr, sizeof fs.snap.server_addr, "192.168.1.1");
@@ -416,9 +422,10 @@ static const step_t tour[] = {
     { 13350, p_down }, { 13650, p_up }, { 14000, s_press2 }, { 14200, s_switching }, { 14900, s_switched },
     { 15100, s_chanlist }, { 15250, s_audio_limited }, { 15400, s_deny }, { 15700, s_denied }, { 16100, s_reconnecting },
     { 16500, s_update_on }, { 18000, s_update_splash }, { 18200, s_update_root },
-    { 18300, s_choose }, { 18400, s_choose_open }, { 18500, s_pick_down }, { 18600, s_pick_up }, { 18700, s_picked },
-    { 18800, s_rescan }, { 19300, s_rescanned }, { 19400, s_save_down }, { 19500, s_save_up }, { 19650, s_saved },
-    { 19800, s_syslog_choice }, { 19900, s_syslog_down }, { 20000, s_syslog_up }, { 20150, s_syslog_shot }, { 20300, s_done },
+    { 18300, s_choose }, { 18400, s_choose_open }, { 18500, s_pick_down }, { 18560, s_row_pressed }, { 18600, s_pick_up }, { 18700, s_picked },
+    { 18800, s_rescan }, { 19300, s_rescanned }, { 19400, s_save_down }, { 19460, s_save_pressed }, { 19500, s_save_up }, { 19650, s_saved },
+    { 19800, s_syslog_choice }, { 19900, s_syslog_down }, { 20000, s_syslog_up }, { 20150, s_syslog_shot },
+    { 20200, s_back_down }, { 20280, s_back_pressed }, { 20320, s_back_up }, { 20450, s_back_done }, { 20600, s_done },
 };
 
 // ---------------------------------------------------------------- main

@@ -171,8 +171,13 @@ static void on_save(lv_event_t *e)
         pop();
         return;
     }
-    commit_pane(fr);
+    // The parent pane goes on screen before the station gets the commands: it saves at a
+    // higher priority on this core, and a reconnect or a server search can hold the CPU for
+    // seconds, during which nothing here would be drawn.
+    frame_t f = *fr;
     pop();
+    lv_refr_now(NULL);
+    commit_pane(&f);
 }
 
 // ---------------------------------------------------------------- pane contents
@@ -199,6 +204,7 @@ static lv_obj_t *item(const char *text, lv_event_cb_t cb, int id)
     lv_obj_set_style_shadow_width(b, 0, 0);
     lv_obj_set_style_pad_hor(b, 12, 0);
     lv_obj_set_style_pad_ver(b, 0, 0);
+    ui_row_pressed_style(b);
     lv_obj_set_flex_flow(b, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(b, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_t *l = ui_label(b, text, ui_font_body, lv_color_white());
@@ -583,6 +589,9 @@ static void render_list(void)
                 lv_obj_set_style_border_color(b, lv_color_white(), 0);
                 lv_obj_set_style_border_width(b, 3, 0);
             }
+            lv_obj_set_style_border_color(b, lv_color_hex(UI_COLOR_LIGHT), LV_STATE_PRESSED);
+            lv_obj_set_style_border_width(b, 3, LV_STATE_PRESSED);
+            lv_obj_set_style_recolor_opa(b, LV_OPA_TRANSP, LV_STATE_PRESSED);
             lv_obj_add_event_cb(b, palette_cb, LV_EVENT_CLICKED, (void *)(intptr_t)k);
         }
         break;
@@ -735,10 +744,12 @@ void ui_config_build(void)
     lv_obj_set_style_bg_opa(topbar, LV_OPA_COVER, 0);
     back_btn = ui_button(topbar, "Back", lv_color_hex(UI_COLOR_LIGHT), lv_color_black());
     lv_obj_set_size(back_btn, 64, UI_TOPBAR_H - 8);
+    lv_obj_set_ext_click_area(back_btn, 8);          // the whole corner of the bar, and a little below it
     lv_obj_align(back_btn, LV_ALIGN_LEFT_MID, 4, 0);
     lv_obj_add_event_cb(back_btn, on_back, LV_EVENT_CLICKED, NULL);
     save_btn = ui_button(topbar, "Save", lv_color_hex(UI_COLOR_LIGHT), lv_color_black());
     lv_obj_set_size(save_btn, 64, UI_TOPBAR_H - 8);
+    lv_obj_set_ext_click_area(save_btn, 8);
     lv_obj_align(save_btn, LV_ALIGN_RIGHT_MID, -4, 0);
     lv_obj_add_event_cb(save_btn, on_save, LV_EVENT_CLICKED, NULL);
     title_lbl = ui_label(topbar, "", ui_font_body, lv_color_hex(UI_COLOR_LIGHT));

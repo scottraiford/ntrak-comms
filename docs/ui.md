@@ -208,7 +208,7 @@ the Mac as `make ui-sim` (an SDL window driven by a fake station; `c` two-finger
 the server, `x` deny the next join; with a text field open, keys type into it). **`make ui-shots` is how the screens are reviewed**: a
 headless scripted tour of every screen and transition writes `build-host/shots/*.png`.
 
-Measured on that tour: **LVGL heap peak ~31.5 KB** against the 48 KB device pool, which lives
+Measured on that tour: **LVGL heap peak ~32.5 KB** against the 48 KB device pool, which lives
 in PSRAM. The draw buffer is a **single 5-line stripe** (3.2 KB, internal DMA memory): single-buffered, a
 full-screen repaint takes ~35 ms, so the grow animation runs nearer 25 fps than 30. Draw
 speed is not a concern; internal RAM is. The grow animation is `flex_grow` 100 → 241 on the joined button and its row (the
@@ -366,6 +366,14 @@ headset" indicator; press-and-hold PTT already gates the mic.
   would fight the backoff timer.
 - **Back drops the pane's unsaved edits.** Save is the commit; it sends the changed fields and
   `SAVE_CONFIG` in one burst.
+- **Presses show.** Back and Save invert (dark face, light text, a light border) while the finger
+  is down, and take touches a few pixels beyond their edges; a list row turns lighter with a bar at
+  its left; a palette swatch gains a border. LVGL's default pressed state (35% darker) did not
+  show on the panel.
+- **Save redraws before it sends.** The parent pane is drawn first, then the fields and
+  `SAVE_CONFIG` go to the station. The station task runs above the UI on the same core, and a
+  save that reconnects (a TLS handshake) or searches for the server holds that core for seconds;
+  until it finishes the screen does not change and touches wait.
 - **Information area contents.** Root: WiFi (with the failure reason), station name, status
   (with the server reason), free memory - or, in update mode, the upload address and firmware
   version. WiFi: SSID, status, IP. Audio: server, name, bitrate (and the server's limit when it
