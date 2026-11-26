@@ -16,6 +16,7 @@ struct station_core {
     uint32_t join_deadline;
     uint32_t backoff_ms, retry_at;
     bool     retry_pending;
+    char     found[sizeof ((station_snapshot_t *)0)->reason];   // "<name> at <ip>" when discovery found the server
 };
 
 // ---------------------------------------------------------------- helpers
@@ -108,15 +109,14 @@ static void enter_update(station_core_t *s)
     if (s->ops.ota_serve) s->ops.ota_serve(s->ops.ctx);
 }
 
-// WiFi is up: the server, unless there is none to connect to.
+// WiFi is up: the server. With no address configured the platform finds it on
+// the network first (a broadcast probe, docs/server.md "Discovery"), reporting
+// what it found through station_core_on_server_found; finding nothing is a
+// lost connection like any other, retried with backoff.
 static void connect_server(station_core_t *s)
 {
-    if (!s->snap.config.host[0]) {                    // nothing to retry: say so, and configuration opens
-        set_reason(s, "no server set");
-        set_state(s, STATION_STATE_UNCONFIGURED);
-        if (s->splash_done) emit(s, STATION_EVT_OPEN_CONFIG, 0);
-        return;
-    }
+    s->found[0] = 0;
+    set_reason(s, s->snap.config.host[0] ? NULL : "finding the server");
     set_state(s, STATION_STATE_CONNECTING);
     s->ops.server_connect(s->ops.ctx, &s->snap.config);
 }
@@ -214,11 +214,17 @@ void station_core_on_server_connected(station_core_t *s)
 {
     if (!s->healthy) { s->healthy = true; if (s->ops.app_healthy) s->ops.app_healthy(s->ops.ctx); }   // once per boot
     s->ever_ready = true;
-    set_reason(s, NULL);
+    set_reason(s, s->found[0] ? s->found : NULL);     // a found server stays named: "Ready - ntrak at 10.0.0.9"
     s->backoff_ms = STATION_BACKOFF_MIN_MS;
     s->retry_pending = false;
     set_state(s, STATION_STATE_READY);
     s->ops.resolve_channels(s->ops.ctx, &s->snap.config);
+}
+
+void station_core_on_server_found(station_core_t *s, const char *name, const char *ip)
+{
+    snprintf(s->found, sizeof s->found, "%s at %s", name && name[0] ? name : "server", ip);
+    set_reason(s, s->found);
 }
 
 void station_core_on_server_bandwidth(station_core_t *s, uint32_t max_bandwidth)

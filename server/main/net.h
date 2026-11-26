@@ -19,5 +19,9 @@ bool net_ap_active(void);
 const char *net_ap_ssid(void);
 void net_tick(uint32_t uptime_ms); // once a second: opens or closes the setup network
 
+// mDNS: NET_HOSTNAME.local, the Mumble service (_mumble._tcp, which desktop Mumble
+// lists under LAN servers) named `name`, and the page (_http._tcp).
+esp_err_t net_advertise(const char *name, uint16_t mumble_port);
+
 typedef struct { char ssid[33]; int8_t rssi; bool secure; } net_ap_t;
 int net_scan(net_ap_t *out, int cap);   // blocking, ~2 s; -1 on failure

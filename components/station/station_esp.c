@@ -513,7 +513,8 @@ esp_err_t station_init(contracts_t *c)
         transport = station_transport_esp_new();
         udp = station_udp_esp_new();
         if (!transport || !udp) return ESP_ERR_NO_MEM;
-        station_bridge_io_t io = { .voice_rx = voice_rx, .now_ms = bridge_now_ms, .log = on_mumble_log, .log_level = 2, .alloc = psram_zalloc };
+        station_bridge_io_t io = { .voice_rx = voice_rx, .now_ms = bridge_now_ms, .log = on_mumble_log, .log_level = 2, .alloc = psram_zalloc,
+                                    .discover = station_discover };
         bridge = station_bridge_create(NULL, transport, udp, &io);
         if (!bridge) return ESP_ERR_NO_MEM;
         esp_vfs_eventfd_config_t ec = ESP_VFS_EVENTD_CONFIG_DEFAULT();

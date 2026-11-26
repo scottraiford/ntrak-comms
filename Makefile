@@ -330,7 +330,7 @@ host-cli: $(HOST_BUILD)/mumble_cli
 # The whole station minus hardware: core + bridge + real Mumble client (TLS, UDP)
 # + audio pipeline with the vendored libopus, as talker and listener.
 STATION_CLI_SRCS := components/station/host/station_cli.c components/station/station_core.c components/contracts/station_config.c \
-                    components/station/station_bridge.c components/audio/audio_pipeline.c \
+                    components/station/station_bridge.c components/station/station_discover.c components/audio/audio_pipeline.c \
                     components/audio/codec_libopus.c components/mumble/host/transport_openssl.c \
                     components/mumble/host/udp_posix.c $(MUMBLE_SRCS)
 $(HOST_BUILD)/station_cli: $(STATION_CLI_SRCS) $(OPUS_OBJS) | $(HOST_BUILD)
@@ -381,7 +381,7 @@ MAC_BIN  := $(HOST_BUILD)/ntrak-comms
 MAC_APP  := $(HOST_BUILD)/NTrak Comms.app
 CJSON_SRC := $(IDF_PATH)/components/json/cJSON/cJSON.c
 MAC_SRCS := components/station/host/station_mac.c components/station/station_core.c \
-            components/station/station_bridge.c components/audio/audio_pipeline.c \
+            components/station/station_bridge.c components/station/station_discover.c components/audio/audio_pipeline.c \
             components/station/station_web_api.c components/station/host/station_web_mac.c $(CJSON_SRC) \
             components/station/station_syslog.c \
             components/audio/codec_libopus.c components/mumble/host/transport_openssl.c \

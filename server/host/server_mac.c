@@ -139,6 +139,8 @@ static int make_identity(const char *key_path, const char *crt_path)
     return 0;
 }
 
+static uint8_t cert_sha256[32];
+
 static SSL_CTX *tls_setup(const char *dir)
 {
     char key[512], crt[512];
@@ -165,6 +167,7 @@ static SSL_CTX *tls_setup(const char *dir)
     unsigned char md[32]; unsigned int mdn = 0;
     X509_digest(x, EVP_sha256(), md, &mdn);
     char hex[65];
+    memcpy(cert_sha256, md, sizeof cert_sha256);
     for (int i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", md[i]);
     logline("tls", "certificate SHA-256 %s", hex);
     return ctx;
@@ -255,6 +258,8 @@ int main(int argc, char **argv)
 
     SSL_CTX *ctx = tls_setup(dir);
     if (!ctx) return 1;
+    cfg.port = (uint16_t)port;
+    memcpy(cfg.cert_sha256, cert_sha256, sizeof cfg.cert_sha256);   // discovery replies carry it
     srv_ops_t ops = { .tcp_send = o_tcp_send, .tcp_close = o_tcp_close, .udp_send = o_udp_send,
                       .now_ms = o_now, .random = o_random, .log = o_log, .event = o_event };
     srv = srv_create(&cfg, &ops);

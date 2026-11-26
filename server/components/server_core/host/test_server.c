@@ -6,6 +6,7 @@
 #include "check.h"
 #include "mumble/mumble.h"
 #include "mumble_wire/crypt.h"
+#include "mumble_wire/discovery.h"
 #include "mumble_wire/mvarint.h"
 #include "mumble_wire/pb.h"
 #include "mumble_wire/wire.h"
@@ -240,6 +241,7 @@ int main(void)
     srv_cfg_defaults(&cfg);
     cfg.max_users = 5;
     cfg.log_level = -1;
+    memset(cfg.cert_sha256, 0x5A, sizeof cfg.cert_sha256);
     srv = srv_create(&cfg, &ops);
     CHECK(srv);
     CHECK(srv_channel_count(srv) == 6);
@@ -326,6 +328,23 @@ int main(void)
         CHECK(dq_get(&peers[7].uin, r, sizeof r) == 24);
         CHECK(r[1] == 1 && r[2] == 4 && !memcmp(r + 4, q + 4, 8));
         CHECK(r[15] == 4 && r[19] == 5);                            // 4 users of 5
+        memset(&peers[7], 0, sizeof peers[7]);
+    }
+
+    // ---- a station's discovery probe: the reply names the server, its port and certificate ----
+    {
+        peers[7] = (peer_t){ .udp = { .ip = 0x0a0000feu, .port = 41000 }, .udp_on = true };
+        uint8_t q[NTRK_PROBE_LEN], r[NTRK_REPLY_MAX];
+        CHECK(ntrk_probe_encode(q, sizeof q, 0xBEEF) == sizeof q);
+        srv_udp(srv, &peers[7].udp, q, sizeof q);
+        int rn = dq_get(&peers[7].uin, r, sizeof r);
+        ntrk_reply_t d;
+        CHECK(rn > 0 && ntrk_reply_decode(r, (size_t)rn, &d));
+        CHECK(d.nonce == 0xBEEF && d.port == 64738 && d.users == 4 && d.max_users == 5 && !strcmp(d.name, "ntrak"));
+        CHECK(d.sha256[0] == 0x5A && d.sha256[31] == 0x5A);
+        uint8_t junk[10] = "NTRK?";                                 // version 0: not a probe, no reply
+        srv_udp(srv, &peers[7].udp, junk, sizeof junk);
+        CHECK(dq_get(&peers[7].uin, r, sizeof r) == 0);
         memset(&peers[7], 0, sizeof peers[7]);
     }
 

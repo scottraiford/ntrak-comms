@@ -12,6 +12,7 @@
 #include "contracts/station_msg.h"
 #include "mumble/mumble.h"
 #include "station/station_core.h"
+#include "station/station_discover.h"
 
 typedef struct {
     void *ctx;
@@ -20,6 +21,8 @@ typedef struct {
     mumble_log_fn log;                                        // may be NULL
     int log_level;
     void *(*alloc)(size_t);                                   // zeroed memory for the bridge itself; NULL = calloc (device: PSRAM)
+    // Finds the server when no address is configured (station_discover); NULL: never.
+    bool (*discover)(const char *pin_hex, station_found_t *out);
 } station_bridge_io_t;
 
 typedef struct station_bridge station_bridge_t;

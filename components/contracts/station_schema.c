@@ -16,7 +16,7 @@ static const station_schema_t schema[] = {
     { STATION_FIELD_BUTTON_CHANNEL, "channel",   "Channel",      "channels", STATION_KIND_CHANNEL,  true,  0, 0,          63, "A path from the root (Lobby/Red), or a bare name found anywhere", NULL, 0 },
     { STATION_FIELD_BUTTON_COLOR,   "color",     "Color",        "channels", STATION_KIND_PALETTE,  true,  0, STATION_PALETTE_N - 1, 0, NULL, NULL, 0 },
     { STATION_FIELD_NAME,           "name",      "Station name", "audio",    STATION_KIND_TEXT,     false, 0, 0,          31, "The Mumble user name", NULL, 0 },
-    { STATION_FIELD_HOST,           "host",      "Server",       "audio",    STATION_KIND_TEXT,     false, 0, 0,          63, NULL, NULL, 0 },
+    { STATION_FIELD_HOST,           "host",      "Server",       "audio",    STATION_KIND_TEXT,     false, 0, 0,          63, "Empty: the station finds the server on the network", NULL, 0 },
     { STATION_FIELD_PORT,           "port",      "Port",         "audio",    STATION_KIND_NUMBER,   false, 1, 65535,      0, "Mumble's default is 64738", NULL, 0 },
     { STATION_FIELD_CERT_FP,        "cert_fp",   "Certificate",  "audio",    STATION_KIND_TEXT,     false, 0, 0,          64, "SHA-256 of the server's certificate, hex; empty accepts any", NULL, 0 },
     { STATION_FIELD_BITRATE,        "bitrate",   "Bitrate",      "audio",    STATION_KIND_NUMBER,   false, 6000, 128000,  0, "bits per second; the server's limit caps it", NULL, 0 },

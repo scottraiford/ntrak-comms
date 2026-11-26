@@ -542,7 +542,7 @@ int main(int argc, char **argv)
 
     mumble_transport_t *tr = transport_openssl_new();
     mumble_udp_t *udp = udp_posix_new();
-    station_bridge_io_t io = { .voice_rx = voice_rx, .now_ms = now_ms, .log = on_log, .log_level = 2 };
+    station_bridge_io_t io = { .voice_rx = voice_rx, .now_ms = now_ms, .log = on_log, .log_level = 2, .discover = station_discover };
     bridge = station_bridge_create(NULL, tr, udp, &io);
     station_ops_t ops = {
         .ctx = bridge, .now_ms = op_now, .wifi_connect = op_wifi_connect, .wifi_scan = op_wifi_scan,

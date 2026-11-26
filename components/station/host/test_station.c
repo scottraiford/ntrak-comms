@@ -425,23 +425,34 @@ int main(void)
         station_core_destroy(ls);
     }
 
-    // ---- WiFi but no server: no connection attempts; configuration opens, saying why ----
+    // ---- WiFi but no server address: the platform finds the server (docs/server.md, "Discovery") ----
     reset_log();
     c = configured();
     c.host[0] = 0;
     s = station_core_create(&ops, &c);
     CHECK(n_wifi_connect == 1);
     station_core_on_wifi_up(s, "10.0.0.7");
-    CHECK(n_srv_connect == 0 && station_core_snapshot(s)->state == STATION_STATE_UNCONFIGURED);
-    CHECK(!strcmp(station_core_snapshot(s)->reason, "no server set"));
+    CHECK(n_srv_connect == 1 && station_core_snapshot(s)->state == STATION_STATE_CONNECTING);
+    CHECK(!strcmp(station_core_snapshot(s)->reason, "finding the server"));
     cmd(s, STATION_CMD_SPLASH_DONE, 0);
-    CHECK(count(STATION_EVT_OPEN_CONFIG) == 1);
+    CHECK(count(STATION_EVT_OPEN_CONFIG) == 0);                         // not a configuration problem
+    station_core_on_server_lost(s, -2, "no server found on the network");   // nothing answered: retried with backoff
+    CHECK(station_core_snapshot(s)->state == STATION_STATE_BACKOFF);
+    CHECK(!strcmp(station_core_snapshot(s)->reason, "no server found on the network"));
     clock_ms += STATION_BACKOFF_MAX_MS; station_core_tick(s);
-    CHECK(n_srv_connect == 0);                                          // nothing scheduled to retry
+    CHECK(n_srv_connect == 2 && !strcmp(station_core_snapshot(s)->reason, "finding the server"));
+    station_core_on_server_found(s, "ntrak", "10.0.0.9");
+    CHECK(!strcmp(station_core_snapshot(s)->reason, "ntrak at 10.0.0.9"));
+    station_core_on_server_connected(s);
+    CHECK(station_core_snapshot(s)->state == STATION_STATE_READY);
+    CHECK(!strcmp(station_core_snapshot(s)->reason, "ntrak at 10.0.0.9"));   // ready, and saying where
     f = (station_cmd_t){ .kind = STATION_CMD_SET_FIELD, .field = STATION_FIELD_HOST }; strcpy(f.str, "192.168.8.1");
     station_core_command(s, &f);
     cmd(s, STATION_CMD_SAVE_CONFIG, 0);
-    CHECK(n_srv_connect == 1 && station_core_snapshot(s)->state == STATION_STATE_CONNECTING);   // setting it connects
+    CHECK(n_srv_connect == 3 && station_core_snapshot(s)->state == STATION_STATE_CONNECTING);   // an address reconnects there
+    CHECK(station_core_snapshot(s)->reason[0] == 0);
+    station_core_on_server_connected(s);
+    CHECK(station_core_snapshot(s)->reason[0] == 0);                    // a configured server needs no naming
     station_core_destroy(s);
 
     // ---- volume: the Initial volume setting at boot, then live, clamped, never saved ----

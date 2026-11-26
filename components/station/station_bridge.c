@@ -105,8 +105,26 @@ void station_bridge_server_connect(void *ctx, const station_config_t *cfg)
 {
     station_bridge_t *b = ctx;
     if (b->client) { mumble_client_destroy(b->client); b->client = NULL; }   // the configuration may have changed
+    const char *host = cfg->host;
+    uint16_t port = cfg->port;
+    station_found_t f;
+    if (!host[0]) {                                   // no address: find the server (docs/server.md, "Discovery")
+        if (!b->io.discover || !b->io.discover(cfg->cert_fp[0] ? cfg->cert_fp : NULL, &f)) {
+            station_core_on_server_lost(b->core, MUMBLE_ERR_IO, cfg->cert_fp[0] ? "no server with this certificate found"
+                                                                                : "no server found on the network");
+            return;
+        }
+        if (b->io.log) {
+            char m[96];
+            snprintf(m, sizeof m, "found server '%s' at %s:%u (%u/%u users)", f.name, f.host, f.port, f.users, f.max_users);
+            if (b->io.log_level >= 2) b->io.log(b, 2, m);
+        }
+        station_core_on_server_found(b->core, f.name, f.host);
+        host = f.host;
+        port = f.port;
+    }
     mumble_config_t mc = {
-        .host = cfg->host, .port = cfg->port, .username = cfg->name,
+        .host = host, .port = port, .username = cfg->name,
         .cert_sha256_hex = cfg->cert_fp[0] ? cfg->cert_fp : NULL,
         .os = "ntrak-comms", .os_version = "station",
         .now_ms = b->io.now_ms, .on_event = on_event, .user = b,

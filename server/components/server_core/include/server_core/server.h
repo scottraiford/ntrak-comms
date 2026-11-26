@@ -7,7 +7,8 @@
 //   srv_conn_open    a TLS handshake completed; the core sends Version
 //   srv_conn_data    decrypted bytes from that connection (any chunking)
 //   srv_conn_closed  the connection is gone, for whatever reason
-//   srv_udp          a datagram on the voice port
+//   srv_udp          a datagram on the voice port (voice, Mumble's list ping, or a
+//                    station's discovery probe: mumble_wire/discovery.h)
 //   srv_tick         about once a second: timeouts
 //
 // and the core answers through srv_ops_t. ops.tcp_close only *asks*: the glue
@@ -77,6 +78,8 @@ typedef struct {
     char     welcome[SRV_WELCOME_MAX];
     const char *os, *os_version;      // announced in Version
     int      log_level;               // highest level passed to ops.log
+    uint16_t port;                    // the Mumble port, for discovery replies
+    uint8_t  cert_sha256[32];         // the certificate's SHA-256, for discovery replies
 } srv_cfg_t;
 
 void srv_cfg_defaults(srv_cfg_t *cfg);   // Root > Lobby > Red, Blue, Green, Purple; 50 users

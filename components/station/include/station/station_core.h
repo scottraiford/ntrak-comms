@@ -60,6 +60,8 @@ void station_core_on_wifi_up(station_core_t *s, const char *ip);
 void station_core_on_wifi_down(station_core_t *s, bool failed_to_associate, const char *reason);   // reason may be NULL
 void station_core_on_scan(station_core_t *s, const station_scan_entry_t *e, int n);
 void station_core_on_server_connected(station_core_t *s);
+// Discovery found the server the platform is now connecting to (no address configured).
+void station_core_on_server_found(station_core_t *s, const char *name, const char *ip);
 void station_core_on_server_bandwidth(station_core_t *s, uint32_t max_bandwidth);   // from ServerSync; 0 = no limit
 void station_core_on_server_lost(station_core_t *s, int error, const char *reason);                 // reason may be NULL
 void station_core_on_channels(station_core_t *s, const bool available[STATION_BUTTONS]);

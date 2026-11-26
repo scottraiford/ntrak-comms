@@ -1,6 +1,7 @@
 #include "server_core/server.h"
 #include "msg.h"
 #include "mumble_wire/crypt.h"
+#include "mumble_wire/discovery.h"
 #include "mumble_wire/mvarint.h"
 #include "mumble_wire/pb.h"
 #include "mumble_wire/wire.h"
@@ -534,9 +535,24 @@ static void list_ping(srv_t *s, const srv_addr_t *from, const uint8_t *p)
     s->ops.udp_send(s->ops.ctx, from, r, sizeof r);
 }
 
+// A station looking for a server: name, port, certificate and room, to the sender.
+static void discovery_reply(srv_t *s, const srv_addr_t *from, uint32_t nonce)
+{
+    ntrk_reply_t r = { .nonce = nonce, .port = s->cfg.port, .users = (uint16_t)authed_count(s), .max_users = s->cfg.max_users };
+    memcpy(r.sha256, s->cfg.cert_sha256, 32);
+    snprintf(r.name, sizeof r.name, "%s", s->ch[0].name);
+    uint8_t b[NTRK_REPLY_MAX];
+    size_t n = ntrk_reply_encode(b, sizeof b, &r);
+    if (n) s->ops.udp_send(s->ops.ctx, from, b, n);
+    LOGD(s, "discovery probe from %u.%u.%u.%u answered", (unsigned)(from->ip >> 24), (unsigned)(from->ip >> 16 & 255),
+         (unsigned)(from->ip >> 8 & 255), (unsigned)(from->ip & 255));
+}
+
 void srv_udp(srv_t *s, const srv_addr_t *from, const uint8_t *p, size_t n)
 {
     if (n == 12 && !p[0] && !p[1] && !p[2] && !p[3]) { list_ping(s, from, p); return; }
+    uint32_t nonce;
+    if (ntrk_probe_decode(p, n, &nonce)) { discovery_reply(s, from, nonce); return; }
     if (n < 5 || n - 4 > sizeof s->plain) return;
     user_t *u = NULL;
     for (int i = 0; i < s->n_slots && !u; i++) {      // a known address
@@ -590,6 +606,7 @@ void srv_cfg_defaults(srv_cfg_t *cfg)
     cfg->max_users = 50;
     cfg->max_bandwidth = 72000;
     cfg->log_level = 2;
+    cfg->port = 64738;
 }
 
 srv_t *srv_create(const srv_cfg_t *cfg, const srv_ops_t *ops)

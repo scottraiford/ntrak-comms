@@ -95,7 +95,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--listen")) listen_s = atoi(argv[++i]);
         else host = argv[i];
     }
-    if (!host) { fprintf(stderr, "usage: station_cli HOST [-u NAME] [-b BUTTON] [--talk S | --listen S] [--tcp] [-v]\n"); return 2; }
+    if (!host) { fprintf(stderr, "usage: station_cli HOST|auto [-u NAME] [-b BUTTON] [--talk S | --listen S] [--tcp] [-v]\n"); return 2; }
 
     audio_pipeline_cfg_t pc = { .sample_rate = RATE, .frame_samples = F, .bitrate = 32000, .complexity = 5, .sidetone_db = -60, .volume = 100 };
     pipe_ = audio_pipeline_create(&audio_codec_libopus, &pc, malloc, malloc);
@@ -105,12 +105,12 @@ int main(int argc, char **argv)
     station_config_t cfg = { .port = 64738, .bitrate = 64000, .initial_volume = 100, .sidetone_db = -60,   // above most limits: the clamp is exercised
                              .ptt_mode = STATION_PTT_MOMENTARY };                                       // the sequence below holds the button to talk
     strcpy(cfg.wifi_ssid, "host");
-    snprintf(cfg.host, sizeof cfg.host, "%s", host);
+    snprintf(cfg.host, sizeof cfg.host, "%s", strcmp(host, "auto") ? host : "");   // "auto": find it (docs/server.md, "Discovery")
     snprintf(cfg.name, sizeof cfg.name, "%s", user);
     const char *chans[] = { "Lobby", "Red", "Blue", "Missing" };
     for (int i = 0; i < STATION_BUTTONS; i++) { strcpy(cfg.buttons[i].channel, chans[i]); snprintf(cfg.buttons[i].label, 16, "B%d", i + 1); }
 
-    station_bridge_io_t io = { .voice_rx = voice_rx, .now_ms = now_ms, .log = on_log, .log_level = verbose ? 3 : 2 };
+    station_bridge_io_t io = { .voice_rx = voice_rx, .now_ms = now_ms, .log = on_log, .log_level = verbose ? 3 : 2, .discover = station_discover };
     bridge = station_bridge_create(NULL, tr, udp, &io);
     station_ops_t ops = {
         .ctx = bridge, .now_ms = ops_now, .wifi_connect = op_wifi_connect, .wifi_scan = op_wifi_scan,

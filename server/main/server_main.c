@@ -25,6 +25,7 @@
 #include "server_core/srv_syslog.h"
 
 #include <stdio.h>
+#include <string.h>
 
 static const char *TAG = "server";
 
@@ -74,7 +75,10 @@ void app_main(void)
     server_config_to_srv(&conf, &sc);
     sc.os = "ESP-IDF";
     sc.os_version = esp_get_idf_version();
+    sc.port = CONTROL_PORT;
+    memcpy(sc.cert_sha256, id.sha256, sizeof sc.cert_sha256);     // discovery replies carry it
     if (control_start(&id, &sc) != ESP_OK) { ESP_LOGE(TAG, "the server did not start"); return; }
+    net_advertise(conf.root, CONTROL_PORT);
     heap_line("server up");
 
     // A status line every 10 s until WiFi is up, then every minute: `make server-log`
