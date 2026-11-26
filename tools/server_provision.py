@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""The server's configuration as a flashable NVS image.
+
+Reads server.csv (gitignored - it holds the WiFi password; see
+server.example.csv): a header row and one row of values. Writes
+build-host/server-nvs.bin in the layout server/main reads.
+
+    make server-provision          # -> build-host/server-nvs.bin
+    make server-flash-config       # writes it at the nvs partition offset
+
+Runs under ESP-IDF's Python (the Makefile sources export.sh) because the image
+is produced by IDF's own nvs_partition_gen.
+"""
+import argparse, csv, os, pathlib, subprocess, sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+NVS_SIZE = 0x6000           # server/partitions.csv
+
+def s(maxlen):
+    return lambda v: v if len(v.encode()) <= maxlen else sys.exit(f"'{v}' longer than {maxlen} bytes")
+
+# column -> (namespace, key, type, validator)
+FIELDS = {
+    "wifi_ssid": ("wifi", "ssid", "string", s(32)),
+    "wifi_psk":  ("wifi", "psk",  "string", s(63)),
+}
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--csv", default=ROOT / "server.csv")
+    ap.add_argument("--out", default=ROOT / "build-host" / "server-nvs.bin")
+    ap.add_argument("--idf-path", default=os.environ.get("IDF_PATH"))
+    args = ap.parse_args()
+
+    with open(args.csv, newline="") as f:
+        rows = list(csv.DictReader(f))
+    if len(rows) != 1:
+        sys.exit(f"{args.csv}: expected a header and exactly one row, found {len(rows)} rows")
+    row = rows[0]
+
+    by_ns = {}
+    for col, (ns, key, typ, check) in FIELDS.items():
+        v = (row.get(col) or "").strip()
+        if not v: continue
+        by_ns.setdefault(ns, []).append((key, typ, check(v)))
+    if "wifi" not in by_ns:
+        sys.exit(f"{args.csv}: wifi_ssid is empty - the server has no screen to set it on")
+    lines = ["key,type,encoding,value"]
+    for ns, items in by_ns.items():
+        lines.append(f"{ns},namespace,,")
+        for key, typ, v in items:
+            q = f'"{v}"' if "," in str(v) else v
+            lines.append(f"{key},data,{typ},{q}")
+
+    out = pathlib.Path(args.out).resolve()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    gen_csv = out.with_suffix(".csv")
+    gen_csv.write_text("\n".join(lines) + "\n")
+    if not args.idf_path:
+        sys.exit("IDF_PATH not set: run through `make server-provision` so export.sh is sourced")
+    gen = pathlib.Path(args.idf_path) / "components/nvs_flash/nvs_partition_generator/nvs_partition_gen.py"
+    subprocess.run([sys.executable, str(gen), "generate", str(gen_csv), str(out), hex(NVS_SIZE)],
+                   check=True, stdout=subprocess.DEVNULL)
+    gen_csv.unlink()                                   # it holds the password in clear
+    print(f"{out.relative_to(ROOT) if out.is_relative_to(ROOT) else out}: "
+          f"{sum(len(v) for v in by_ns.values())} keys in {len(by_ns)} namespaces")
+
+if __name__ == "__main__":
+    main()

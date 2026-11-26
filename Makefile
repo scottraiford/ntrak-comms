@@ -149,6 +149,64 @@ ota: check-idf
 fullclean: clean
 	@rm -f sdkconfig sdkconfig.old dependencies.lock
 
+# ---------------------------------------------------------------- the server
+# The Mumble server, a second firmware for a Seeed XIAO ESP32-C6 (server/,
+# docs/server.md). Same rules as the stations: server-flash, server-flash-config,
+# server-log and server-monitor are hardware access. esptool checks the chip, so
+# these refuse a station's S3 even when it is the first /dev/cu.usbmodem*.
+
+SERVER_DIR := server
+SERVER_IDF := $(IDF) idf.py -C $(SERVER_DIR) -B $(SERVER_DIR)/build
+SERVER_KEY := $(SERVER_DIR)/server_signing_key.pem
+SERVER_CSV ?= server.csv
+N          ?= 40
+HOLD       ?= 30
+
+.PHONY: server-ota-key server-check-key server-build server-flash server-log server-monitor server-size \
+        server-clean server-provision server-flash-config server-load
+
+server-ota-key: check-idf
+	@test ! -f "$(SERVER_KEY)" || { echo "$(SERVER_KEY) exists; not overwriting it"; exit 1; }
+	@$(IDF) python -m espsecure generate_signing_key --version 2 --scheme rsa3072 "$(SERVER_KEY)"
+	@echo "wrote $(SERVER_KEY) - back it up. It is gitignored and the server's updates depend on it."
+
+server-check-key:
+	@test -f "$(SERVER_KEY)" || { echo "$(SERVER_KEY) missing: images are signed for OTA. Run: make server-ota-key  (then back the key up)"; exit 1; }
+
+server-build: check-idf server-check-key
+	@$(SERVER_IDF) build
+
+server-flash: check-port server-check-key
+	@$(SERVER_IDF) -p "$(PORT)" flash
+
+server-log: check-port
+	@command -v gtimeout >/dev/null || { echo "gtimeout missing: brew install coreutils"; exit 1; }
+	@$(IDF) gtimeout $(LOG_SECONDS) idf.py -C $(SERVER_DIR) -B $(SERVER_DIR)/build -p "$(PORT)" monitor | tee "$(LOG_FILE)" || true
+	@echo "--- captured to $(LOG_FILE)"
+
+server-monitor: check-port
+	@$(SERVER_IDF) -p "$(PORT)" monitor
+
+server-size: check-idf
+	@$(SERVER_IDF) size
+
+server-clean: check-idf
+	@$(SERVER_IDF) fullclean; rm -f $(SERVER_DIR)/sdkconfig $(SERVER_DIR)/sdkconfig.old
+
+server-provision: check-idf
+	@test -f "$(SERVER_CSV)" || { echo "$(SERVER_CSV) not found - copy server.example.csv to server.csv and fill it in"; exit 1; }
+	@$(IDF) python tools/server_provision.py --csv "$(SERVER_CSV)"
+
+# Writes only the nvs partition (server/partitions.csv); rebuilt from the CSV every time.
+server-flash-config: check-port
+	@$(MAKE) --no-print-directory server-provision SERVER_CSV="$(SERVER_CSV)"
+	@$(IDF) python -m esptool --chip esp32c6 -p "$(PORT)" write_flash 0x9000 "$(HOST_BUILD)/server-nvs.bin"
+
+# Milestone 0: TLS clients one at a time against a running server, heap read after each.
+server-load: check-idf
+	@test -n "$(HOST)" || { echo "usage: make server-load HOST=<server ip> [N=40] [HOLD=30]"; exit 1; }
+	@$(IDF) python tools/server_load.py "$(HOST)" -n $(N) --hold $(HOLD)
+
 # ---------------------------------------------------------------- host builds
 # `mumble` and the UI screens include no ESP-IDF header, so their unit tests
 # and tools build and run on the Mac with plain cc. OpenSSL stands in for
