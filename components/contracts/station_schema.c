@@ -8,6 +8,7 @@ static const station_group_t groups[] = {
 };
 
 static const char *const ptt_modes[] = { "Latching", "Momentary" };   // STATION_PTT_*
+static const char *const off_on[] = { "Off", "On" };
 
 static const station_schema_t schema[] = {
     { STATION_FIELD_WIFI_SSID,      "wifi_ssid", "SSID",         "wifi",     STATION_KIND_SSID,     false, 0, 0,          32, NULL, NULL, 0 },
@@ -23,6 +24,7 @@ static const station_schema_t schema[] = {
     { STATION_FIELD_INITIAL_VOLUME, "initial_volume", "Initial volume", "audio", STATION_KIND_NUMBER, false, 0, 100, 0, "The earpiece volume at each boot; the PTT screen's drag changes it until the next", NULL, 0 },
     { STATION_FIELD_SIDETONE,       "sidetone_db", "Sidetone",     "audio",    STATION_KIND_DB,       false, -60, 0,        0, "Your own voice in the earpiece while transmitting; -60 is off", NULL, 0 },
     { STATION_FIELD_PTT_MODE,       "ptt_mode",    "PTT mode",     "audio",    STATION_KIND_CHOICE,   false, 0, 1,          0, "Latching: a tap starts transmitting, another stops it. Momentary: transmit while held", ptt_modes, 2 },
+    { STATION_FIELD_ECHO_CANCEL,    "echo_cancel", "Echo canceller", "audio", STATION_KIND_CHOICE,  false, 0, 1,          0, "Removes the far end's voice where the earpiece leaks it back into the mic", off_on, 2 },
     { STATION_FIELD_NTP_SERVER,     "ntp_server",  "NTP server",   "system",   STATION_KIND_TEXT,     false, 0, 0,          63, "Tried after the one DHCP offers, if any", NULL, 0 },
     { STATION_FIELD_TIMEZONE,       "timezone",    "Time zone",    "system",   STATION_KIND_TEXT,     false, 0, 0,          47, "POSIX TZ, e.g. EST5EDT,M3.2.0,M11.1.0", NULL, 0 },
     { STATION_FIELD_SYSLOG_HOST,    "syslog_host", "Syslog host",  "system",   STATION_KIND_TEXT,     false, 0, 0,          63, "Events as RFC 5424 over UDP; empty turns logging off", NULL, 0 },

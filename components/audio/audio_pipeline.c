@@ -25,6 +25,9 @@ struct audio_pipeline {
     int32_t  vol_q8, side_q8;
     int32_t  side_ramp;             // 0..256: the sidetone's gate, ramped one step per sample so it never clicks
     float    hpf_b[2][3], hpf_a[2][2], hpf_z[2][2];   // two biquad sections, transposed direct form II
+    float    hpf_zf[2][2], hpf_zr[2][2];   // the same high-pass for the echo canceller: the far end, all that is played
+    aec_t   *aec;
+    bool     aec_on;
     int16_t *duck_buf;              // the ducked copy of the mic that is encoded
     int64_t  far_sq;                // the far-end mix's energy, the latest rendered frame
     int64_t  far_hold_sq;           // the loudest far-end frame still within AP_DUCK_HOLD_MS
@@ -68,7 +71,9 @@ audio_pipeline_t *audio_pipeline_create(const audio_codec_ops_t *codec, const au
     p->duck_q8 = (int32_t)(256.0f * powf(10.0f, -AP_DUCK_DB / 20.0f));
     p->duck_gain = 256;
     p->mix = alloc_fast((size_t)cfg->frame_samples * sizeof(int32_t));
-    bool ok = p->enc && p->tmp && p->mix && p->duck_buf;
+    p->aec = aec_create(cfg->sample_rate, cfg->frame_samples, alloc_fast, alloc_slow);
+    p->aec_on = cfg->echo_cancel;
+    bool ok = p->enc && p->tmp && p->mix && p->duck_buf && p->aec;
     for (int i = 0; i < AP_MAX_TALKERS; i++) {
         p->t[i].dec = p->ops.dec_create(cfg->sample_rate, alloc_fast);
         p->t[i].fifo = alloc_slow((size_t)p->fifo_samples * sizeof(int16_t));
@@ -89,6 +94,7 @@ void audio_pipeline_destroy(audio_pipeline_t *p)
     free(p->tmp);
     free(p->mix);
     free(p->duck_buf);
+    aec_destroy(p->aec);
     free(p);
 }
 
@@ -107,20 +113,35 @@ void audio_pipeline_set_bitrate(audio_pipeline_t *p, int bitrate)
     if (p->ops.enc_set_bitrate) p->ops.enc_set_bitrate(p->enc, bitrate);
 }
 
+void audio_pipeline_set_echo_cancel(audio_pipeline_t *p, bool on)
+{
+    if (on && !p->aec_on) aec_reset(p->aec);
+    p->aec_on = on;
+}
+
+int   audio_pipeline_echo_delay_ms(const audio_pipeline_t *p) { return p->aec_on ? aec_delay_ms(p->aec) : -1; }
+float audio_pipeline_echo_erle_db(const audio_pipeline_t *p)  { return p->aec_on ? aec_erle_db(p->aec) : 0; }
+
 // ---------------------------------------------------------------- capture
+
+static void highpass(audio_pipeline_t *p, float z[2][2], int16_t *buf)
+{
+    for (int i = 0; i < p->cfg.frame_samples; i++) {
+        float x = buf[i];
+        for (int k = 0; k < 2; k++) {
+            float y = p->hpf_b[k][0] * x + z[k][0];
+            z[k][0] = p->hpf_b[k][1] * x - p->hpf_a[k][0] * y + z[k][1];
+            z[k][1] = p->hpf_b[k][2] * x - p->hpf_a[k][1] * y;
+            x = y;
+        }
+        buf[i] = (int16_t)(x > 32767.0f ? 32767 : x < -32768.0f ? -32768 : (int)lrintf(x));
+    }
+}
 
 void audio_pipeline_condition(audio_pipeline_t *p, int16_t *mic)
 {
-    for (int i = 0; i < p->cfg.frame_samples; i++) {
-        float x = mic[i];
-        for (int k = 0; k < 2; k++) {
-            float y = p->hpf_b[k][0] * x + p->hpf_z[k][0];
-            p->hpf_z[k][0] = p->hpf_b[k][1] * x - p->hpf_a[k][0] * y + p->hpf_z[k][1];
-            p->hpf_z[k][1] = p->hpf_b[k][2] * x - p->hpf_a[k][1] * y;
-            x = y;
-        }
-        mic[i] = (int16_t)(x > 32767.0f ? 32767 : x < -32768.0f ? -32768 : (int)lrintf(x));
-    }
+    highpass(p, p->hpf_z, mic);
+    if (p->aec_on) aec_process(p->aec, mic);
 }
 
 bool audio_pipeline_capture(audio_pipeline_t *p, const int16_t *mic, audio_packet_t *out)
@@ -252,6 +273,11 @@ void audio_pipeline_render(audio_pipeline_t *p, const int16_t *mic, int16_t *out
     if (p->far_sq > floor_sq) p->far_hold_frames = AP_DUCK_HOLD_MS * p->cfg.sample_rate / 1000 / F;
     else if (p->far_hold_frames > 0) p->far_hold_frames--;
     p->far_hold_sq = p->far_hold_frames > 0 ? (p->far_sq > p->far_hold_sq * 79 / 100 ? p->far_sq : p->far_hold_sq * 79 / 100) : 0;
+    if (p->aec_on) {                                          // the far end as it will be played, for the delay search
+        for (int k = 0; k < F; k++) p->tmp[k] = clip16((p->mix[k] * p->vol_q8) >> 8);
+        highpass(p, p->hpf_zf, p->tmp);
+        aec_far(p->aec, p->tmp);
+    }
 
     // Sidetone only while transmitting: hearing yourself is the sign you are on the
     // air. The gate ramps over 256 samples (~11 ms at 24 kHz) at each edge.
@@ -264,6 +290,12 @@ void audio_pipeline_render(audio_pipeline_t *p, const int16_t *mic, int16_t *out
         }
     } else p->side_ramp = target;
     for (int k = 0; k < F; k++) out[k] = clip16((p->mix[k] * p->vol_q8) >> 8);
+    // The canceller's reference: all of it, sidetone included, high-passed as the mic will be.
+    if (p->aec_on) {
+        memcpy(p->tmp, out, (size_t)F * sizeof(int16_t));
+        highpass(p, p->hpf_zr, p->tmp);
+        aec_played(p->aec, p->tmp);
+    }
 }
 
 bool audio_pipeline_ducking(const audio_pipeline_t *p) { return p->ducked; }

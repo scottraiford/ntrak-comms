@@ -33,6 +33,7 @@ void station_nvs_defaults(station_config_t *cfg)
     cfg->bitrate = 32000;
     cfg->sidetone_db = -12;            // "Medium" in the UI presets
     cfg->initial_volume = STATION_VOLUME_BOOT;
+    cfg->echo_cancel = 1;
     snprintf(cfg->ntp_server, sizeof cfg->ntp_server, "pool.ntp.org");
     snprintf(cfg->timezone, sizeof cfg->timezone, "EST5EDT,M3.2.0,M11.1.0");
     cfg->syslog_port = 514;
@@ -78,6 +79,7 @@ esp_err_t station_nvs_load(station_config_t *cfg)
         nvs_get_i8(h, "sidetone_db", &cfg->sidetone_db);
         nvs_get_u8(h, "init_vol", &cfg->initial_volume);
         nvs_get_u8(h, "ptt_mode", &cfg->ptt_mode);
+        nvs_get_u8(h, "aec", &cfg->echo_cancel);
         nvs_close(h);
     }
     if (nvs_open("system", NVS_READONLY, &h) == ESP_OK) {
@@ -120,6 +122,7 @@ esp_err_t station_nvs_save(const station_config_t *cfg)
     nvs_set_u32(h, "bitrate", cfg->bitrate);
     nvs_set_u8(h, "init_vol", cfg->initial_volume);
     nvs_set_u8(h, "ptt_mode", cfg->ptt_mode);
+    nvs_set_u8(h, "aec", cfg->echo_cancel);
     nvs_erase_key(h, "volume");                 // the old live-volume key; Initial volume replaces it
     nvs_set_i8(h, "sidetone_db", cfg->sidetone_db);
     nvs_commit(h); nvs_close(h);

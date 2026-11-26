@@ -129,8 +129,8 @@ anything slow becomes a command to the task that owns it.
 and hands a handle to both `audio` and `mumble`; neither includes the other's headers.
 
 ```
-mic ▶ I2S ▶ gate ▶ Opus enc ▶ [tx_ring] ▶ mumble ▶ UDP (or the TLS tunnel)
-                              (8 packets, PSRAM)
+mic ▶ I2S ▶ high-pass ▶ echo canceller ▶ duck ▶ gate ▶ Opus enc ▶ [tx_ring] ▶ mumble ▶ UDP (or the TLS tunnel)
+                     (what was played ▲)                        (8 packets, PSRAM)
 
 UDP/TLS ▶ mumble ▶ [rx_ring] ▶ jitter ▶ Opus dec ×N ▶ mix ▶ +sidetone ▶ I2S ▶ ear
                  (16 packets, PSRAM; encoded, not PCM)
@@ -233,8 +233,9 @@ shared `station_web_api.c`; 80 needs root). **Nothing in shared code changed for
 is the standing rule for Mac-only changes.
 
 `audio` is host-tested the same way: `audio_pipeline.c` (per-talker jitter FIFOs with concealment,
-mixer, sidetone, volume, the PTT tail packet) runs against the vendored libopus in
-`test_pipeline.c`, so the codec the device uses is the codec the tests use. Only `audio.c` (I2S
+mixer, sidetone, volume, the PTT tail packet, the high-pass, ducking) runs against the vendored
+libopus in `test_pipeline.c`, so the codec the device uses is the codec the tests use, and the
+echo canceller `audio_aec.c` against a simulated handset in `test_aec.c`. Only `audio.c` (I2S
 and the task) is device-only. `ui` runs on the host as the simulator and the Mac app. Only
 `bsp` cannot, and should not try.
 

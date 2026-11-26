@@ -37,8 +37,10 @@ back after a power cut without anyone pressing its button.
   the table (BT Classic exists only there - the S3 is BLE-only), but the design went all-wired,
   which removed the constraint along with the WiFi/BT coexistence risk and ~60 ms of latency.
 - **Wired only, and close-coupled transducers.** A headset or a handset held to the ear means
-  **no acoustic echo cancellation**. AEC was the single most expensive thing in the budget, in
-  both CPU and schedule. Keeping it out is the reason the CPU numbers in `docs/protocol.md` work.
+  no *room* echo canceller - the kind that models 100+ ms of reflections and would have been the
+  single most expensive thing in the budget. What a handset does leak, its earpiece into its own
+  mic a few centimetres away, is a path of a few milliseconds behind a fixed delay, and a short
+  canceller of 5 ms handles it for a few percent of a core (`docs/protocol.md`, "Echo").
 - **CoreS3 + module over a bare devkit + codec board.** A DevKitC-1 plus the Module Audio costs
   roughly $38/station against ~$65, but needs per-unit wiring and a fully printed enclosure.
   At six units the module stacking directly on the M-Bus wins on assembly labour and finish.

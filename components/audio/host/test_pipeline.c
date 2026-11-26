@@ -234,5 +234,50 @@ int main(void)
         opus_decoder_destroy(chk);
         audio_pipeline_destroy(far); audio_pipeline_destroy(st);
     }
+    // ---- the echo canceller in place: the earpiece leaks into the mic 60 ms later; condition()
+    //      removes it, sidetone and all, and with it switched off does not ----
+    {
+        static int16_t talk[F * 400];                                 // syllables of a buzzy voice, 8 s, irregular as speech is
+        uint32_t seed = 5;
+        for (int i = 0; i < F * 400;) {
+            seed = seed * 1664525u + 1013904223u;
+            int len = RATE / 10 + (int)(seed >> 20) % (RATE / 5), gap = RATE / 30 + (int)(seed >> 12) % (RATE / 8);
+            double f0 = 100 + (seed >> 26);
+            for (int k = 0; k < len + gap && i < F * 400; k++, i++) {
+                double v = 0;
+                if (k < len) for (int h = 1; h <= 8; h++) v += sin(2 * M_PI * f0 * h * k / RATE) / h;
+                talk[i] = (int16_t)(k < len ? 4000 * sin(M_PI * k / len) * v : 0);
+            }
+        }
+        double removed[2];
+        for (int on = 1; on >= 0; on--) {
+            audio_pipeline_t *far = make(-60, 100);
+            audio_pipeline_set_mic_muted(far, false);
+            audio_pipeline_t *st = make(-12, 100);                    // sidetone on: it is in the echo too
+            audio_pipeline_set_echo_cancel(st, on);
+            audio_pipeline_set_mic_muted(st, false);
+            static int16_t played[F * 400], mic[F];
+            const int D = 3 * F + 37;                                 // the DMA's frames plus a little acoustics
+            double raw = 0, left = 0;
+            audio_packet_t q;
+            for (int f = 0; f < 400; f++) {
+                if (audio_pipeline_capture(far, talk + (size_t)f * F, &q)) { q.session = 7; audio_pipeline_receive(st, &q, (uint32_t)f * 20); }
+                for (int i = 0; i < F; i++) { int t = f * F + i - D; mic[i] = t >= 0 ? (int16_t)(played[t] / 2) : 0; }
+                double r = 0; for (int i = 0; i < F; i++) r += (double)mic[i] * mic[i];
+                audio_pipeline_condition(st, mic);
+                double l = 0; for (int i = 0; i < F; i++) l += (double)mic[i] * mic[i];
+                if (f >= 200) { raw += r; left += l; }                // after 4 s of far-end speech
+                audio_pipeline_capture(st, mic, &q);
+                audio_pipeline_render(st, mic, played + (size_t)f * F, (uint32_t)f * 20);
+            }
+            removed[on] = 10 * log10(raw / (left + 1));
+            if (on) CHECK(abs(audio_pipeline_echo_delay_ms(st) - D * 1000 / RATE) <= 2);
+            else CHECK(audio_pipeline_echo_delay_ms(st) == -1);
+            audio_pipeline_destroy(far); audio_pipeline_destroy(st);
+        }
+        printf("echo removed %.0f dB (off: %.1f dB) -> ", removed[1], removed[0]);
+        CHECK(removed[0] < 6);                                        // off: the high-pass alone, on the buzz's lowest harmonics
+        CHECK(removed[1] > removed[0] + 20);
+    }
     DONE();
 }

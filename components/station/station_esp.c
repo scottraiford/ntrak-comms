@@ -327,6 +327,7 @@ static void op_set_bitrate(void *ctx, uint32_t b) { (void)ctx; audio_set_bitrate
 static void apply_audio_settings(const station_config_t *cfg)
 {
     audio_set_sidetone_db(cfg->sidetone_db);
+    audio_set_echo_cancel(cfg->echo_cancel != 0);
 }
 
 static void op_config_save(void *ctx, const station_config_t *cfg)

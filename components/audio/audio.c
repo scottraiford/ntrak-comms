@@ -25,11 +25,13 @@ static volatile bool      want_muted = true;      // mic closed until the statio
 static volatile uint8_t   want_volume = STATION_VOLUME_BOOT;
 static volatile int       want_sidetone = -15;
 static volatile uint32_t  want_bitrate = 32000;
+static volatile bool      want_aec = true;
 
 void audio_set_mic_muted(bool muted)  { want_muted = muted; }
 void audio_set_volume(uint8_t v)      { want_volume = v; }
 void audio_set_sidetone_db(int db)    { want_sidetone = db; }
 void audio_set_bitrate(uint32_t b)    { want_bitrate = b; }
+void audio_set_echo_cancel(bool on)   { want_aec = on; }
 
 static void *alloc_internal(size_t n) { return heap_caps_malloc(n, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); }
 static void *alloc_psram(size_t n)    { return heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); }
@@ -38,15 +40,16 @@ static uint32_t now_ms(void)          { return (uint32_t)(esp_timer_get_time() /
 // Bring-up aid: every 5 s, what came in on each I2S slot, what went out, and how
 // long the frame's work took. Both capture slots, because which one the ES8388
 // puts the headset mic on is a bench question.
-typedef struct { uint32_t frames, bad_reads, ducked; int64_t sq_l, sq_r, sq_out; int peak_l, peak_r, peak_out; int64_t enc_max, work_max; } diag_t;
+typedef struct { uint32_t frames, bad_reads, ducked; int64_t sq_l, sq_r, sq_out; int peak_l, peak_r, peak_out; int64_t enc_max, cond_max, work_max; } diag_t;
 static diag_t dg;
 static int dbfs(int64_t sq, uint32_t n) { if (!n || !sq) return -99; return (int)(10.0 * log10((double)sq / n / (32768.0 * 32768.0))); }
 static void diag_log(bool muted)
 {
     uint32_t n = dg.frames * AUDIO_FRAME;
-    ESP_LOGI(TAG, "diag: %lu frames, %lu bad reads, %lu ducked | in L %d dBFS (peak %d) R %d dBFS (peak %d) | out %d dBFS (peak %d) | mic %s | encode max %lld us, frame work max %lld us",
+    ESP_LOGI(TAG, "diag: %lu frames, %lu bad reads, %lu ducked | in L %d dBFS (peak %d) R %d dBFS (peak %d) | out %d dBFS (peak %d) | mic %s | echo delay %d ms, removed %.0f dB | condition max %lld us, encode max %lld us, frame work max %lld us",
              (unsigned long)dg.frames, (unsigned long)dg.bad_reads, (unsigned long)dg.ducked, dbfs(dg.sq_l, n), dg.peak_l, dbfs(dg.sq_r, n), dg.peak_r,
-             dbfs(dg.sq_out, n), dg.peak_out, muted ? "closed" : "OPEN", dg.enc_max, dg.work_max);
+             dbfs(dg.sq_out, n), dg.peak_out, muted ? "closed" : "OPEN", audio_pipeline_echo_delay_ms(pipe_), (double)audio_pipeline_echo_erle_db(pipe_),
+             dg.cond_max, dg.enc_max, dg.work_max);
     memset(&dg, 0, sizeof dg);
 }
 
@@ -66,6 +69,7 @@ static void audio_task(void *arg)
     uint8_t volume = want_volume;
     int sidetone = want_sidetone;
     uint32_t bitrate = want_bitrate;
+    bool aec = want_aec;
     audio_pipeline_set_mic_muted(pipe_, true);
 
     memset(out, 0, stereo_bytes);
@@ -88,8 +92,11 @@ static void audio_task(void *arg)
         if (volume != want_volume) { volume = want_volume; audio_pipeline_set_volume(pipe_, volume); }
         if (sidetone != want_sidetone) { sidetone = want_sidetone; audio_pipeline_set_sidetone_db(pipe_, sidetone); }
         if (bitrate != want_bitrate) { bitrate = want_bitrate; audio_pipeline_set_bitrate(pipe_, (int)bitrate); }
+        if (aec != want_aec) { aec = want_aec; audio_pipeline_set_echo_cancel(pipe_, aec); }
 
+        int64_t t_cond = esp_timer_get_time();
         audio_pipeline_condition(pipe_, mic);
+        if (esp_timer_get_time() - t_cond > dg.cond_max) dg.cond_max = esp_timer_get_time() - t_cond;
         audio_packet_t pkt;
         int64_t t_enc = esp_timer_get_time();
         bool got = audio_pipeline_capture(pipe_, mic, &pkt);
@@ -129,7 +136,7 @@ esp_err_t audio_start(const contracts_t *c)
     audio_pipeline_cfg_t cfg = {
         .sample_rate = AUDIO_SAMPLE_RATE, .frame_samples = AUDIO_FRAME,
         .bitrate = (int)want_bitrate, .complexity = AUDIO_COMPLEXITY,
-        .sidetone_db = want_sidetone, .volume = want_volume,
+        .sidetone_db = want_sidetone, .volume = want_volume, .echo_cancel = want_aec,
     };
     // Codec state and decode scratch internal; the three jitter FIFOs in PSRAM.
     pipe_ = audio_pipeline_create(&audio_codec_libopus, &cfg, alloc_internal, alloc_psram);

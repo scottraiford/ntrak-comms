@@ -169,7 +169,7 @@ The data model (`station_nvs.c`):
 | `station` | `name` | str | root pane; Mumble username |
 | `station` | `host`, `port`, `cert_fp` | str, u16, str | Audio configuration pane |
 | `ch0`..`ch3` | `label`, `channel`, `color` | str, str (path, ≤63), u8 | `color` indexes the palette |
-| `audio` | `bitrate`, `init_vol`, `sidetone_db`, `ptt_mode` | u32, u8, i8, u8 | init_vol: the volume at boot, 0..100 (the PTT drag is never stored); sidetone: -60 = off, never above 0; ptt_mode: 0 latching (default), 1 momentary |
+| `audio` | `bitrate`, `init_vol`, `sidetone_db`, `ptt_mode`, `aec` | u32, u8, i8, u8, u8 | init_vol: the volume at boot, 0..100 (the PTT drag is never stored); sidetone: -60 = off, never above 0; ptt_mode: 0 latching (default), 1 momentary; aec: the echo canceller, 1 on (default), 0 off |
 | `system` | `ntp`, `tz`, `syslog`, `syslog_port` | str, str, str, u16 | SNTP fallback server, POSIX TZ, syslog destination (empty = off) |
 | `station` | `update` | u8 | set by `Enable remote configuration`; the next boot serves the page, and leaving the mode clears it |
 | `station` | `chans` | blob | the server's channel paths as last seen, '\n'-joined, for the page and the touch list in that mode |

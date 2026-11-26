@@ -164,7 +164,7 @@ MUMBLE_SRCS    := $(wildcard components/mumble/*.c)
 MUMBLE_TESTS   := $(patsubst components/mumble/host/test_%.c,$(HOST_BUILD)/test_%,$(wildcard components/mumble/host/test_*.c))
 UI_TESTS       := $(HOST_BUILD)/test_gesture
 STATION_TESTS  := $(HOST_BUILD)/test_station
-AUDIO_TESTS    := $(HOST_BUILD)/test_pipeline
+AUDIO_TESTS    := $(HOST_BUILD)/test_pipeline $(HOST_BUILD)/test_aec
 
 # The vendored libopus, built on the host with the device's configuration.
 OPUS_SRC_DIR   := components/opus/opus
@@ -205,9 +205,12 @@ $(HOST_BUILD)/opus/%.o: $(OPUS_SRC_DIR)/%.c
 	@mkdir -p $(dir $@)
 	@$(HOST_CC) -std=gnu17 -O2 -w $(OPUS_CFLAGS) -c -o $@ $<
 
-$(HOST_BUILD)/test_pipeline: components/audio/host/test_pipeline.c components/audio/audio_pipeline.c components/audio/codec_libopus.c $(OPUS_OBJS) | $(HOST_BUILD)
+$(HOST_BUILD)/test_pipeline: components/audio/host/test_pipeline.c components/audio/audio_pipeline.c components/audio/audio_aec.c components/audio/codec_libopus.c $(OPUS_OBJS) | $(HOST_BUILD)
 	@test -n "$(OPUS_SRCS)" || { echo "libopus submodule missing: git submodule update --init"; exit 1; }
 	@$(HOST_CC) $(HOST_CFLAGS) -Icomponents/audio -I$(OPUS_SRC_DIR)/include -o $@ $(filter %.c,$^) $(OPUS_OBJS) -lm
+
+$(HOST_BUILD)/test_aec: components/audio/host/test_aec.c components/audio/audio_aec.c | $(HOST_BUILD)
+	@$(HOST_CC) $(HOST_CFLAGS) -O2 -Icomponents/audio -o $@ $(filter %.c,$^) -lm
 
 $(HOST_BUILD)/mumble_cli: components/mumble/host/mumble_cli.c components/mumble/host/transport_openssl.c components/mumble/host/udp_posix.c $(MUMBLE_SRCS) | $(HOST_BUILD)
 	@test -n "$(OPENSSL_DIR)" || { echo "openssl@3 not found: brew install openssl@3"; exit 1; }
@@ -218,7 +221,7 @@ host-cli: $(HOST_BUILD)/mumble_cli
 # The whole station minus hardware: core + bridge + real Mumble client (TLS, UDP)
 # + audio pipeline with the vendored libopus, as talker and listener.
 STATION_CLI_SRCS := components/station/host/station_cli.c components/station/station_core.c components/contracts/station_config.c \
-                    components/station/station_bridge.c components/audio/audio_pipeline.c \
+                    components/station/station_bridge.c components/audio/audio_pipeline.c components/audio/audio_aec.c \
                     components/audio/codec_libopus.c components/mumble/host/transport_openssl.c \
                     components/mumble/host/udp_posix.c $(MUMBLE_SRCS)
 $(HOST_BUILD)/station_cli: $(STATION_CLI_SRCS) $(OPUS_OBJS) | $(HOST_BUILD)
@@ -269,7 +272,7 @@ MAC_BIN  := $(HOST_BUILD)/ntrak-comms
 MAC_APP  := $(HOST_BUILD)/NTrak Comms.app
 CJSON_SRC := $(IDF_PATH)/components/json/cJSON/cJSON.c
 MAC_SRCS := components/station/host/station_mac.c components/station/station_core.c \
-            components/station/station_bridge.c components/audio/audio_pipeline.c \
+            components/station/station_bridge.c components/audio/audio_pipeline.c components/audio/audio_aec.c \
             components/station/station_web_api.c components/station/host/station_web_mac.c $(CJSON_SRC) \
             components/station/station_syslog.c \
             components/audio/codec_libopus.c components/mumble/host/transport_openssl.c \

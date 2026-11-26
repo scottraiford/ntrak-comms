@@ -49,6 +49,7 @@ typedef struct {
     uint8_t  initial_volume;         // 0..100, the earpiece volume at boot; the PTT drag changes it live, unsaved
     int8_t   sidetone_db;
     uint8_t  ptt_mode;               // STATION_PTT_LATCHING (0, the default) or STATION_PTT_MOMENTARY
+    uint8_t  echo_cancel;            // 1 (the default): the echo canceller runs; 0: ducking alone
     char     ntp_server[64];         // SNTP fallback when DHCP offers none
     char     timezone[48];           // POSIX TZ string for the clock
     char     syslog_host[64];        // empty = no logging
@@ -60,7 +61,7 @@ typedef enum {
     STATION_FIELD_WIFI_SSID = 0, STATION_FIELD_WIFI_PSK,
     STATION_FIELD_NAME, STATION_FIELD_HOST, STATION_FIELD_PORT, STATION_FIELD_CERT_FP,
     STATION_FIELD_BUTTON_LABEL, STATION_FIELD_BUTTON_CHANNEL, STATION_FIELD_BUTTON_COLOR,
-    STATION_FIELD_BITRATE, STATION_FIELD_INITIAL_VOLUME, STATION_FIELD_SIDETONE, STATION_FIELD_PTT_MODE,
+    STATION_FIELD_BITRATE, STATION_FIELD_INITIAL_VOLUME, STATION_FIELD_SIDETONE, STATION_FIELD_PTT_MODE, STATION_FIELD_ECHO_CANCEL,
     STATION_FIELD_NTP_SERVER, STATION_FIELD_TIMEZONE, STATION_FIELD_SYSLOG_HOST, STATION_FIELD_SYSLOG_PORT, STATION_FIELD_LED_BRIGHTNESS,
     STATION_FIELD_COUNT,             // one past the last field; the schema covers 0..COUNT-1
 } station_field_t;

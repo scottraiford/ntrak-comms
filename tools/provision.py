@@ -38,6 +38,7 @@ FIELDS = {
     "initial_volume": ("audio", "init_vol",   "u8",     n(0, 100)),
     "ptt_mode":    ("audio",   "ptt_mode",    "u8",     lambda v: {"latching": "0", "momentary": "1"}.get(v.lower(), n(0, 1)(v))),   # 0 latching, 1 momentary
     "sidetone_db": ("audio",   "sidetone_db", "i8",     n(-60, 0)),
+    "echo_cancel": ("audio",   "aec",         "u8",     lambda v: {"off": "0", "on": "1"}.get(v.lower(), n(0, 1)(v))),   # 0 off, 1 on
     "ntp_server":  ("system",  "ntp",         "string", s(63)),
     "timezone":    ("system",  "tz",          "string", s(47)),   # POSIX TZ; quote it in the CSV, it holds commas
     "syslog_host": ("system",  "syslog",      "string", s(63)),

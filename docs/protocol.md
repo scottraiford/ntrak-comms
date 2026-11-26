@@ -160,6 +160,7 @@ the benchmark did not have to contend with.
 | Encode, complexity 0 | ~7 ms | ~5 ms |
 | Decode, one station's stream / one desktop client's 48 kHz stream | 3.4 / 4.5 ms | 2.2 / 3.0 ms |
 | Mixing, copies, rings, I2S | ~0.5 ms | ~0.3 ms |
+| Echo canceller, while the far end is heard ("Echo") | ~2 ms | ~1.3 ms |
 
 The first configuration overran the frame whenever the station transmitted, at the S3's
 default 160 MHz. Three changes fixed it: **240 MHz** (`sdkconfig.defaults`), **no in-band FEC**
@@ -194,20 +195,49 @@ after queueing a packet, and the wait returns at once. The jitter buffer holds *
 ring: 3 descriptors instead of 4 is -20 ms, at the cost of 20 ms less tolerance for a stall
 (a flash erase stalls both cores' caches for tens of milliseconds).
 
-## Echo (bench, 2026-10-26)
+## Echo
 
-Two stations latched on in one channel echoed: each earpiece leaks into its own mic (acoustically,
-most in a handset, and through the TRRS plug's shared ground) and the station sends it back. Two
-fixes, no acoustic echo canceller:
+Two stations latched on in one channel echoed (bench, 2026-10-26): each earpiece leaks into its
+own mic - acoustically, most in a handset, and through the TRRS plug's shared ground - and the
+station sends it back. Three measures, in the order the mic meets them:
 
 - **The ES8388's ALC boosts at most +11.5 dB** (ADCCONTROL10 MAXGAIN 011, was +23.5 dB). In pauses
   it pulled the leaked far end up towards its target level.
-- **Ducking** (`audio_pipeline_capture`): while far-end audio has played in the last 200 ms - the
-  echo arrives after the playback DMA's ~60 ms - the transmitted mic is cut by 24 dB, unless it is
-  louder than that far-end audio, which is the local talker. The far end's level is a peak
-  decaying 1 dB per frame. Sidetone is not ducked. Cost: two passes over the frame. Talking over
-  each other partly cuts the quieter one out, which suits push-to-talk. `test_pipeline` checks
-  echo leaves 15+ dB quieter and a local talker goes through.
+- **An echo canceller** (`audio_aec.c`, in `audio_pipeline_condition` after the high-pass). The
+  leak is short and its delay fixed, so this is not a room canceller:
+  - *The delay* - the playback and capture DMA, ~60 ms, constant because both run on one I2S
+    clock - is found from the far end's speech: the onsets of its envelope (1 ms bins, high-passed
+    as the mic is) are cross-correlated with the mic's over 22-250 ms. A lag is believed at a
+    normalised correlation of 0.25 held for 10 frames (an echo measures 0.5-0.9, chance under
+    0.1), after ~1-2 s of far-end speech. Nothing is played to measure it, and a slip in the DMA
+    is found again the same way, in ~5 s.
+  - *The path* - 128 taps, 5.3 ms, from 1.3 ms before that delay - is learned by NLMS from what
+    was played, sidetone included, high-passed like the mic. Sidetone is then made from the
+    cleaned mic, so it carries the local talker and not the far end.
+  - *Double talk* must not unteach it. A bin (1 ms) is the local talker when the mic is 6 dB
+    over the echo the reference explains - over 5 ms, so voicing does not trip it, or 12 dB in
+    the bin itself, for onsets - with the path's gain tracked from below so the far end's pauses
+    keep it honest. Elsewhere the step follows the residual echo's share of the error: the
+    share the filter has been leaving where the far end spoke alone, tracked from below and
+    rising 20 dB a second when not met, so a talker too quiet to detect still slows it.
+  - *Never worse than the mic*: if the filter's output has more energy than the mic where the
+    far end spoke alone (judged over ~100 ms), the mic is passed through, crossfaded.
+  - Cost: two passes of 128 multiply-adds per sample while the far end is heard, fused into one
+    loop - ~1.3 ms per frame on the S3, estimated, not measured; nothing while it is silent.
+    Memory: ~4 KB internal (taps, the frame's window), 19 KB PSRAM (the played history, the delay
+    search). *Echo canceller* (Audio configuration) turns it off; on again starts it afresh.
+  - `test_aec` runs it against a simulated handset (synthetic speech, a 3 ms path behind 60 ms,
+    a -70 dBFS floor): 43 dB removed within 3 s, 44 dB with the far end alone, 33 dB through
+    double talk with the local talker only 4 dB over the echo (it stays 34 dB clean), 41 dB just
+    after; 44 dB after a 20 ms slip, 46 dB after the path inverts and grows 5 dB; with no echo,
+    or no far end, the mic is left alone. `test_pipeline` loops a station's earpiece into its own
+    mic through the whole pipeline: 30 dB more removed than with it off.
+- **Ducking** (`audio_pipeline_capture`), behind the canceller for what it leaves: while far-end
+  audio has played in the last 200 ms, the transmitted mic is cut by 24 dB, unless it is louder
+  than that far-end audio, which is the local talker. The far end's level is a peak decaying 1 dB
+  per frame. Sidetone is not ducked. Cost: two passes over the frame. Talking over each other
+  partly cuts the quieter one out, which suits push-to-talk. `test_pipeline` checks echo leaves
+  15+ dB quieter and a local talker goes through.
 
 ## The server's bandwidth limit
 

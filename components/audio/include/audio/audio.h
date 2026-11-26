@@ -35,3 +35,4 @@ void audio_set_mic_muted(bool muted);          // the station's PTT gate
 void audio_set_volume(uint8_t volume);         // 0..100
 void audio_set_sidetone_db(int db);            // -60 = off. A handset with none feels dead.
 void audio_set_bitrate(uint32_t bitrate);      // applies at the next frame; the server needs nothing
+void audio_set_echo_cancel(bool on);           // off and on again starts it afresh
