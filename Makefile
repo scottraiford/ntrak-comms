@@ -179,9 +179,12 @@ server-build: check-idf server-check-key
 server-flash: check-port server-check-key
 	@$(SERVER_IDF) -p "$(PORT)" flash
 
+# Attaches without resetting: opening a log must not drop the server's clients (and on
+# this C6 a reset over USB can leave it in the ROM's download mode). The firmware prints
+# a status line every 10 s until WiFi is up, then every minute.
 server-log: check-port
 	@command -v gtimeout >/dev/null || { echo "gtimeout missing: brew install coreutils"; exit 1; }
-	@$(IDF) gtimeout $(LOG_SECONDS) idf.py -C $(SERVER_DIR) -B $(SERVER_DIR)/build -p "$(PORT)" monitor | tee "$(LOG_FILE)" || true
+	@$(IDF) gtimeout $(LOG_SECONDS) idf.py -C $(SERVER_DIR) -B $(SERVER_DIR)/build -p "$(PORT)" monitor --no-reset | tee "$(LOG_FILE)" || true
 	@echo "--- captured to $(LOG_FILE)"
 
 server-monitor: check-port

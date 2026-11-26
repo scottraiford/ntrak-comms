@@ -17,6 +17,8 @@
 #include "freertos/task.h"
 #include "nvs_flash.h"
 
+#include <stdio.h>
+
 static const char *TAG = "server";
 
 static void heap_line(const char *when)
@@ -50,10 +52,21 @@ void app_main(void)
     heap_line("web up");
     if (tls_listener_start(&id) != ESP_OK) return;
 
+    // A status line every 10 s until WiFi is up, then every minute: `make server-log`
+    // attaches without resetting the server, so it never sees the boot messages.
     bool was_up = false;
-    for (;;) {
+    for (int s = 0;; s++) {
         vTaskDelay(pdMS_TO_TICKS(1000));
-        if (net_up() && !was_up) heap_line("network up");
-        was_up = net_up();
+        bool up = net_up();
+        if (up && !was_up) heap_line("network up");
+        was_up = up;
+        if (s % (up ? 60 : 10) == 0) {
+            tls_listener_stats_t st;
+            tls_listener_stats(&st);
+            char what[96];
+            snprintf(what, sizeof what, "status: WiFi %s, %d clients, certificate %.16s...",
+                     up ? net_ip() : "down", st.clients, id.sha256_hex);
+            heap_line(what);
+        }
     }
 }
