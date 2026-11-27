@@ -673,6 +673,7 @@ int srv_users(const srv_t *s, srv_user_info_t *out, int cap)
         srv_user_info_t *o = &out[n++];
         memset(o, 0, sizeof *o);
         o->session = u->session;
+        o->addr = u->tcp_addr;
         snprintf(o->name, sizeof o->name, "%s", u->name);
         if (!srv_channel_path(s, u->channel, o->channel, sizeof o->channel)) o->channel[0] = 0;
         o->udp = u->udp_ok && u->has_udp;

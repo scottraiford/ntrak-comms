@@ -169,7 +169,8 @@ logins and the pings), twice the admission reserve.
   (`config_nvs.c`); `tools/server_provision.py` writes the same keys from `server.csv`.
   Changes apply on restart; the page says when saved changes are waiting for one.
 - **The page** (`server/main/web/index.html`, embedded, the stations' look and logo): "On the
-  air" - every channel with who is in it, UDP or TCP, talking - refreshed every 2 s; the
+  air" - every channel with who is in it, UDP or TCP, talking, and each user's address on
+  hovering over the name - refreshed every 2 s; the
   certificate fingerprint with a Copy button; the settings, rendered from `/api/schema`;
   firmware upload; restart. The WiFi password is never sent to the page; an empty field keeps it.
 - **OTA with rollback.** `POST /ota` (the page's Upload, or `make server-ota HOST=`)

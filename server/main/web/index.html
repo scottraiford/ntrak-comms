@@ -31,6 +31,7 @@ button.o{background:var(--orange)}button.r{background:var(--red)}button:disabled
 .chan h3{margin:0 0 6px;font:700 16px Battambang,Georgia,serif;color:var(--green)}
 .chan ul{list-style:none;margin:0;padding:0}.chan li{display:flex;justify-content:space-between;gap:8px}
 .chan .none{color:#999}
+.chan .who{cursor:help;border-bottom:1px dotted #bbb}
 .talk{color:#fff;background:var(--red);border-radius:10px;padding:0 8px;font-size:13px}
 .path{color:#999;font-size:13px}
 code{font-size:13px;word-break:break-all;background:#f4f4f4;padding:2px 5px;border-radius:4px}
@@ -128,7 +129,7 @@ async function live() {
   $('#chans').innerHTML = L.channels.filter(c => c !== '/' || L.users.some(u => u.channel === '/')).map(c => {
     const us = L.users.filter(u => u.channel === c);
     const name = c === '/' ? (T.name || 'Root') : c.split('/').pop();
-    const items = us.length ? us.map(u => `<li><span>${esc(u.name)}${u.mute ? ' (muted)' : ''}</span>` +
+    const items = us.length ? us.map(u => `<li><span class="who" title="${esc(u.ip)}">${esc(u.name)}${u.mute ? ' (muted)' : ''}</span>` +
         `<span>${u.talking ? '<span class="talk">talking</span>' : `<span class="path">${u.udp ? 'UDP' : 'TCP'}</span>`}</span></li>`).join('')
       : '<li class="none">nobody</li>';
     return `<div class="chan"><h3>${esc(name)}</h3><div class="path">${esc(c)}</div><ul>${items}</ul></div>`;

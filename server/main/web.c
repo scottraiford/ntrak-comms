@@ -287,6 +287,10 @@ static esp_err_t get_status(httpd_req_t *req)
         cJSON *o = cJSON_CreateObject();
         cJSON_AddNumberToObject(o, "session", u[i].session);
         cJSON_AddStringToObject(o, "name", u[i].name);
+        char ip[16];
+        snprintf(ip, sizeof ip, "%u.%u.%u.%u", (unsigned)(u[i].addr.ip >> 24), (unsigned)(u[i].addr.ip >> 16 & 255),
+                 (unsigned)(u[i].addr.ip >> 8 & 255), (unsigned)(u[i].addr.ip & 255));
+        cJSON_AddStringToObject(o, "ip", ip);
         cJSON_AddStringToObject(o, "channel", u[i].channel);
         cJSON_AddBoolToObject(o, "udp", u[i].udp);
         cJSON_AddBoolToObject(o, "talking", u[i].talking);

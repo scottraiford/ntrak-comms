@@ -316,7 +316,8 @@ int main(void)
     int nu = srv_users(srv, ui, 8);
     CHECK(nu == 4);
     bool d_udp = false;
-    for (int i = 0; i < nu; i++) if (!strcmp(ui[i].name, "Demo 4")) d_udp = ui[i].udp && ui[i].udp_good > 0 && !strcmp(ui[i].channel, "Lobby/Red");
+    for (int i = 0; i < nu; i++) if (!strcmp(ui[i].name, "Demo 4")) d_udp = ui[i].udp && ui[i].udp_good > 0 && !strcmp(ui[i].channel, "Lobby/Red")
+                                                                     && ui[i].addr.ip == d->tcp.ip && ui[i].addr.port == d->tcp.port;
     CHECK(d_udp);
 
     // ---- the server list's ping ----

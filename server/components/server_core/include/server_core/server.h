@@ -105,6 +105,7 @@ typedef struct {
     bool     udp, talking, self_mute, self_deaf;
     uint32_t idle_ms;
     uint32_t udp_good, udp_late, udp_lost;
+    srv_addr_t addr;                  // where its control connection comes from
 } srv_user_info_t;
 
 int  srv_user_count(const srv_t *s);                                  // authenticated
