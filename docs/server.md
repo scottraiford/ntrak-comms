@@ -190,6 +190,19 @@ Ping every 5 s):
 `make host-itest` and `make host-voice` against the XIAO: 25/25 packets over UDP, and two
 whole stations decoding 101 frames of a 2 s transmission.
 
+**Voice under load.** `make server-voice-load HOST=<ip>` connects the stations' own client
+many times into one channel (the root by default, which Lobby does not hear) and has 1, 2, 3 ...
+of them talk at once, each a 20 ms Opus frame every 20 ms at a station's 32 kbit/s, a chime of
+its own note so a person in the channel hears the crowd. Every client measures each stream's
+loss and its trip through the server (one process, one clock). A stream is clean below 1 %
+of frames lost or more than 60 ms behind its fastest. The cost is per copy sent: a talker is
+copied to everyone who hears its channel, so the limit is talkers x listeners, not talkers.
+On the P4-ETH over the LAN (2026-12-16) the server forwarded about 2,000-2,800 packets/s and
+dropped beyond that: with 26 clients in one channel 2 talkers were clean and 3 were not; with
+10 clients plus one desktop listener, 4 were clean (0.3 % lost) and 5 lost 5 %. Delivered
+frames were never late (median 10-22 ms while clean). Talkers in different channels share
+the same budget, about 40-45 streams of 50 packets/s.
+
 **The transient when many users leave at once, found and reduced.** With 44 users leaving 50 ms
 apart the lowest free heap first fell to 58 KB, ~100 KB below the 44-user level. Each
 departure sends a UserRemove to everyone left, and IDF builds lwIP with
@@ -395,6 +408,7 @@ make server-flash-config     # hardware access: writes only the nvs partition
                              # LED dark afterwards? press RESET on the XIAO
 make server-log              # hardware access: 20 s of serial, no reset
 make server-load HOST=<ip>   # how many clients, and what each costs
+make server-voice-load HOST=<ip>   # how many can talk at once, cleanly
 make server-ota HOST=<ip>    # hardware access: a new build over WiFi, after holding the button 3 s
 ```
 

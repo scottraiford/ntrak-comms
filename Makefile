@@ -154,7 +154,7 @@ N          ?= 40
 HOLD       ?= 30
 
 .PHONY: server-build server-flash server-log server-monitor server-size \
-        server-clean server-provision server-flash-config server-load server-test server-ota \
+        server-clean server-provision server-flash-config server-load server-voice-load server-test server-ota \
         server-p4-build server-p4-flash server-p4-log server-p4-monitor server-p4-size \
         server-p4-clean server-p4-flash-config server-p4-ota
 
@@ -354,6 +354,21 @@ $(HOST_BUILD)/mumble_cli: components/mumble/host/mumble_cli.c components/mumble/
 	@$(HOST_CC) $(HOST_CFLAGS) $(MUMBLE_CFLAGS) -I$(OPENSSL_DIR)/include -o $@ $^ -L$(OPENSSL_DIR)/lib -lssl -lcrypto
 
 host-cli: $(HOST_BUILD)/mumble_cli
+
+$(HOST_BUILD)/voice_load: server/host/voice_load.c components/mumble/host/transport_openssl.c components/mumble/host/udp_posix.c $(MUMBLE_SRCS) $(OPUS_OBJS) | $(HOST_BUILD)
+	@test -n "$(OPENSSL_DIR)" || { echo "openssl@3 not found: brew install openssl@3"; exit 1; }
+	@$(HOST_CC) $(HOST_CFLAGS) -O2 $(MUMBLE_CFLAGS) -I$(OPUS_SRC_DIR)/include -I$(OPENSSL_DIR)/include -o $@ $(filter %.c,$^) $(OPUS_OBJS) \
+	   -L$(OPENSSL_DIR)/lib -lssl -lcrypto -lm
+
+# Voice under load: TALKERS of the stations' own clients talk at once (1, 2, 3, 4,
+# 6 ... up to TALKERS, SECONDS each) into CHANNEL (an id; 0 is the root, which
+# Lobby does not hear), LISTENERS more only listen, and every stream's loss,
+# lateness and trip time through the server is measured. Each talker sends real
+# Opus at a station's settings, a chime of its own note once a second, so anyone
+# in that channel hears them. Connects to a live server.
+server-voice-load: $(HOST_BUILD)/voice_load
+	@test -n "$(HOST)" || { echo "usage: make server-voice-load HOST=<server ip> [TALKERS=12] [LISTENERS=2] [SECONDS=10] [CHANNEL=0] [VOICE_ARGS=...]"; exit 1; }
+	@$(HOST_BUILD)/voice_load "$(HOST)" -n $(or $(TALKERS),12) -L $(or $(LISTENERS),2) -t $(or $(SECONDS),10) -c $(or $(CHANNEL),0) $(VOICE_ARGS)
 
 # The whole station minus hardware: core + bridge + real Mumble client (TLS, UDP)
 # + audio pipeline with the vendored libopus, as talker and listener.
