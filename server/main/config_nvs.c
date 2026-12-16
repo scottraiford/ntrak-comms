@@ -33,7 +33,7 @@ void config_load(server_config_t *c, uint16_t max_users_limit)
     const char *why = server_config_check(c);
     if (why) {
         ESP_LOGW(TAG, "channels in NVS rejected (%s): using the default channels", why);
-        server_config_t d;
+        static server_config_t d;                   // 1.3 KB: on the main task's 3.5 KB stack it overflowed under snprintf
         server_config_defaults(&d, max_users_limit);
         memcpy(c->root, d.root, sizeof c->root);
         memcpy(c->lobby, d.lobby, sizeof c->lobby);
