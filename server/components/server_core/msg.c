@@ -158,6 +158,9 @@ bool msg_decode_authenticate(const uint8_t *p, size_t n, msg_auth_t *m)
         if (f.field == 1 && f.wire == 2) {
             m->name_too_long = f.len >= SRV_NAME_MAX;
             pb_copy_string(m->username, sizeof m->username, &f);
+        } else if (f.field == 2 && f.wire == 2) {     // the server password: here, the admin password
+            m->password_too_long = f.len >= SRV_PASSWORD_MAX;
+            pb_copy_string(m->password, sizeof m->password, &f);
         } else if (f.field == 3 && f.wire == 2) {     // tokens, repeated
             if (m->n_tokens < SRV_USER_TOKENS) m->token_hash[m->n_tokens++] = msg_token_hash(f.data, f.len);
         } else if (f.field == 5 && f.wire == 0) {

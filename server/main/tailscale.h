@@ -24,3 +24,10 @@ typedef struct {
 void ts_start(const server_config_t *c);   // once the network is up; later calls do nothing
 void ts_tick(void);                         // once a second: logs changes, follows a new LAN address
 void ts_status(ts_status_t *out);
+
+// Leaves the tailnet for good: on the next tick the client stops, its keys are
+// erased (microlink_factory_reset) and it starts again as a new device with no
+// auth key, so Tailscale hands out a fresh sign-in link - for this tailnet or
+// another. The old tailnet keeps an offline entry until it is removed there.
+// Returns at once; ts_status says "leaving the tailnet" until it is done.
+void ts_forget(void);

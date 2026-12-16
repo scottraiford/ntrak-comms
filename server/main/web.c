@@ -15,7 +15,11 @@
 #include "esp_ota_ops.h"
 #include "esp_system.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "logsink.h"
+#include "lwip/sockets.h"
+#include "mbedtls/base64.h"
 #include "net.h"
 #include "server_core/srv_syslog.h"
 #if BOARD_TAILSCALE
@@ -75,17 +79,156 @@ static void restart_soon(void)
     if (esp_timer_create(&ta, &t) == ESP_OK) esp_timer_start_once(t, 1500 * 1000);   // let the reply leave first
 }
 
-// Field by field (bytes after a string's NUL may differ); the password, which
-// the page never sees, counts too.
+// Field by field (bytes after a string's NUL may differ); passwords, which the
+// page never sees, count too - all but the admin password, which applies at once.
 static bool restart_needed(void)
 {
     size_t nf;
     const scf_field_t *f = server_config_fields(&nf);
     for (size_t i = 0; i < nf; i++) {
+        if (f[i].off == offsetof(server_config_t, admin_password)) continue;
         if (f[i].type == 's' ? strcmp(server_config_str(&running, &f[i]), server_config_str(&saved, &f[i]))
                              : server_config_int(&running, &f[i]) != server_config_int(&saved, &f[i])) return true;
     }
     return cert_next[0] != 0;
+}
+
+// ---------------------------------------------------------------- the admin password
+
+// Changes from the page - every POST - need the admin password (Server, Admin
+// password), sent as HTTP Basic authorization with any user name. None is needed
+// while no password is set, or while firmware upload is open: for ten minutes
+// after someone at the server powered it on or reset it, the same proof of
+// presence upload asks for, so a forgotten password can be replaced there. A
+// wrong one is logged with where it came from and answered a second late.
+
+static void peer_ip(httpd_req_t *req, char *buf, size_t cap)
+{
+    struct sockaddr_storage a;
+    socklen_t n = sizeof a;
+    snprintf(buf, cap, "?");
+    if (getpeername(httpd_req_to_sockfd(req), (struct sockaddr *)&a, &n) != 0) return;
+    if (a.ss_family == AF_INET) inet_ntop(AF_INET, &((struct sockaddr_in *)&a)->sin_addr, buf, cap);
+    else if (a.ss_family == AF_INET6) {
+        const uint8_t *b = ((struct sockaddr_in6 *)&a)->sin6_addr.s6_addr;
+        static const uint8_t v4mapped[12] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff };
+        if (!memcmp(b, v4mapped, sizeof v4mapped)) inet_ntop(AF_INET, b + 12, buf, cap);
+        else inet_ntop(AF_INET6, b, buf, cap);
+    }
+}
+
+static bool same(const char *a, const char *b)          // in time that does not depend on where they differ
+{
+    size_t na = strlen(a), nb = strlen(b);
+    unsigned d = na != nb;
+    for (size_t i = 0; i < nb; i++) d |= (unsigned char)a[i < na ? i : na] ^ (unsigned char)b[i];
+    return d == 0;
+}
+
+// 1 the right password, 0 none given, -1 a wrong one (logged, after a second).
+static int password_given(httpd_req_t *req)
+{
+    char hdr[160], ip[48];                              // "Basic " and 4/3 of ":" plus 63 bytes fit
+    esp_err_t e = httpd_req_get_hdr_value_str(req, "Authorization", hdr, sizeof hdr);
+    if (e == ESP_ERR_NOT_FOUND) return 0;
+    unsigned char dec[sizeof hdr];
+    size_t n = 0;
+    const char *pw = NULL;
+    if (e == ESP_OK && !strncasecmp(hdr, "Basic ", 6) &&
+        mbedtls_base64_decode(dec, sizeof dec - 1, &n, (const unsigned char *)hdr + 6, strlen(hdr + 6)) == 0) {
+        dec[n] = 0;
+        pw = strchr((const char *)dec, ':');
+    }
+    if (pw && same(pw + 1, saved.admin_password)) return 1;
+    peer_ip(req, ip, sizeof ip);
+    char m[96];
+    snprintf(m, sizeof m, "event=\"refused\" reason=\"wrong password\" from=\"%s\"", ip);
+    logsink_line(SRV_LOG_WARNING, "web", m);
+    vTaskDelay(pdMS_TO_TICKS(1000));                    // guessing costs a second a try
+    return -1;
+}
+
+static bool may_change(httpd_req_t *req)
+{
+    return !saved.admin_password[0] || web_ota_seconds_left() > 0 || password_given(req) == 1;
+}
+
+static esp_err_t refuse(httpd_req_t *req)
+{
+    return reply_text(req, "401 Unauthorized", "This needs the admin password.");
+}
+
+// The page checks a password before it keeps it: 200 when it is right (or none
+// is set), 401 when not - checked even while upload is open, which would let
+// anything through.
+static esp_err_t post_unlock(httpd_req_t *req)
+{
+    if (!saved.admin_password[0]) return reply_text(req, "200 OK", "No password is set.");
+    if (password_given(req) != 1) return refuse(req);
+    char ip[48], m[80];
+    peer_ip(req, ip, sizeof ip);
+    snprintf(m, sizeof m, "event=\"unlocked\" from=\"%s\"", ip);
+    logsink_line(SRV_LOG_INFO, "web", m);
+    return reply_text(req, "200 OK", "Unlocked.");
+}
+
+// The secrets the page shows - each channel's access token and Tailscale's sign-in
+// link - are in no GET: only here, behind the admin password (open while none is
+// set, or upload is open). The page asks again when secretsGen changes.
+static uint32_t secrets_changed;                        // bumped when a token is set
+static uint32_t secrets_gen(void)
+{
+    uint32_t h = 2166136261u ^ secrets_changed;         // FNV-1a over the sign-in link, so a new link counts
+#if BOARD_TAILSCALE
+    static ts_status_t ts;                              // the httpd task only
+    ts_status(&ts);
+    if (ts.needs_login) for (const char *p = ts.login; *p; p++) h = (h ^ (uint8_t)*p) * 16777619u;
+#endif
+    return h;
+}
+
+#if BOARD_TAILSCALE
+// The Tailscale card's "Join another tailnet": the auth key is removed (else it
+// would join the same tailnet again) and the client starts over as a new device,
+// so Tailscale hands out a fresh sign-in link (ts_forget). Mumble clients on the
+// tailnet drop until it is signed in again; the LAN is untouched.
+static esp_err_t post_tailscale_forget(httpd_req_t *req)
+{
+    if (!may_change(req)) return refuse(req);
+    if (saved.ts_key[0] || running.ts_key[0]) {
+        server_config_t next = saved;
+        next.ts_key[0] = 0;
+        if (config_save(&next) != ESP_OK) return reply_text(req, "500 Internal Server Error", "Could not save to flash.");
+        saved.ts_key[0] = 0;
+        running.ts_key[0] = 0;
+    }
+    ts_forget();
+    secrets_changed++;
+    logsink_line(SRV_LOG_NOTICE, "tailscale", "event=\"forget\" by=\"page\"");
+    return reply_text(req, "200 OK", "Leaving the tailnet. A new sign-in link appears here in a few seconds.");
+}
+#endif
+
+static esp_err_t post_secrets(httpd_req_t *req)
+{
+    if (!may_change(req)) return refuse(req);
+    cJSON *root = cJSON_CreateObject();
+    cJSON *tk = cJSON_AddObjectToObject(root, "tokens");          // by channel id, the locked ones only
+    core_lock();
+    srv_t *s = control_core();
+    for (int i = 2; s && i < SRV_CHANNELS_MAX; i++) {
+        const char *t = srv_channel_token(s, (uint32_t)i);
+        char id[4];
+        snprintf(id, sizeof id, "%d", i);
+        if (t && t[0]) cJSON_AddStringToObject(tk, id, t);
+    }
+    core_unlock();
+#if BOARD_TAILSCALE
+    static ts_status_t ts;
+    ts_status(&ts);
+    if (ts.needs_login) cJSON_AddStringToObject(root, "tailscaleLogin", ts.login);
+#endif
+    return send_json(req, root);
 }
 
 // ---------------------------------------------------------------- the page
@@ -158,7 +301,14 @@ static cJSON *config_json(const server_config_t *c)
     const scf_field_t *f = server_config_fields(&nf);
     for (size_t i = 0; i < nf; i++) {
         if (!server_config_shown(&f[i], BOARD_CAPS)) continue;
-        if (f[i].kind == SCF_PASSWORD) cJSON_AddStringToObject(root, f[i].key, "");    // never sent back
+        if (f[i].kind == SCF_PASSWORD) {                                              // never sent back; whether one is set is
+            cJSON_AddStringToObject(root, f[i].key, "");
+            if (server_config_str(c, &f[i])[0]) {
+                cJSON *set = cJSON_GetObjectItem(root, "_set");
+                if (!set) set = cJSON_AddArrayToObject(root, "_set");
+                cJSON_AddItemToArray(set, cJSON_CreateString(f[i].key));
+            }
+        }
         else if (f[i].type == 's') cJSON_AddStringToObject(root, f[i].key, server_config_str(c, &f[i]));
         else cJSON_AddNumberToObject(root, f[i].key, server_config_int(c, &f[i]));
     }
@@ -170,6 +320,7 @@ static esp_err_t get_config(httpd_req_t *req) { return send_json(req, config_jso
 
 static esp_err_t post_config(httpd_req_t *req)
 {
+    if (!may_change(req)) return refuse(req);
     if (req->content_len == 0 || req->content_len > BODY_MAX) return reply_text(req, "400 Bad Request", "Expected a JSON object.");
     char *body = malloc(req->content_len + 1);
     if (!body) return reply_text(req, "500 Internal Server Error", "No memory.");
@@ -193,7 +344,8 @@ static esp_err_t post_config(httpd_req_t *req)
         cJSON *v = cJSON_GetObjectItemCaseSensitive(in, f[i].key);
         if (!v || !server_config_shown(&f[i], BOARD_CAPS)) continue;      // not a setting on this board
         const char *why;
-        if (f[i].type == 's') why = cJSON_IsString(v) ? server_config_set_str(&next, &f[i], v->valuestring) : "expected text";
+        if (cJSON_IsNull(v)) why = server_config_clear(&next, &f[i]);              // a password removed
+        else if (f[i].type == 's') why = cJSON_IsString(v) ? server_config_set_str(&next, &f[i], v->valuestring) : "expected text";
         else why = cJSON_IsNumber(v) ? server_config_set_int(&next, &f[i], (long)v->valuedouble, limit) : "expected a number";
         if (why) snprintf(err, sizeof err, "%s: %s", f[i].label, why);
     }
@@ -209,13 +361,20 @@ static esp_err_t post_config(httpd_req_t *req)
             bool changed = f[i].type == 's' ? strcmp(server_config_str(&saved, &f[i]), server_config_str(&next, &f[i]))
                                             : server_config_int(&saved, &f[i]) != server_config_int(&next, &f[i]);
             if (!changed) continue;
-            if (f[i].kind == SCF_PASSWORD) k = srv_syslog_kv(m, sizeof m, k, f[i].key, "***");
+            if (f[i].kind == SCF_PASSWORD) k = srv_syslog_kv(m, sizeof m, k, f[i].key, server_config_str(&next, &f[i])[0] ? "***" : "");
             else if (f[i].type == 's') k = srv_syslog_kv(m, sizeof m, k, f[i].key, server_config_str(&next, &f[i]));
             else k = srv_syslog_kvn(m, sizeof m, k, f[i].key, server_config_int(&next, &f[i]));
         }
         if (k) logsink_line(SRV_LOG_NOTICE, "config", m);
     }
+    bool admin_changed = strcmp(saved.admin_password, next.admin_password) != 0;
     saved = next;
+    if (admin_changed) {                                // at once, like the page's: Mumble clients get it on their next join
+        snprintf(running.admin_password, sizeof running.admin_password, "%s", saved.admin_password);
+        core_lock();
+        if (control_core()) srv_set_admin_password(control_core(), saved.admin_password);
+        core_unlock();
+    }
     ESP_LOGI(TAG, "configuration saved%s", restart_needed() ? "; applies on restart" : "");
     return send_json(req, config_json(&saved));
 }
@@ -252,6 +411,7 @@ static cJSON *state_json(void)
     cJSON_AddNumberToObject(root, "maxUsers", running.max_users);
     cJSON_AddBoolToObject(root, "restartNeeded", restart_needed());
     cJSON_AddNumberToObject(root, "otaOpen", web_ota_seconds_left());
+    cJSON_AddBoolToObject(root, "password", saved.admin_password[0] != 0);   // changes need it (but not while upload is open)
     cJSON_AddBoolToObject(root, "otaButton", BOARD_BUTTON);           // the button can open it too
 #if BOARD_WIFI
     cJSON *sc = cJSON_AddArrayToObject(root, "scan");
@@ -271,6 +431,7 @@ static esp_err_t get_state(httpd_req_t *req) { return send_json(req, state_json(
 #if BOARD_WIFI
 static esp_err_t post_scan(httpd_req_t *req)
 {
+    if (!may_change(req)) return refuse(req);
     int n = net_scan(scan, SCAN_MAX);
     scan_n = n < 0 ? 0 : n;
     return send_json(req, state_json());
@@ -303,10 +464,12 @@ static esp_err_t get_status(httpd_req_t *req)
         cJSON *co = cJSON_CreateObject();
         cJSON_AddNumberToObject(co, "id", i);
         cJSON_AddStringToObject(co, "path", path);
-        cJSON_AddStringToObject(co, "token", srv_channel_token(s, (uint32_t)i));   // the page is the place it is set
+        const char *t = srv_channel_token(s, (uint32_t)i);
+        cJSON_AddBoolToObject(co, "locked", t && t[0]);                          // the token itself only from /api/secrets
         cJSON_AddItemToArray(chans, co);
     }
     core_unlock();
+    cJSON_AddNumberToObject(root, "secretsGen", secrets_gen());     // changes when /api/secrets would; outside the core's lock
     cJSON_AddNumberToObject(root, "uptime", (double)(esp_timer_get_time() / 1000000));
     cJSON_AddNumberToObject(root, "free", heap_caps_get_free_size(MALLOC_CAP_8BIT));
     char clock[40];
@@ -340,7 +503,7 @@ static esp_err_t get_status(httpd_req_t *req)
     cJSON_AddBoolToObject(to, "refused", ts.refused);
     cJSON_AddStringToObject(to, "name", ts.name);
     cJSON_AddStringToObject(to, "address", ts.address);
-    if (ts.needs_login) cJSON_AddStringToObject(to, "login", ts.login);
+    cJSON_AddBoolToObject(to, "needsLogin", ts.needs_login);   // the link itself only from /api/secrets: it would join the server to any tailnet
 #endif
     cJSON *us = cJSON_AddArrayToObject(root, "users");
     for (int i = 0; i < n; i++) {
@@ -354,6 +517,7 @@ static esp_err_t get_status(httpd_req_t *req)
         cJSON_AddStringToObject(o, "channel", u[i].channel);
         cJSON_AddBoolToObject(o, "udp", u[i].udp);
         cJSON_AddBoolToObject(o, "talking", u[i].talking);
+        if (u[i].admin) cJSON_AddBoolToObject(o, "admin", true);
         cJSON_AddBoolToObject(o, "mute", u[i].self_mute);
         cJSON_AddBoolToObject(o, "deaf", u[i].self_deaf);
         cJSON_AddNumberToObject(o, "idleMs", u[i].idle_ms);
@@ -433,6 +597,7 @@ static esp_err_t get_log(httpd_req_t *req)
 // confirmed first - a restart to apply settings must not undo the update.
 static esp_err_t post_restart(httpd_req_t *req)
 {
+    if (!may_change(req)) return refuse(req);
     ESP_LOGW(TAG, "restart requested from the page");
     esp_ota_img_states_t st;
     if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY) {
@@ -471,6 +636,7 @@ static char *token_slot(server_config_t *c, uint32_t id) { return c->sub_token[i
 
 static esp_err_t post_channel(httpd_req_t *req)
 {
+    if (!may_change(req)) return refuse(req);
     char body[200];
     if (read_body(req, body, sizeof body) != ESP_OK) return reply_text(req, "400 Bad Request", "Expected a channel change.");
     cJSON *in = cJSON_Parse(body);
@@ -531,6 +697,7 @@ static esp_err_t post_channel(httpd_req_t *req)
     if (op == LOCK) {
         snprintf(token_slot(&running, id), SRV_TOKEN_MAX, "%s", token);
         snprintf(token_slot(&saved, id), SRV_TOKEN_MAX, "%s", token);
+        secrets_changed++;
     } else {
         snprintf(channel_slot(&running, id), SRV_NAME_MAX, "%s", op == REMOVE ? "" : name);
         snprintf(channel_slot(&saved, id), SRV_NAME_MAX, "%s", op == REMOVE ? "" : name);
@@ -550,6 +717,7 @@ static esp_err_t post_channel(httpd_req_t *req)
 // (speaker_save) for the next boot.
 static esp_err_t post_speaker(httpd_req_t *req)
 {
+    if (!may_change(req)) return refuse(req);
     char body[256];
     if (read_body(req, body, sizeof body) != ESP_OK) return reply_text(req, "400 Bad Request", "Expected channels, a volume or broadcast.");
     if (!speaker_ready()) return reply_text(req, "503 Service Unavailable", "The speaker is not working.");
@@ -612,6 +780,7 @@ static esp_err_t post_speaker(httpd_req_t *req)
 // restart; stations that pinned the old one must pin the new one.
 static esp_err_t post_certificate(httpd_req_t *req)
 {
+    if (!may_change(req)) return refuse(req);
     char next[65];
     if (tls_identity_reissue(ident, next) != ESP_OK)
         return reply_text(req, "500 Internal Server Error", "The new certificate could not be made or stored.");
@@ -741,7 +910,7 @@ esp_err_t web_start(const tls_identity_t *id, const server_config_t *run, uint16
     cfg.max_open_sockets = 3;
     cfg.lru_purge_enable = true;
     cfg.stack_size = 8192;              // esp_ota_end verifies an RSA signature on this stack
-    cfg.max_uri_handlers = 16;
+    cfg.max_uri_handlers = 20;          // 17 in use on the XIAO, 18 on the P4-ETH
     httpd_handle_t h;
     esp_err_t err = httpd_start(&h, &cfg);
     if (err != ESP_OK) { ESP_LOGE(TAG, "httpd_start: %s", esp_err_to_name(err)); return err; }
@@ -758,6 +927,8 @@ esp_err_t web_start(const tls_identity_t *id, const server_config_t *run, uint16
         { .uri = "/api/restart", .method = HTTP_POST, .handler = post_restart },
         { .uri = "/api/certificate", .method = HTTP_POST, .handler = post_certificate },
         { .uri = "/api/channel", .method = HTTP_POST, .handler = post_channel },
+        { .uri = "/api/unlock",  .method = HTTP_POST, .handler = post_unlock },
+        { .uri = "/api/secrets", .method = HTTP_POST, .handler = post_secrets },
         { .uri = "/ota",         .method = HTTP_POST, .handler = post_image },
         { .uri = "/ota",         .method = HTTP_GET,  .handler = get_redirect_root },
     };
@@ -769,6 +940,10 @@ esp_err_t web_start(const tls_identity_t *id, const server_config_t *run, uint16
 #if BOARD_SPEAKER
     static const httpd_uri_t speaker_uri = { .uri = "/api/speaker", .method = HTTP_POST, .handler = post_speaker };
     httpd_register_uri_handler(h, &speaker_uri);
+#endif
+#if BOARD_TAILSCALE
+    static const httpd_uri_t forget_uri = { .uri = "/api/tailscale/forget", .method = HTTP_POST, .handler = post_tailscale_forget };
+    httpd_register_uri_handler(h, &forget_uri);
 #endif
     ESP_LOGI(TAG, "page on port %d", cfg.server_port);
     return ESP_OK;

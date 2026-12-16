@@ -130,6 +130,8 @@ static void on_event(void *user, const mumble_event_t *ev)
 static mumble_transport_t trs[PEERS];
 static mumble_udp_t udps[PEERS];
 
+static const char *next_password;          // the next client() presents it as the server password
+
 static peer_t *client(int i, const char *name, bool with_udp)
 {
     peer_t *p = &peers[i];
@@ -140,7 +142,7 @@ static peer_t *client(int i, const char *name, bool with_udp)
     p->udp = (srv_addr_t){ .ip = p->tcp.ip, .port = 50000 };
     trs[i] = (mumble_transport_t){ .ctx = p, .connect = t_connect, .read = t_read, .write = t_write, .close = t_close };
     udps[i] = (mumble_udp_t){ .ctx = p, .open = u_open, .send = u_send, .recv = u_recv, .close = u_close };
-    mumble_config_t cfg = { .host = "server", .username = name, .now_ms = now_c, .on_event = on_event, .user = p };
+    mumble_config_t cfg = { .host = "server", .username = name, .password = next_password, .now_ms = now_c, .on_event = on_event, .user = p };
     CHECK(mumble_client_create(&p->c, &cfg, &trs[i], with_udp ? &udps[i] : NULL) == MUMBLE_OK);
     CHECK(mumble_client_connect(p->c) == MUMBLE_OK);
     return p;
@@ -229,6 +231,22 @@ static size_t enc_auth(uint8_t *b, const char *name)
     pb_w_string(&w, 1, name);
     pb_w_bool(&w, 5, true);
     return w.len;
+}
+
+static int admin_of(const char *name)       // 1 admin, 0 not, -1 not connected
+{
+    srv_user_info_t ui[8];
+    int n = srv_users(srv, ui, 8);
+    for (int i = 0; i < n; i++) if (!strcmp(ui[i].name, name)) return ui[i].admin;
+    return -1;
+}
+
+static void drop(peer_t *p)                 // the client goes away
+{
+    if (p->c) mumble_client_destroy(p->c);
+    p->c = NULL;
+    if (p->open) { p->open = false; srv_conn_closed(srv, p->conn); }
+    pump(2, 1);
 }
 
 static uint32_t serversync_session(const uint8_t *p, int n)
@@ -496,6 +514,40 @@ int main(void)
         e->open = false;
         srv_conn_closed(srv, e->conn);
         pump(2, 1);
+        CHECK(srv_user_count(srv) == 4);
+    }
+
+    // ---- the admin password: whoever presents it is admin, whatever the name ----
+    {
+        CHECK(admin_of("Demo 1") == 0);                                 // none set: nobody
+        next_password = "signal box";
+        peer_t *x = client(4, "Anyone", false);                         // a password but none set: not admin
+        pump(4, 1);
+        CHECK(admin_of("Anyone") == 0);
+        drop(x);
+        srv_set_admin_password(srv, "signal box");
+        x = client(4, "Anyone", false);
+        pump(4, 1);
+        CHECK(mumble_client_state(x->c) == MUMBLE_READY && admin_of("Anyone") == 1);
+        CHECK(admin_of("Demo 1") == 0);                                 // no password: joined, not admin
+        srv_set_admin_password(srv, "signal box");                      // unchanged: keeps it
+        CHECK(admin_of("Anyone") == 1);
+        srv_set_admin_password(srv, "points");                          // changed: everyone loses it
+        CHECK(admin_of("Anyone") == 0);
+        drop(x);
+        next_password = "Points";                                       // wrong (case counts): joins, not admin
+        x = client(4, "Other", false);
+        pump(4, 1);
+        CHECK(mumble_client_state(x->c) == MUMBLE_READY && admin_of("Other") == 0);
+        drop(x);
+        next_password = "points";
+        x = client(4, "Other", false);
+        pump(4, 1);
+        CHECK(admin_of("Other") == 1);
+        srv_set_admin_password(srv, "");                                // removed
+        CHECK(admin_of("Other") == 0);
+        drop(x);
+        next_password = NULL;
         CHECK(srv_user_count(srv) == 4);
     }
 

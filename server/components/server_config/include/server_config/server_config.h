@@ -58,6 +58,7 @@ typedef struct {
     uint8_t  led;                    // 0 off, 1 on
     char     ts_key[128];            // Tailscale auth key; empty: sign in from the page
     char     ts_name[64];            // the device's name on the tailnet
+    char     admin_password[SRV_PASSWORD_MAX];   // the page's changes need it; Mumble clients presenting it are admin; empty: none
 } server_config_t;
 
 void server_config_defaults(server_config_t *c, uint16_t max_users_limit);
@@ -79,6 +80,8 @@ int         server_config_int(const server_config_t *c, const scf_field_t *f);
 // max_users_limit bounds max_users (the device's connection limit).
 const char *server_config_set_str(server_config_t *c, const scf_field_t *f, const char *v);
 const char *server_config_set_int(server_config_t *c, const scf_field_t *f, long v, uint16_t max_users_limit);
+// An empty string keeps a password (the page never sees it); this removes one.
+const char *server_config_clear(server_config_t *c, const scf_field_t *f);
 
 // Across fields: channel names present, unique and free of '/'. NULL if fine.
 const char *server_config_check(const server_config_t *c);

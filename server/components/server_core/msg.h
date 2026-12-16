@@ -53,6 +53,7 @@ size_t msg_permissionquery(uint8_t *b, size_t cap, uint32_t channel, uint32_t pe
 // ---- decoders: false on malformed input ----
 typedef struct {
     char username[SRV_NAME_MAX]; bool name_too_long; bool opus;
+    char password[SRV_PASSWORD_MAX]; bool password_too_long;
     uint32_t token_hash[SRV_USER_TOKENS]; int n_tokens;   // the access tokens, as msg_token_hash; more are dropped
 } msg_auth_t;
 // An access token as the core keeps it: 32-bit FNV-1a, so a user's tokens cost 64

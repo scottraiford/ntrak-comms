@@ -213,8 +213,9 @@ logins and the pings), twice the admission reserve.
 
 - **Configuration in one table** (`server/components/server_config`, platform-free,
   `test_config`): key, label, group, kind, limits, help and NVS location for every setting -
-  WiFi (network with a scan, password, antenna), Server (welcome text, maximum users, maximum
-  bitrate, Lobby hears all channels), Channels (server name, Lobby, channels 1-8), System (time
+  WiFi (network with a scan, password, antenna), Server (welcome text, admin password - see
+  "The admin password" - maximum users, maximum bitrate, Lobby hears all channels), Channels
+  (server name, Lobby, channels 1-8 and their access tokens), System (time
   server, time zone, syslog host and port, accept syslog from stations, status light),
   Tailscale (auth key, device name). A board shows only the rows for parts it has (see "The
   boards"). Channel names are checked: present, unique under Lobby,
@@ -227,7 +228,10 @@ logins and the pings), twice the admission reserve.
   air" - every channel with who is in it, UDP or TCP, talking, and each user's address on
   hovering over the name - refreshed every 2 s; the
   certificate fingerprint with a Copy button; the settings, rendered from `/api/schema`;
-  firmware upload; restart. The WiFi password is never sent to the page; an empty field keeps it.
+  firmware upload; restart. Passwords (WiFi, the Tailscale key, the admin password) are never
+  sent to the page: an empty field keeps one, the page knows only whether each is set, and a set
+  one has a "Remove it" box (sent as `null`). The access tokens are password rows in the table
+  too, so `/api/config` never carries them either.
 - **OTA with rollback.** `POST /ota` (the page's Upload, or `make server-ota HOST=`)
   writes the inactive slot, while upload is open (see "Opening firmware upload"); `esp_ota_end` checks the
   image's header, chip and SHA-256. A new image is confirmed after a minute with the network (WiFi
@@ -250,7 +254,7 @@ logins and the pings), twice the admission reserve.
 - **Syslog.** RFC 5424 over UDP in the stations' format (`srv_syslog.c`, `test_syslog`),
   facility local0, `key="value"` messages, MSGIDs `boot`, `join`, `leave`, `move`, `talk`
   (`event="start"`/`"stop"`), `config` (every changed key; passwords and keys as `***`), `ota`,
-  `rollback`, `restart`, `time`, `certificate`, `setup`, `wifi`, `channel` (added, renamed, removed, locked, opened) and `pa`, plus every console line
+  `rollback`, `restart`, `time`, `certificate`, `setup`, `wifi`, `channel` (added, renamed, removed, locked, opened), `pa` and `web` (the admin password: unlocked, refused), plus every console line
   under its tag (see "The log"). Lines are formatted where the event happens - often inside the
   core's lock - and queued; a priority-1 task resolves the host (every ten minutes) and sends,
   so DNS never holds up voice. With no host configured nothing is formatted.
@@ -419,13 +423,29 @@ desktop, iOS and Android Mumble over the tailnet. The tailnet's access rules app
 reaches the server. A listener over the tailnet costs the server about twice one on the LAN
 (see "Voice capacity").
 
-Two settings, in their own group on the page: **Auth key** (write-only, like the WiFi password:
-never sent back, an empty field keeps it) and **Device name** (default `ntrak-server`). With a
-key the server joins by itself; turn off key expiry for the device in the admin console, or it
-drops off the tailnet when the key expires. With no key, Tailscale hands out a login link: the
-page's Tailscale card shows it until someone signs the server in. The card then shows the
-tailnet address; it also says when Tailscale refused the key. The status line in the log and
+The page's Tailscale card holds both the state and the two settings. At its top it says what
+Tailscale is doing: the tailnet name and address once joined, the login link while it waits for
+one (only once the page is unlocked, when an admin password is set: the link would join the
+server to whoever's tailnet follows it), or that Tailscale refused the key. Below are **Auth key** (write-only, like the WiFi
+password: never sent back, an empty field keeps it, "Remove it" clears it) and **Device name**
+(default `ntrak-server`), saved with the rest of the settings. With a key the server joins by
+itself; turn off key expiry for the device in the admin console, or it drops off the tailnet when
+the key expires. With no key, Tailscale hands out a login link, shown until someone signs the
+server in. The status line in the log and
 syslog (`tailscale`, `ethernet` MSGIDs) carry the same.
+
+**Join another tailnet**, a button on the card (confirmed first), moves the server to a different
+tailnet, or signs it in again from scratch. It removes the auth key (which would rejoin the same
+tailnet) and has the client start over as a new device: MicroLink stops, its keys are erased
+(`microlink_factory_reset`, NVS namespaces `microlink`, `ml_config` and `ml_peers`) and it
+starts again, so Tailscale hands out a fresh sign-in link, shown on the card once the page is
+unlocked. `POST /api/tailscale/forget`, behind the admin password; the work happens on the main
+loop's next Tailscale tick, since stopping MicroLink may wait up to 30 s for its tasks, and the
+card says "leaving the tailnet" meanwhile. Mumble clients on the tailnet drop until it is signed
+in again; the LAN is not affected and nothing restarts. MicroLink has no logout, so the old
+tailnet keeps an offline entry for the server until it is removed in its admin console. Logged
+as `tailscale event="forget"` and `event="leaving"`. The sign-in link itself is never logged:
+whoever follows it joins the server to their tailnet, and the log needs no password.
 
 Not done: making the server an exit node or subnet router for the tailnet (MicroLink supports
 both); only the server itself is reachable over Tailscale.
@@ -488,10 +508,13 @@ Mumble shows and a station reports as its button being refused; PermissionQuery 
 out the rest. The web handler saves a token into both configurations, like a rename (NVS
 `chans`, keys `t1`..`t8`; `ch1_token`..`ch8_token` in `server.csv`), and a deleted or new
 channel starts open. The log records `channel event="locked" path=...` and `event="opened"
-path=...`, never the token.
+path=...`, never the token. `/api/status` says only whether a channel is locked; the tokens
+themselves come from `POST /api/secrets`, behind the admin password (see "The admin password"),
+so a locked page neither shows nor holds them.
 
 This keeps people out of channels they were not given, not people determined to get in: tokens
-cross the network only inside TLS, but this page shows them and has no password. There are still
+cross the network only inside TLS to Mumble clients, but to the page over plain HTTP on the LAN
+once it is unlocked. There are still
 no user identities (no certificates), so anyone can connect under any name.
 
 ## The PA system
@@ -537,6 +560,49 @@ the reason, and then no card), then `pa event="restored"` with what was saved, a
 
 Not yet heard on the bench: the pins and the codec's settings come from the schematic and
 Espressif's ES8311 driver (`esp_codec_dev`), and the level through a real speaker is unknown.
+
+## The admin password
+
+Anyone who reaches the page - on the LAN, the setup network or the tailnet - can change the
+server until an **admin password** is set (Server card, *Admin password*; `server.csv` column
+`admin_password`, NVS `server`/`admin_pw`). It applies as soon as it is saved, without a restart,
+and does two things.
+
+**The page.** With a password set, every change needs it: saving settings, the WiFi scan, adding,
+renaming, removing or locking a channel, the PA system, a new certificate, a restart. Looking
+needs nothing - the status, who is on, the log and the settings stay visible - but the secrets
+are not shown: the channels' access tokens and Tailscale's sign-in link are in no GET
+(`/api/status` carries only whether a channel is locked and whether Tailscale wants a sign-in;
+`/api/config` never carries passwords or tokens). They come from `POST /api/secrets`, behind the
+password, and the page asks again only when `secretsGen` in the status changes.
+
+The header shows a password box. Unlock checks it (`POST /api/unlock`) and the page keeps it for
+that browser tab only (`sessionStorage`), sending it with every change as HTTP Basic
+authorization (any user name); until then the controls that change something are greyed, the
+settings form is disabled and the token fields are gone. Lock forgets it, and the tokens with it.
+The server is what refuses: every POST without the right password is answered 401, a wrong one a
+second late (one guess a second at most) and logged with where it came from (`web
+event="refused" reason="wrong password" from="..."`); an unlock is logged as `web
+event="unlocked"`. The settings log shows a password change as `***` and a removal as empty.
+
+**Mumble.** A client that connects with the admin password as its server password (desktop
+Mumble's *Password* in the server's entry), under any user name, is marked **admin**; a wrong or
+missing password still joins, unmarked. The mark grants nothing yet: the "On the air" card tags
+the user *admin*, `/api/status` reports `admin`, and the core's join line says so. A new or
+removed password takes the mark from everyone at once (`srv_set_admin_password`); they get it
+again by reconnecting with the new one. The core compares the password in constant time and
+keeps only the mark. `test_server` covers it.
+
+**While firmware upload is open, the page needs no password** - the ten minutes after a power-on
+or RESET (see "Opening firmware upload"), the same proof that someone is at the server. That is
+how a forgotten password is replaced: reset the server and change or remove it within ten
+minutes. The header says so while it lasts. It is also why `make server-ota` needs no password:
+upload only ever happens inside that window. (Mumble's admin mark still needs the password.)
+
+The password crosses the LAN in the clear to the page (plain HTTP, Base64 in a header) but inside
+TLS to Mumble clients; over the tailnet both are encrypted by WireGuard. It is kept in NVS as
+written, like the WiFi password. It keeps casual and accidental changes out, not someone who can
+watch the LAN.
 
 ## Opening firmware upload
 
@@ -600,5 +666,5 @@ make server-p4-ota HOST=<ip>     # hardware access: a LAN or tailnet address, wi
 ```
 
 Its address is in the router's client list as `ntrak-server`. Open its page and sign it in to
-Tailscale from the link on the Tailscale card, or put an auth key in `server.csv` (`ts_key`)
+Tailscale from the link at the top of the Tailscale card, or put an auth key in `server.csv` (`ts_key`)
 before `server-p4-flash-config`.

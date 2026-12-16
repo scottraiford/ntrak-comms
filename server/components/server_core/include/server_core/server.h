@@ -36,6 +36,7 @@
 #define SRV_TIMEOUT_MS    30000       // nothing from a client in this long: dropped
 #define SRV_VERSION   0x00010400u     // 1.4.0: keeps 1.5 clients on legacy voice framing
 #define SRV_TOKEN_MAX        32       // an access token, with its NUL
+#define SRV_PASSWORD_MAX     64       // the admin password, with its NUL
 #define SRV_USER_TOKENS      16       // the access tokens kept per user, as many as a station keeps; more are ignored
 
 typedef struct {
@@ -57,6 +58,7 @@ typedef struct {
     const char    *name;
     const char    *channel;           // its path, "Lobby/Red"
     const char    *reason;            // LEAVE only
+    bool           admin;             // the user presented the admin password
 } srv_event_t;
 
 typedef struct {
@@ -87,6 +89,7 @@ typedef struct {
     uint16_t max_users;               // authenticated users; at least 1
     uint32_t max_bandwidth;           // bits/s per client, announced in ServerSync
     char     welcome[SRV_WELCOME_MAX];
+    char     admin_password[SRV_PASSWORD_MAX];   // a client presenting it is admin (srv_set_admin_password); empty: none
     const char *os, *os_version;      // announced in Version
     int      log_level;               // highest level passed to ops.log
     uint16_t port;                    // the Mumble port, for discovery replies
@@ -113,7 +116,7 @@ typedef struct {
     uint32_t session;
     char     name[SRV_NAME_MAX];
     char     channel[2 * SRV_NAME_MAX];
-    bool     udp, talking, self_mute, self_deaf;
+    bool     udp, talking, self_mute, self_deaf, admin;
     uint32_t idle_ms;
     uint32_t udp_good, udp_late, udp_lost;
     srv_addr_t addr;                  // where its control connection comes from
@@ -158,4 +161,11 @@ uint32_t srv_monitor(const srv_t *s);
 // an announcement - access tokens included, since it is pushed out, not
 // entered. Off at start; the monitor's channels and this together are the PA.
 void srv_set_broadcast(srv_t *s, bool on);
+
+// The admin password: a client whose Authenticate carries it (Mumble's server
+// password field), whatever its user name, is marked admin. The mark grants
+// nothing yet; srv_users and the join event report it. A wrong or missing
+// password still joins, without the mark. Changing the password takes the mark
+// from everyone: they get it again by reconnecting with the new one.
+void srv_set_admin_password(srv_t *s, const char *password);
 bool srv_broadcast(const srv_t *s);

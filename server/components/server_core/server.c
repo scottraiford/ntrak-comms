@@ -27,6 +27,7 @@ typedef struct {
 
 typedef struct {
     bool       used, authed, closing, udp_ok, has_udp, talking, self_mute, self_deaf;
+    bool       admin;                 // presented the admin password when it joined
     int        conn;
     uint32_t   session;
     uint32_t   channel;
@@ -85,7 +86,7 @@ static void emit(srv_t *s, srv_evt_kind_t kind, const user_t *u, const char *rea
     if (!s->ops.event) return;
     char path[2 * SRV_NAME_MAX];
     if (!srv_channel_path(s, u->channel, path, sizeof path)) path[0] = 0;
-    srv_event_t ev = { .kind = kind, .session = u->session, .name = u->name, .channel = path, .reason = reason };
+    srv_event_t ev = { .kind = kind, .session = u->session, .name = u->name, .channel = path, .reason = reason, .admin = u->admin };
     s->ops.event(s->ops.ctx, &ev);
 }
 
@@ -277,6 +278,15 @@ static bool name_ok(const char *name)
     return true;
 }
 
+// In time that does not depend on where the two differ.
+static bool same_secret(const char *a, const char *b)
+{
+    size_t na = strlen(a), nb = strlen(b);
+    unsigned d = na != nb;
+    for (size_t i = 0; i < nb; i++) d |= (unsigned char)a[i < na ? i : na] ^ (unsigned char)b[i];
+    return d == 0;
+}
+
 static void on_authenticate(srv_t *s, user_t *u, const uint8_t *p, size_t n)
 {
     msg_auth_t a;
@@ -288,6 +298,8 @@ static void on_authenticate(srv_t *s, user_t *u, const uint8_t *p, size_t n)
         return;
     }
     snprintf(u->name, sizeof u->name, "%s", a.username);
+    u->admin = s->cfg.admin_password[0] && !a.password_too_long && same_secret(a.password, s->cfg.admin_password);
+    memset(a.password, 0, sizeof a.password);
     if (a.name_too_long || !name_ok(a.username)) { reject(s, u, REJECT_INVALID_USERNAME, "Invalid user name"); return; }
 
     // The same name again is the same station reconnecting before its old
@@ -337,7 +349,7 @@ static void on_authenticate(srv_t *s, user_t *u, const uint8_t *p, size_t n)
     m = msg_serverconfig(PAYLOAD(s), ROOM, s->cfg.max_bandwidth, SRV_TEXT_MAX, s->cfg.max_users);
     send_built(s, u, MT_SERVERCONFIG, m);
 
-    LOGI(s, "'%s' joined as session %u (%d users)", u->name, (unsigned)u->session, authed_count(s));
+    LOGI(s, "'%s' joined as session %u (%d users)%s", u->name, (unsigned)u->session, authed_count(s), u->admin ? ", admin" : "");
     emit(s, SRV_EVT_JOIN, u, NULL);
 }
 
@@ -713,6 +725,15 @@ void srv_set_monitor(srv_t *s, uint32_t channels)
 }
 uint32_t srv_monitor(const srv_t *s) { return s->monitor; }
 void srv_set_broadcast(srv_t *s, bool on) { s->broadcast = on; }
+
+void srv_set_admin_password(srv_t *s, const char *password)
+{
+    if (!strcmp(s->cfg.admin_password, password)) return;
+    snprintf(s->cfg.admin_password, sizeof s->cfg.admin_password, "%s", password);
+    int n = 0;
+    for (int i = 0; i < s->n_slots; i++) if (live(s->u[i]) && s->u[i]->admin) { s->u[i]->admin = false; n++; }
+    LOGI(s, "admin password %s; %d users no longer admin", password[0] ? "changed" : "removed", n);
+}
 bool srv_broadcast(const srv_t *s) { return s->broadcast; }
 
 bool srv_channel_path(const srv_t *s, uint32_t id, char *buf, size_t cap)
@@ -742,6 +763,7 @@ int srv_users(const srv_t *s, srv_user_info_t *out, int cap)
         o->talking = u->talking;
         o->self_mute = u->self_mute;
         o->self_deaf = u->self_deaf;
+        o->admin = u->admin;
         o->idle_ms = t - u->last_rx;
         o->udp_good = u->crypt.good; o->udp_late = u->crypt.late; o->udp_lost = u->crypt.lost;
     }

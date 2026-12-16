@@ -46,6 +46,7 @@ button.o{background:var(--orange)}button.r{background:var(--red)}button:disabled
 .bc{display:flex;gap:8px;align-items:center;margin-top:14px;font-weight:700}.bc input{width:auto;margin:0;accent-color:var(--green)}
 .picks input{width:auto;margin:0}.picks .path{margin-left:auto}.picks input,.vol input{accent-color:var(--green)}
 .vol{align-items:center;max-width:460px}.vol label{margin:0}.vol input{flex:1;padding:0}#volv{min-width:3em;text-align:right}
+.adm{color:#fff;background:var(--orange);border-radius:10px;padding:0 7px;font-size:12px;margin-right:auto}
 .talk{color:#fff;background:var(--red);border-radius:10px;padding:0 8px;font-size:13px}
 .path{color:#999;font-size:13px}
 code{font-size:13px;word-break:break-all;background:#f4f4f4;padding:2px 5px;border-radius:4px}
@@ -56,38 +57,39 @@ code{font-size:13px;word-break:break-all;background:#f4f4f4;padding:2px 5px;bord
 .log td.t{color:#888;white-space:nowrap}.log td.h{color:var(--green);white-space:nowrap}
 .log td.m{font-weight:700;white-space:nowrap}.log tr.w td.m{color:var(--red)}
 .log .none{padding:8px;color:#999}
+.lockbar{margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.lockbar form{display:flex;gap:8px;align-items:center;margin:0}.lockbar input{width:190px}
+.lockbar svg{width:18px;height:18px;color:var(--orange);flex:none}
+#lockMsg{color:var(--red);font-weight:700}
+fieldset{border:0;margin:0;padding:0;min-width:0}
+.rm{display:flex;gap:6px;align-items:center;margin-top:4px;font-weight:400;font-size:14px}.rm input{width:auto;margin:0}
+/* Locked: what changes the server is greyed and ignores the mouse; the server refuses it anyway. */
+body.locked :is(.chan .nm,.chan .del,.chan .tok input,#addChan,#spkCard input,#newCert,#img,#up,#restart,#restart2){pointer-events:none;opacity:.45}
 </style>
 </head>
 <body>
-<header><img src="logo.jpg" alt=""><div><h1>Server</h1><div id="who">Loading…</div></div></header>
+<header><img src="logo.jpg" alt=""><div><h1>Server</h1><div id="who">Loading…</div></div><div class="lockbar" id="lock" hidden></div></header>
 <main>
 <div class="status" id="status"></div>
 <div class="card warn" id="restartCard" hidden><b>Saved changes are waiting for a restart.</b>
   <button type="button" class="r" id="restart2">Restart now</button></div>
-<div class="card" id="tsCard" hidden><h2>Tailscale</h2><p id="ts"></p></div>
 <div class="card"><h2>On the air</h2><div class="chans" id="chans"></div>
 <div class="bar" style="margin-top:14px"><button type="button" class="o" id="addChan">Add channel</button>
-<small style="display:inline">Click a channel's name to rename it. Changes reach everyone at once and are kept.</small>
+<small style="display:inline">Click a name to rename a channel.</small>
 <span id="chanMsg"></span></div></div>
 <div class="card" id="spkCard" hidden><h2>PA system</h2>
-<p>The speaker connected to the server plays what someone in each ticked channel would hear.
-These choices are kept when the server restarts.</p>
+<p>The server's speaker plays the ticked channels.</p>
 <ul class="picks" id="spkChans"></ul>
 <div class="row vol"><label for="vol">Volume</label><input type="range" id="vol" min="0" max="100" step="5"><span id="volv"></span></div>
 <label class="bc"><input type="checkbox" id="bcast">Broadcast to every channel</label>
-<small>What is said in a ticked channel is also heard in every other channel, by stations and desktop clients alike,
-locked channels included. Voice a ticked channel only hears from another (Lobby hearing the channels under it) is not
-broadcast.</small></div>
+<small>Everyone hears what is said in a ticked channel, whatever channel they are in.</small></div>
 <div class="card"><h2>Log</h2>
 <div class="row"><div><input id="logq" placeholder="Filter: a station, an event, a channel..." autocomplete="off"></div></div>
 <div class="log" id="log"><div class="none">Nothing logged yet.</div></div>
-<small>The server's own events and messages and, with "Accept syslog from stations" on, what the stations
-log - the most recent lines, newest first. A station sends its log here when its "Syslog to" setting is "The server".</small></div>
+<small>Newest first. Stations' lines appear when "Accept syslog from stations" is on and a station's "Syslog to" is "The server".</small></div>
 <div class="card"><h2>Certificate</h2>
-<p>A station that has pinned this certificate connects only to this server, wherever the network puts it.
-A station pins it when this server is picked from its list of servers found (Audio configuration, Server),
-or when this fingerprint is entered as its Certificate. The certificate was made on this server the first
-time it started and stays until its flash is erased.</p>
+<p>A station that pins this certificate connects only to this server. It pins it when this server is picked
+from its list of servers found, or when this fingerprint is entered as its Certificate.</p>
 <p><code id="fp"></code> <button type="button" class="o" id="copy">Copy</button></p>
 <p id="certNote"></p>
 <p><button type="button" class="o" id="newCert">Make a new certificate</button> <span id="certMsg"></span></p></div>
@@ -96,8 +98,7 @@ time it started and stays until its flash is erased.</p>
 <div class="row"><div><input type="file" id="img" accept=".bin"></div><button type="button" class="o" id="up">Upload</button></div>
 <div id="fwmsg"></div></div>
 <div class="card"><h2>Restart</h2>
-<p>Settings are saved the moment you press Save and take effect when the server restarts. A restart
-drops everyone; stations reconnect by themselves within a few seconds.</p>
+<p>Everyone is dropped for a few seconds; stations reconnect by themselves.</p>
 <button type="button" class="r" id="restart">Restart the server</button> <span id="rmsg"></span></div>
 </main>
 <script>
@@ -109,8 +110,73 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':
 const ssidOptions = () => T.scan.map(e => `<option value="${esc(e.ssid)}">${e.secure ? '\u{1F512} ' : ''}${e.rssi} dBm</option>`).join('');
 const dur = s => s < 120 ? s + ' s' : s < 7200 ? (s / 60 | 0) + ' min' : s < 172800 ? (s / 3600 | 0) + ' h' : (s / 86400 | 0) + ' days';
 
+// The admin password (T.password): every change needs it, except while upload is
+// open. Kept for this tab only, and sent as HTTP Basic authorization (any user name).
+// The secrets - channels' access tokens, Tailscale's sign-in link - come only from
+// /api/secrets, behind it: a locked page neither has nor shows them.
+let pw = sessionStorage.getItem('pw') || '', lockMode = '';
+const basic = p => ({ Authorization: 'Basic ' + btoa(unescape(encodeURIComponent(':' + p))) });
+function setPw(p) {
+  pw = p;
+  if (p) sessionStorage.setItem('pw', p); else sessionStorage.removeItem('pw');
+  lockBar();
+  secKey = '';
+  if (chanList) live();                                  // fetch or forget the secrets now
+}
+let SEC = { tokens: {}, login: '' }, secKey = '';
+async function secrets(L) {
+  const key = locked() ? 'locked' : pw + '|' + L.secretsGen + '|' + L.channels.map(c => c.id + (c.locked ? 'L' : '')).join(',');
+  if (key === secKey) return;
+  secKey = key;
+  if (locked()) { SEC = { tokens: {}, login: '' }; return; }
+  try {
+    const r = await post('/api/secrets');
+    if (!r.ok) { secKey = ''; return; }
+    const j = await r.json();
+    SEC = { tokens: j.tokens || {}, login: j.tailscaleLogin || '' };
+  } catch (e) { secKey = ''; }
+}
+async function post(url, opts = {}) {
+  const r = await fetch(url, { ...opts, method: 'POST', headers: { ...(opts.headers || {}), ...(pw ? basic(pw) : {}) } });
+  if (r.status === 401) { setPw(''); lockBar('That needs the admin password.'); }
+  return r;
+}
+const locked = () => !!(T && T.password && !(T.otaOpen > 0) && !pw);
+function lockBar(err) {
+  document.body.classList.toggle('locked', locked());
+  const fs = $('#f fieldset');
+  if (fs) fs.disabled = locked();
+  const b = $('#lock');
+  const mode = !T || !T.password ? 'none' : T.otaOpen > 0 ? 'open' : pw ? 'unlocked' : 'locked';
+  b.hidden = mode === 'none';
+  if (mode === 'open') {
+    b.innerHTML = `${LOCK}<span>No password needed while upload is open (${Math.ceil(T.otaOpen / 60)} min more)</span>`;
+  } else if (mode !== lockMode || err !== undefined) {   // rebuilt only when it changes, not while being typed in
+    if (mode === 'unlocked') {
+      b.innerHTML = `${LOCK}<span>Unlocked</span><button type="button" class="o" id="relock">Lock</button>`;
+      $('#relock').onclick = () => setPw('');
+    } else if (mode === 'locked') {
+      b.innerHTML = `<form id="unlock">${LOCK}<input type="password" id="pw" placeholder="Admin password" ` +
+          `autocomplete="current-password" aria-label="Admin password"><button>Unlock</button></form><span id="lockMsg"></span>`;
+      $('#lockMsg').textContent = err || 'Changes need the admin password.';
+      $('#unlock').onsubmit = async e => {
+        e.preventDefault();
+        const p = $('#pw').value;
+        if (!p) return;
+        $('#lockMsg').textContent = 'Checking…';
+        try {
+          const r = await fetch('/api/unlock', { method: 'POST', headers: basic(p) });
+          if (r.ok) setPw(p); else { lockMode = ''; lockBar('Wrong password.'); }
+        } catch (e) { $('#lockMsg').textContent = 'Failed: ' + e; }
+      };
+    }
+  }
+  lockMode = mode;
+}
+
 async function load() {
   [S, C, T] = await Promise.all(['/api/schema', '/api/config', '/api/state'].map(u => fetch(u).then(r => r.json())));
+  if (pw && (!T.password || !(await fetch('/api/unlock', { method: 'POST', headers: basic(pw) })).ok)) pw = '', sessionStorage.removeItem('pw');
   render();
   live();
   logPoll();
@@ -123,15 +189,11 @@ async function load() {
 // page), and on a server with a button (otaButton) after a 3-second hold.
 function fwCard() {
   const open = T.otaOpen > 0;
-  const how = `The server restarts into it (everyone reconnects for a moment) and goes back to this version if the new one cannot ` +
-      `reach the network within five minutes. Voice may stutter while it is written.`;
-  const opener = `unplug the server and plug it back in or press its reset button` +
-      (T.otaButton ? `, or hold the button on the server for 3 seconds (its light flashes),` : ``) +
-      ` then upload within ten minutes.` +
-      (T.otaButton ? ` (A short press blinks the last number of the server's address; a 10-second hold opens its setup network.)` : ``);
   $('#fw').textContent = `Running firmware ${T.version} (built ${T.built}). ` + (open
-    ? `Upload is open for another ${Math.ceil(T.otaOpen / 60)} min: choose the new firmware file and press Upload. ${how}`
-    : `To install new firmware, someone at the server has to open upload: ${opener} Restarting it from this page does not open upload.`);
+    ? `Upload is open for ${Math.ceil(T.otaOpen / 60)} more min. If the new firmware cannot reach the network within ` +
+      `five minutes, the server goes back to this one.`
+    : `To upload, someone at the server must first unplug it and plug it back in, or press its reset button` +
+      (T.otaButton ? ` or hold its button for 3 seconds` : ``) + `. Upload then stays open for ten minutes.`);
   $('#up').disabled = !open;
 }
 
@@ -140,15 +202,14 @@ function status() {
     (T.ap ? ' — setup network ' + T.apSsid + ' is open' : '');
   $('#fp').textContent = T.fingerprint;
   $('#certNote').innerHTML = T.fingerprintNext
-    ? `<b>A new certificate takes over when the server restarts:</b> <code>${esc(T.fingerprintNext)}</code>. ` +
-      `Stations that pinned the one above must then pick this server again from their list of servers found, ` +
-      `or have the new fingerprint entered.`
+    ? `<b>A new certificate takes over at the next restart:</b> <code>${esc(T.fingerprintNext)}</code>. ` +
+      `Stations that pinned the one above must then pick this server again.`
     : T.certFlawed
-    ? `<b>iPhones cannot connect with this certificate</b> (Mumble for iOS reports "OSStatus error -9810"): it was ` +
-      `made by older firmware with a field Apple's devices reject. Make a new certificate to fix it - stations that ` +
-      `pinned this one will need to pick the server again.`
+    ? `<b>iPhones cannot connect with this certificate</b> (Mumble for iOS: "OSStatus error -9810"). Make a new one ` +
+      `to fix it; stations that pinned this one must then pick the server again.`
     : '';
   fwCard();
+  lockBar();
   $('#restartCard').hidden = !(C._restartNeeded || T.restartNeeded);
 }
 
@@ -159,19 +220,23 @@ function ethText(e) {
 }
 
 // Tailscale: the tailnet address once joined; until then what it is doing, and
-// the link to sign the server in when Tailscale asks for one.
+// the link to sign the server in when Tailscale asks for one - at the top of the
+// Tailscale settings card, above its key and name.
+let tsHtml = '';
 function tsCard(t) {
-  $('#tsCard').hidden = !t;
   if (!t) return '';
   let h;
-  if (t.on) h = `On the tailnet as <b>${esc(t.name)}</b> at <b>${esc(t.address)}</b>. Mumble clients signed in to the ` +
-      `tailnet connect to that address, port 64738; this page is at <a href="http://${esc(t.address)}/">http://${esc(t.address)}/</a>.`;
-  else if (t.login && t.login.startsWith('https://')) h = `Not on the tailnet yet: <a href="${esc(t.login)}" target="_blank" rel="noopener">sign the server in to ` +
-      `Tailscale</a> with an account of the tailnet it should join. Or enter an auth key below, save, and restart.`;
-  else if (t.refused) h = `Tailscale did not accept this server: its auth key may have expired or been revoked, or the device ` +
-      `waits for approval in the admin console. Enter a new key below, save, and restart.`;
+  if (t.on) h = `On the tailnet as <b>${esc(t.name)}</b> at <b>${esc(t.address)}</b> (Mumble port 64738; this page at ` +
+      `<a href="http://${esc(t.address)}/">http://${esc(t.address)}/</a>).`;
+  else if (t.needsLogin && !SEC.login.startsWith('https://')) h = `Not on the tailnet yet. Unlock the page to see the sign-in link, ` +
+      `or add an auth key below and restart.`;
+  else if (t.needsLogin) h = `Not on the tailnet yet: <a href="${esc(SEC.login)}" target="_blank" rel="noopener">sign the server in ` +
+      `to Tailscale</a>, or add an auth key below and restart.`;
+  else if (t.refused) h = `Tailscale refused this server: the auth key may have expired or been revoked, or the device awaits ` +
+      `approval in the admin console. Add a new key below and restart.`;
   else h = `Tailscale: ${esc(t.state)}…`;
-  $('#ts').innerHTML = h;
+  tsHtml = h;
+  if ($('#ts')) $('#ts').innerHTML = h;
   return t.on ? `<span>Tailnet ${esc(t.address)}</span>` : `<span>Tailscale ${esc(t.state)}</span>`;
 }
 
@@ -193,6 +258,8 @@ async function live() {
   let L;
   const g = spkGen;
   try { L = await (await fetch('/api/status')).json(); } catch (e) { return; }
+  await secrets(L);
+  for (const c of L.channels) c.token = SEC.tokens[c.id] || '';
   $('#status').innerHTML = (L.clock ? `<span>${esc(L.clock)}</span>` : '') + `<span>Firmware ${esc(T.version)}</span><span>Up ${dur(L.uptime)}</span>` +
     `<span>${L.users.length} of ${T.maxUsers} users</span><span>${L.free / 1024 | 0} KB free</span>` +
     antennaText(L.antenna) + ethText(L.ethernet) + tsCard(L.tailscale);
@@ -216,11 +283,12 @@ function renderChans() {
   $('#chans').innerHTML = L.channels.map(c => {
     const us = L.users.filter(u => u.channel === c.path);
     const items = us.length ? us.map(u => `<li><span class="who" title="${esc(u.ip)}">${esc(u.name)}${u.mute ? ' (muted)' : ''}</span>` +
+        (u.admin ? ` <span class="adm" title="Connected with the admin password">admin</span>` : '') +
         `<span>${u.talking ? '<span class="talk">talking</span>' : `<span class="path">${u.udp ? 'UDP' : 'TCP'}</span>`}</span></li>`).join('')
       : '<li class="none">nobody</li>';
     const del = c.id >= 2 ? `<button type="button" class="del" title="Delete this channel" aria-label="Delete ${esc(chanName(c))}">${TRASH}</button>` : '';
-    const lock = c.token ? `<span class="lock" title="Only those with its access token can enter" role="img" aria-label="Locked">${LOCK}</span>` : '';
-    const tok = c.id >= 2 ? `<label class="tok">Access token <input type="text" maxlength="31" value="${esc(c.token)}" ` +
+    const lock = c.locked ? `<span class="lock" title="Only those with its access token can enter" role="img" aria-label="Locked">${LOCK}</span>` : '';
+    const tok = c.id >= 2 && !locked() ? `<label class="tok">Access token <input type="text" maxlength="31" value="${esc(c.token)}" ` +
         `placeholder="None: open to all" spellcheck="false" autocomplete="off"></label>` : '';
     return `<div class="chan" data-id="${c.id}"><h3><span class="nm" title="Click to rename">${esc(chanName(c))}</span>${lock}${del}</h3>` +
       `<div class="path">${c.id === 0 ? 'Server root channel' : c.id === 1 ? 'Lobby' : esc(c.path)}</div>${tok}<ul>${items}</ul></div>`;
@@ -232,7 +300,7 @@ function renderChans() {
 async function chanSend(body) {
   $('#chanMsg').textContent = '';
   try {
-    const r = await fetch('/api/channel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const r = await post('/api/channel', { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     if (!r.ok) $('#chanMsg').textContent = await r.text();
   } catch (e) { $('#chanMsg').textContent = 'Failed: ' + e; }
   await live();
@@ -334,7 +402,7 @@ function speakerCard(L) {
 async function speakerSend(body) {
   spkBusy = true;
   spkGen++;
-  try { await fetch('/api/speaker', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); }
+  try { await post('/api/speaker', { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); }
   catch (e) {}
   spkBusy = false;
   live();
@@ -380,7 +448,9 @@ function field(f) {
   } else if (f.kind === 'number') {
     w = `<input type="number" name="${f.key}" min="${f.min}" max="${f.max}" value="${v}">`;
   } else if (f.kind === 'password') {
-    w = `<input type="password" name="${f.key}" maxlength="${f.maxLen}" value="" placeholder="unchanged" autocomplete="new-password">`;
+    const set = (C._set || []).includes(f.key);
+    w = `<input type="password" name="${f.key}" maxlength="${f.maxLen}" value="" placeholder="${set ? 'unchanged' : 'none'}" autocomplete="new-password">` +
+        (set ? `<label class="rm"><input type="checkbox" data-clear="${f.key}">Remove it</label>` : '');
   } else if (f.kind === 'ssid') {
     w = `<div class="row"><div><input name="${f.key}" list="ssids" maxlength="${f.maxLen}" value="${esc(v)}" autocomplete="off"></div>` +
         `<button type="button" class="o" id="scan">Scan</button></div><datalist id="ssids">${ssidOptions()}</datalist>`;
@@ -393,15 +463,28 @@ function field(f) {
 function render() {
   status();
   let h = '';
-  for (const g of S.groups) if (!g.live) h += `<div class="card"><h2>${esc(g.title)}</h2><div class="grid">${g.fields.map(field).join('')}</div></div>`;
-  h += `<div class="card bar"><button type="submit">Save</button><span id="msg"></span>` +
-       `<small style="display:inline">Saved settings take effect when the server restarts.</small></div>`;
-  $('#f').innerHTML = h;
+  for (const g of S.groups) if (!g.live) h += `<div class="card"><h2>${esc(g.title)}</h2>` +
+      (g.id === 'tailscale' ? `<p id="ts">${tsHtml}</p><p><button type="button" class="o" id="tsNew">Join another tailnet</button> ` +
+                              `<span id="tsMsg"></span></p>` : '') + `<div class="grid">${g.fields.map(field).join('')}</div></div>`;
+  h += `<div class="card bar"><button type="submit">Save</button><span id="msg"></span></div>`;
+  $('#f').innerHTML = `<fieldset>${h}</fieldset>`;
+  lockBar();
+  if ($('#tsNew')) $('#tsNew').onclick = async () => {
+    if (!confirm('Take the server off its tailnet and get a new sign-in link? Until it is signed in again, Mumble clients ' +
+                 'and this page lose the tailnet address (the local network is not affected), and the auth key is removed. ' +
+                 'The old tailnet lists the server as offline until it is removed in that tailnet\'s admin console.')) return;
+    $('#tsMsg').textContent = '';
+    try {
+      const r = await post('/api/tailscale/forget');
+      $('#tsMsg').textContent = await r.text();
+      if (r.ok) { C = await (await fetch('/api/config')).json(); live(); }
+    } catch (e) { $('#tsMsg').textContent = 'Failed: ' + e; }
+  };
   const sc = $('#scan');
   if (sc) sc.onclick = async () => {
     sc.disabled = true; sc.textContent = 'Scanning…';
     try {
-      T = await (await fetch('/api/scan', { method: 'POST' })).json();
+      T = await (await post('/api/scan')).json();
       $('#ssids').innerHTML = ssidOptions();
       msg(T.scan.length + ' networks found');
     } catch (e) { msg('Scan failed: ' + e, true); }
@@ -413,8 +496,8 @@ function collect() {
   const o = {};
   for (const g of S.groups) for (const f of g.fields) {
     if (g.live) continue;                                // "On the air" saves those as they change; the form has none
-    const el = document.querySelector(`#f [name="${f.key}"]`);
-    o[f.key] = f.kind === 'number' || f.kind === 'choice' ? +el.value : el.value;
+    const el = document.querySelector(`#f [name="${f.key}"]`), rm = document.querySelector(`#f [data-clear="${f.key}"]`);
+    o[f.key] = rm && rm.checked ? null : f.kind === 'number' || f.kind === 'choice' ? +el.value : el.value;   // null removes a password
   }
   return o;
 }
@@ -423,20 +506,26 @@ function msg(t, err) { const m = $('#msg'); m.textContent = t; m.className = err
 
 async function restart(span) {
   if (!confirm('Restart the server? Everyone is dropped; stations reconnect by themselves.')) return;
-  try { span.textContent = await (await fetch('/api/restart', { method: 'POST' })).text(); }
-  catch (e) { span.textContent = 'Failed: ' + e; }
-  setTimeout(() => location.reload(), 10000);
+  try {
+    const r = await post('/api/restart');
+    span.textContent = await r.text();
+    if (r.ok) setTimeout(() => location.reload(), 10000);
+  } catch (e) { span.textContent = 'Failed: ' + e; }
 }
 
 $('#f').onsubmit = async e => {
   e.preventDefault();
   msg('Saving…');
   try {
-    const r = await fetch('/api/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(collect()) });
+    const o = collect();
+    const r = await post('/api/config', { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(o) });
     if (!r.ok) throw new Error(await r.text());
     C = await r.json();
+    if (o.admin_password === null) setPw('');           // removed
+    else if (o.admin_password) setPw(o.admin_password);  // new: this page goes on using it
+    T = await (await fetch('/api/state')).json();
     render();
-    msg(C._restartNeeded ? 'Saved. Restart the server to apply.' : 'Saved (nothing to apply).');
+    msg(C._restartNeeded ? 'Saved. Restart the server to apply.' : 'Saved.');
   } catch (e) { msg('Not saved: ' + e.message, true); }
 };
 $('#copy').onclick = () => navigator.clipboard && navigator.clipboard.writeText(T.fingerprint);
@@ -444,7 +533,7 @@ $('#newCert').onclick = async () => {
   if (!confirm('Make a new certificate? It takes over when the server restarts, and every station that pinned the ' +
                'current one must then pick this server again.')) return;
   try {
-    const r = await fetch('/api/certificate', { method: 'POST' });
+    const r = await post('/api/certificate');
     if (!r.ok) throw new Error(await r.text());
     T = await r.json();
     status();
@@ -457,7 +546,7 @@ $('#up').onclick = async () => {
   const b = $('#up');
   b.disabled = true;
   $('#fwmsg').textContent = `Uploading ${x.name} (${x.size} bytes)…`;
-  try { $('#fwmsg').textContent = await (await fetch('/ota', { method: 'POST', body: x })).text(); }
+  try { $('#fwmsg').textContent = await (await post('/ota', { body: x })).text(); }
   catch (e) { $('#fwmsg').textContent = 'Failed: ' + e; }
   b.disabled = false;
 };

@@ -24,7 +24,7 @@ int main(void)
     size_t nf, ng;
     const scf_field_t *f = server_config_fields(&nf);
     const scf_group_t *g = server_config_groups(&ng);
-    CHECK(nf == 33 && ng == 5);                                  // 3 WiFi, 4 server, 10 channels, 6 system, 2 Tailscale
+    CHECK(nf == 34 && ng == 5);                                  // 3 WiFi, 5 server, 18 channels, 6 system, 2 Tailscale
     for (size_t k = 0; k < ng; k++) CHECK(g[k].live == !strcmp(g[k].id, "channels"));   // edited on "On the air", not the form
     for (size_t i = 0; i < nf; i++) {
         CHECK(server_config_field(f[i].key) == &f[i]);
@@ -46,7 +46,7 @@ int main(void)
         const unsigned xiao = SCF_CAP_WIFI | SCF_CAP_LED, p4 = SCF_CAP_TAILSCALE;
         int nx = 0, np = 0;
         for (size_t i = 0; i < nf; i++) { nx += server_config_shown(&f[i], xiao); np += server_config_shown(&f[i], p4); }
-        CHECK(nx == 31 && np == 29);                             // the XIAO: no Tailscale; the P4: no WiFi or light
+        CHECK(nx == 32 && np == 30);                             // the XIAO: no Tailscale; the P4: no WiFi or light
         CHECK(server_config_shown(server_config_field("antenna"), xiao) && !server_config_shown(server_config_field("antenna"), p4));
         CHECK(!server_config_shown(server_config_field("led"), p4) && server_config_shown(server_config_field("ts_key"), p4));
         CHECK(server_config_shown(server_config_field("root"), 0));          // untagged rows are everywhere
@@ -57,6 +57,19 @@ int main(void)
         const scf_field_t *tk = server_config_field("ts_key");
         CHECK(server_config_set_str(&c, tk, "tskey-auth-k123-abc") == NULL && !strcmp(c.ts_key, "tskey-auth-k123-abc"));
         CHECK(server_config_set_str(&c, tk, "") == NULL && !strcmp(c.ts_key, "tskey-auth-k123-abc"));   // empty keeps it
+        CHECK(server_config_clear(&c, tk) == NULL && !c.ts_key[0]);                                      // removed on purpose
+        const scf_field_t *pw = server_config_field("admin_password");
+        CHECK(!c.admin_password[0] && pw && pw->kind == SCF_PASSWORD && !pw->caps && !strcmp(pw->group, "server"));   // none at first, every board
+        CHECK(server_config_set_str(&c, pw, "signal box") == NULL && !strcmp(c.admin_password, "signal box"));
+        CHECK(server_config_set_str(&c, pw, "") == NULL && !strcmp(c.admin_password, "signal box"));
+        {
+            srv_cfg_t sc;
+            server_config_to_srv(&c, &sc);
+            CHECK(!strcmp(sc.admin_password, "signal box"));                                          // the core gets it
+        }
+        CHECK(server_config_clear(&c, pw) == NULL && !c.admin_password[0]);
+        CHECK(server_config_field("ch3_token")->kind == SCF_PASSWORD);                                  // tokens are secrets too
+        CHECK(server_config_clear(&c, server_config_field("welcome")) != NULL && !strcmp(c.welcome, "ntrak-server"));
     }
 
     // ---- setters ----
