@@ -50,6 +50,17 @@ help:
 	@echo "                   its remote configuration page is http://localhost:8080/"
 	@echo "  make logo        regenerate the splash and web-page logo assets from assets/"
 	@echo ""
+	@echo "  The server (docs/server.md): server-* for the XIAO ESP32-C6, server-p4-* for the P4-ETH"
+	@echo "  make server-build / server-p4-build      compile"
+	@echo "  make server-flash / server-p4-flash      compile + flash over USB"
+	@echo "  make server-flash-config / server-p4-flash-config  server.csv into the nvs partition"
+	@echo "  make server-log / server-p4-log          capture serial (the P4's resets the board)"
+	@echo "  make server-ota HOST=ip / server-p4-ota  push a build; upload opens for 10 min after a"
+	@echo "                   power-on or RESET (or, on the XIAO, a 3 s button hold)"
+	@echo "  make server-test   the server core's tests   |   make server-run  the core on this Mac"
+	@echo "  make server-load HOST=ip        how many clients, and the memory each costs"
+	@echo "  make server-voice-load HOST=ip  how many can talk at once (TALKERS= LISTENERS= SECONDS= CHANNEL=)"
+	@echo ""
 	@echo "  PORT=$(if $(PORT),$(PORT),<none detected>)   IDF_PATH=$(IDF_PATH)"
 
 setup:

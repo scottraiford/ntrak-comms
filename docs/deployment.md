@@ -52,8 +52,11 @@ over USB once.
 ## Worth deciding before the layout opens
 
 - **Certificate pinning.** The bench station accepts any certificate. Pinning the server's
-  (the XIAO shows it on its page, with a Copy button) stops another machine on the LAN posing as
-  the server, and makes discovery accept only that server; put it in the `cert_fp` column.
+  (the server shows it on its page, with a Copy button) stops another machine on the LAN posing
+  as the server, and makes discovery accept only that server; put it in the `cert_fp` column.
+  Make the server's certificate final first: one made before 2026-12-16 stops iPhones
+  connecting, and the page's **Make a new certificate** replaces it with a new fingerprint
+  (`docs/server.md`, "TLS"). Pins of the old one then fail until updated.
 - **Button labels.** `Button 1`-`4` are the firmware defaults; labels such as `Dispatch` or
   `Yard` go in the `b<N>_label` columns.
 - **Syslog.** Off. `syslog_to` = `server` sends every connection, join and transmission to the

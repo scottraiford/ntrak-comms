@@ -6,7 +6,7 @@
 // every client counts what the server relays to it. One process, one clock,
 // so each packet's own send time gives its exact trip through the server.
 //
-// Payloads are real Opus at a station's settings (48 kHz mono, 20 ms, 32 kbit/s
+// Payloads are real Opus at a station's settings (24 kHz mono, 20 ms, 32 kbit/s
 // CBR): each talker chimes its own note once a second, so a person in the
 // channel hears the crowd grow. Talker and frame come from the session and the
 // sequence number (each step starts its own range), so nothing is stamped into
@@ -31,6 +31,8 @@
 
 #define MAX_CLIENTS 64
 #define BINS        1000              // latency histogram, 1 ms bins; the last holds everything later
+#define RATE        24000             // a station's sample rate (AUDIO_SAMPLE_RATE)
+#define FRAME       (RATE / 50)       // 20 ms
 #define LOOP        50                // frames in a talker's one-second chime
 #define SEQ_STEP    100000            // sequence range per step, in 10 ms units
 #define MAX_FRAMES  (SEQ_STEP / 2)
@@ -78,25 +80,25 @@ static int encode_chimes(int talkers, int bitrate)
     static const double ratio[5] = { 1.0, 9.0 / 8, 5.0 / 4, 3.0 / 2, 5.0 / 3 };
     int err;
     for (int t = 0; t < talkers; t++) {
-        OpusEncoder *e = opus_encoder_create(48000, 1, OPUS_APPLICATION_VOIP, &err);
+        OpusEncoder *e = opus_encoder_create(RATE, 1, OPUS_APPLICATION_VOIP, &err);
         if (!e) return -1;
         opus_encoder_ctl(e, OPUS_SET_BITRATE(bitrate));
         opus_encoder_ctl(e, OPUS_SET_VBR(0));
         opus_encoder_ctl(e, OPUS_SET_COMPLEXITY(5));
         double hz = 220.0 * ratio[t % 5] * (double)(1 << (t / 5 % 4));
-        int on0 = 4800 + (t * 7 % 30) * 960 / 2, on1 = on0 + 12000;     // spread the chimes over the second
-        opus_int16 pcm[960];
+        int on0 = RATE / 10 + (t * 7 % 30) * FRAME / 2, on1 = on0 + RATE / 4;   // spread the chimes over the second
+        opus_int16 pcm[FRAME];
         for (int f = 0; f < LOOP; f++) {
-            for (int i = 0; i < 960; i++) {
-                int n = f * 960 + i;
+            for (int i = 0; i < FRAME; i++) {
+                int n = f * FRAME + i;
                 double env = 0;
                 if (n >= on0 && n < on1) {
-                    double a = (n - on0) / 480.0, b = (on1 - n) / 4800.0;      // 10 ms in, 100 ms out
+                    double a = (n - on0) / (RATE / 100.0), b = (on1 - n) / (RATE / 10.0);   // 10 ms in, 100 ms out
                     env = (a < 1 ? a : 1) * (b < 1 ? b : 1);
                 }
-                pcm[i] = (opus_int16)(8000.0 * env * sin(2 * M_PI * hz * n / 48000.0));
+                pcm[i] = (opus_int16)(8000.0 * env * sin(2 * M_PI * hz * n / (double)RATE));
             }
-            opus_len[t][f] = opus_encode(e, pcm, 960, opus_frame[t][f], sizeof opus_frame[t][f]);
+            opus_len[t][f] = opus_encode(e, pcm, FRAME, opus_frame[t][f], sizeof opus_frame[t][f]);
             if (opus_len[t][f] <= 0) return -1;
         }
         opus_encoder_destroy(e);

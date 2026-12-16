@@ -55,7 +55,7 @@ Sockets: Tailscale holds about four (WireGuard, STUN, the coordination server, t
   ECDSA P-256, made on the device at first boot with a self-signed certificate and kept in NVS
   (namespace `tls`); its SHA-256 is what stations pin. The certificate carries basic constraints
   (not a CA), key usage (digital signature) and extended key usage (TLS server). Firmware before
-  2026-12-15 made it with none, and mbedTLS then writes an empty extensions field: invalid DER
+  2026-12-16 made it with none, and mbedTLS then writes an empty extensions field: invalid DER
   that OpenSSL and desktop Mumble accept but Apple's TLS rejects, so Mumble for iOS failed with
   "OSStatus error -9810" (the server logs `tls event="handshake_failed" ... reason="SSL - The
   connection indicated an EOF"`: the phone hangs up mid-handshake). Such a certificate is kept,
@@ -81,7 +81,7 @@ Sockets: Tailscale holds about four (WireGuard, STUN, the coordination server, t
   low-value device on a trusted network). Configuration, live status, and OTA with rollback,
   open only to someone at the server - physical presence instead of signed images (see
   "Opening firmware upload").
-- **WiFi power save is off.** Every voice packet crosses the air twice.
+- **WiFi power save is off** (XIAO). Every voice packet crosses the air twice.
 - **Tailscale on the P4-ETH only.** Mumble clients outside the layout's network reach the
   server over a tailnet; the stations stay on the LAN. Discovery and mDNS stay LAN-only.
 
@@ -174,7 +174,7 @@ firmware prints a status line every 10 s until WiFi is up, then every minute.
   so that a full server can still say so. A client is also refused below 40 KB of free heap.
 - **Status.** `/api/status` lists the users (channel, UDP or tunnel, talking, idle time, UDP
   counters); the serial status line adds the user count and the two tasks' spare stack.
-- **The LED** (`status_led.c`) breathes slowly while all is well, glows steadily while someone
+- **The LED** (XIAO, `status_led.c`) breathes slowly while all is well, glows steadily while someone
   talks, blinks quickly without WiFi, and is dark when the firmware is not running.
 
 Measured with `make server-load` logging in real Mumble clients (Version, Authenticate, a
@@ -191,37 +191,6 @@ Ping every 5 s):
 `make host-itest` and `make host-voice` against the XIAO: 25/25 packets over UDP, and two
 whole stations decoding 101 frames of a 2 s transmission.
 
-**Voice under load.** `make server-voice-load HOST=<ip>` connects the stations' own client
-many times into one channel (the root by default, which Lobby does not hear) and has 1, 2, 3 ...
-of them talk at once, each a 20 ms Opus frame every 20 ms at a station's 32 kbit/s, a chime of
-its own note so a person in the channel hears the crowd. Every client measures each stream's
-loss and its trip through the server (one process, one clock). A stream is clean below 1 %
-of frames lost or more than 60 ms behind its fastest. The cost is per copy sent: a talker is
-copied to everyone who hears its channel, so the limit is talkers x listeners, not talkers.
-Measured on the P4-ETH from a Mac wired to the same switch (2026-12-16), with the voice
-task's own counters (`voice` lines in the log while it is at least 20 % busy):
-
-| P4-ETH | Per relayed packet | Most it relays | 32 listeners in one channel |
-|---|---|---|---|
-| AES in C | 420 us (360 of it OCB2) | ~2,300/s | 2 talkers clean |
-| AES engine | 92 us (`sendto` 57) | ~10,400/s | 6 clean, 8 not |
-| + lwIP core locking, IRAM | 77 us (`sendto` 43) | ~12,500/s | 6 clean, 8 lose 2 % |
-
-Past the limit the voice task is 98 % busy and frames are dropped, never late: the trip
-through the server stays 1-3 ms (median) while clean. No send ever failed. The limit is
-talkers x listeners: everyone in a channel of 16 could talk at once. (From this Mac over
-2.4 GHz WiFi through two routers the WiFi saturated near 4,000-5,000 packets/s first; the
-tool counts this Mac's own UDP drops for that reason.)
-
-**The AES engine** (`aes_hw.c`). Every relayed packet is sealed once per listener, and the
-portable AES in `mumble_wire` spends ~29 us a block on the P4 against 1.3 us on the chip's
-engine in register mode (IDF's ECB call sets up a DMA transfer per block, which costs more
-than the C). At boot the engine is checked against the C on known and random blocks, both
-ways, and used only if they agree (`aes event="engine"` in the log, with both timings);
-`mumble_wire` takes it as a backend (`aes128_use`) and stays portable. The engine is claimed
-once per packet through IDF's AES lock, which mbedTLS shares. The XIAO build has the same
-code; it has not been run there yet.
-
 **The transient when many users leave at once, found and reduced.** With 44 users leaving 50 ms
 apart the lowest free heap first fell to 58 KB, ~100 KB below the 44-user level. Each
 departure sends a UserRemove to everyone left, and IDF builds lwIP with
@@ -237,9 +206,11 @@ logins and the pings), twice the admission reserve.
 
 - **Configuration in one table** (`server/components/server_config`, platform-free,
   `test_config`): key, label, group, kind, limits, help and NVS location for every setting -
-  WiFi (network with a scan, password), Server (welcome text, maximum users, Lobby hears all
-  channels), Channels (server name, Lobby, channels 1-8), System (time server, time zone,
-  syslog host and port, status light). Channel names are checked: present, unique under Lobby,
+  WiFi (network with a scan, password, antenna), Server (welcome text, maximum users, maximum
+  bitrate, Lobby hears all channels), Channels (server name, Lobby, channels 1-8), System (time
+  server, time zone, syslog host and port, accept syslog from stations, status light),
+  Tailscale (auth key, device name). A board shows only the rows for parts it has (see "The
+  boards"). Channel names are checked: present, unique under Lobby,
   no '/' (stations use it in paths). The device loads and saves NVS through the table
   (`config_nvs.c`); `tools/server_provision.py` writes the same keys from `server.csv`.
   Changes apply on restart; the page says when saved changes are waiting for one.
@@ -250,12 +221,13 @@ logins and the pings), twice the admission reserve.
   firmware upload; restart. The WiFi password is never sent to the page; an empty field keeps it.
 - **OTA with rollback.** `POST /ota` (the page's Upload, or `make server-ota HOST=`)
   writes the inactive slot, while upload is open (see "Opening firmware upload"); `esp_ota_end` checks the
-  image's header, chip and SHA-256. A new image is confirmed after a minute with WiFi; one that never joins WiFi restarts
-  after five minutes and the bootloader returns to the old one. A restart from the page within
+  image's header, chip and SHA-256. A new image is confirmed after a minute with the network (WiFi
+  or Ethernet); one that never gets an address restarts after five minutes and the bootloader
+  returns to the old one. A restart from the page within
   that minute confirms it first: it has just served the page, and without that the bootloader
   would treat the unconfirmed image as failed and undo the update. Measured: 1.18 MB in 44 s over
   WiFi; the certificate (in NVS) survives, so stations' pins do too.
-- **The setup network.** With no network configured, or none joined within two minutes, the
+- **The setup network** (XIAO). With no network configured, or none joined within two minutes, the
   server also opens `ntrak-server-XXXX` (open; the MAC's last two bytes) with the page at
   `http://192.168.4.1/`, retrying its network every 30 s (retrying at once keeps the radio
   hopping channels and the setup network unusable); it closes once the network is joined.
@@ -268,8 +240,9 @@ logins and the pings), twice the admission reserve.
   local time. Measured: set 8 s after boot.
 - **Syslog.** RFC 5424 over UDP in the stations' format (`srv_syslog.c`, `test_syslog`),
   facility local0, `key="value"` messages, MSGIDs `boot`, `join`, `leave`, `move`, `talk`
-  (`event="start"`/`"stop"`), `config` (every changed key; the password as `***`), `ota`,
-  `rollback`, `restart`, `time`. Lines are formatted where the event happens - often inside the
+  (`event="start"`/`"stop"`), `config` (every changed key; passwords and keys as `***`), `ota`,
+  `rollback`, `restart`, `time`, `certificate`, `setup` and `wifi`, plus every console line
+  under its tag (see "The log"). Lines are formatted where the event happens - often inside the
   core's lock - and queued; a priority-1 task resolves the host (every ten minutes) and sends,
   so DNS never holds up voice. With no host configured nothing is formatted.
 
@@ -306,6 +279,54 @@ Desktop Mumble clients honour it the same way. The server does not decode audio,
 limit costs it no memory (a 144 kbps packet is ~400 bytes, inside its 1,500-byte datagram and
 2 KB message buffers); what grows is WiFi airtime, ~160 kbps per listener per talker.
 
+## Voice capacity
+
+`make server-voice-load HOST=<ip>` connects the stations' own client many times into one
+channel and has 1, 2, 3 ... of them talk at once, each a 20 ms Opus frame every 20 ms at a
+station's settings (24 kHz mono, 32 kbit/s, constant: 80-byte frames), a chime of its own note
+so a person in the channel hears the crowd. `TALKERS=` (default 12) clients talk, `LISTENERS=`
+(2) more only listen, each step lasts `SECONDS=` (10); `CHANNEL=` is a channel id, 0 (the root,
+which Lobby does not hear) by default - a channel under Lobby lets someone in Lobby listen in.
+Every client measures each stream's loss and its trip through the server (one process, one
+clock). A stream is clean below 1 %
+of frames lost or more than 60 ms behind its fastest. The cost is per copy sent: a talker is
+copied to everyone who hears its channel, so the limit is talkers x listeners, not talkers.
+Measured on the P4-ETH from a Mac wired to the same switch (2026-12-16), with the voice
+task's own counters (`voice` lines in the log while it is at least 20 % busy):
+
+| P4-ETH | Per relayed packet | Most it relays | 32 listeners in one channel |
+|---|---|---|---|
+| AES in C (\*) | 420 us (360 of it OCB2) | ~2,300/s | 2 talkers clean, 3 not |
+| AES engine | 92 us (`sendto` 57) | ~10,400/s | 6 clean, 8 not |
+| + lwIP core locking, IRAM | 77 us (`sendto` 43) | ~12,500/s | 6 clean, 8 lose 2 % |
+| the same, listeners on the tailnet | 145 us (`sendto` 110) | ~6,600/s | 4 clean, 6 not |
+
+(\*) From the Mac over WiFi with 26 listeners; the server was the limit there (its voice task
+96 % busy, the Mac's link not yet full).
+
+Past the limit the voice task is 98 % busy and frames are dropped, never late: the trip
+through the server stays 1-3 ms (median) while clean. No send ever failed. The limit is
+talkers x listeners: everyone in a channel of 16 could talk at once. A listener over the
+tailnet costs about twice one on the LAN: WireGuard (ChaCha20-Poly1305, in C - the P4 has no
+engine for it) seals each copy inside `sendto`, ~67 us more. (From a Mac on 2.4 GHz WiFi
+through two routers the WiFi saturated near 4,000-5,000 packets/s first; the tool counts the
+Mac's own UDP drops for that reason.)
+
+The voice task does all of this on one core, under the core's lock. Splitting the sending onto
+the P4's second core was estimated at ~23,000/s on the LAN and ~9,000/s on the tailnet, and
+not done: the capacity above is more than the layout needs.
+
+**The AES engine** (`aes_hw.c`). Every relayed packet is sealed once per listener, and the
+portable AES in `mumble_wire` spends ~29 us a block on the P4 against 1.3 us on the chip's
+engine in register mode (IDF's ECB call sets up a DMA transfer per block, which costs more
+than the C). At boot the engine is checked against the C on known and random blocks, both
+ways, and used only if they agree (`aes event="engine"` in the log, with both timings);
+`mumble_wire` takes it as a backend (`aes128_use`) and stays portable. The engine is claimed
+once per packet through IDF's AES lock, which mbedTLS shares. On the P4 lwIP also runs with
+core locking (`sendto` does its work in the voice task instead of a round trip to the lwIP
+task) and its hot paths in IRAM. The XIAO build has the same AES code; it has not been run
+there yet.
+
 ## The antenna
 
 The XIAO has a ceramic antenna on the board and a U.FL connector for an external one; GPIO14
@@ -328,10 +349,11 @@ Each join writes a `wifi` line naming the access point, its channel and the sign
 The page has a **Log** card: the last syslog lines (64 on the XIAO, 1024 on the P4-ETH, whose
 ring is in PSRAM), newest first, refreshed every 2 s, with a filter box. It holds the server's
 own lines whether or not a syslog host is set (boot, join, leave, move, talk, config, ota,
-rollback, restart, time, tls, ethernet, tailscale) and, with **Accept syslog from stations** on
+rollback, restart, time, certificate and the console's tags: tls, identity, aes, voice, ethernet,
+tailscale and the rest) and, with **Accept syslog from stations** on
 (the default), every line a station sends to UDP 514 on the server.
 
-**Everything the firmware prints goes there too.** `logsink_init`, first thing in `app_main`,
+**Everything the firmware prints goes there too.** `logsink_init`, at the start of `app_main`,
 puts a hook in front of ESP-IDF's console writer: every info, warning and error line from any
 part of the firmware - the server's code, ESP-IDF's drivers and WiFi, mbedTLS, the Tailscale
 client - still goes to the serial port and is also copied into the log and to the syslog host,
@@ -383,8 +405,10 @@ The P4-ETH runs **MicroLink** (`camm2325/microlink`, MIT and BSD-3-Clause), a Ta
 for ESP32, on the regular Tailscale service. It starts once Ethernet has an address and gives
 the server a tailnet address on an ordinary lwIP interface, so the Mumble port, voice over UDP
 and the page all answer on it with nothing in the server aware of Tailscale. Verified on the
-bench: TCP and UDP 64738, the page and ping over the tailnet, 5-8 ms from a Mac on the same LAN.
-The tailnet's access rules apply to what reaches the server.
+bench: TCP and UDP 64738, the page and ping over the tailnet, 5-8 ms from a Mac on the same LAN;
+desktop, iOS and Android Mumble over the tailnet. The tailnet's access rules apply to what
+reaches the server. A listener over the tailnet costs the server about twice one on the LAN
+(see "Voice capacity").
 
 Two settings, in their own group on the page: **Auth key** (write-only, like the WiFi password:
 never sent back, an empty field keeps it) and **Device name** (default `ntrak-server`). With a
@@ -397,7 +421,7 @@ syslog (`tailscale`, `ethernet` MSGIDs) carry the same.
 Not done: making the server an exit node or subnet router for the tailnet (MicroLink supports
 both); only the server itself is reachable over Tailscale.
 
-### Opening firmware upload
+## Opening firmware upload
 
 Server images are not signed, so there is no key to keep; what stops a stranger on the network
 (or the tailnet) replacing the firmware is that **upload opens only for someone at the
@@ -421,8 +445,10 @@ Firmware card shows the minutes left, or how to open it.
 ## Using a desktop Mumble client
 
 Any Mumble 1.4 or later connects: server address, port 64738, any user name; accept the
-self-signed certificate. For the P4-ETH from outside the layout's network, the address is its
-tailnet address, from a machine signed in to the tailnet. On macOS, Mumble needs the Local Network permission (System Settings >
+self-signed certificate. Mumble for iOS and Android connect too (verified on the P4-ETH), once
+the server's certificate is one made since 2026-12-16 (see "TLS" under Decisions). For the P4-ETH
+from outside the layout's network, the address is its tailnet address, from a machine signed in
+to the tailnet. On macOS, Mumble needs the Local Network permission (System Settings >
 Privacy & Security > Local Network); an unsigned build cannot hold it and fails with "host
 unreachable" for every machine on the LAN - give it an ad-hoc signature
 (`codesign --force --deep --sign - /Applications/Mumble.app`) and allow it when asked.
