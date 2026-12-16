@@ -17,6 +17,7 @@
 #define BOARD_TAILSCALE  0
 #define BOARD_LED        1
 #define BOARD_BUTTON     1
+#define BOARD_SPEAKER    0
 #define BOARD_CAPS       (SCF_CAP_WIFI | SCF_CAP_LED)
 #define BOARD_LOG_LINES  64              // the page's log, in internal RAM (~14 KB)
 
@@ -52,6 +53,7 @@
 #define BOARD_TAILSCALE  1
 #define BOARD_LED        0
 #define BOARD_BUTTON     0
+#define BOARD_SPEAKER    1
 #define BOARD_CAPS       SCF_CAP_TAILSCALE
 #define BOARD_LOG_LINES  1024            // the page's log, in PSRAM (~230 KB)
 
@@ -60,6 +62,19 @@
 // PHY's 50 MHz clock into GPIO50. Its address straps to 1. From the board's
 // schematic; verified on the bench (2026-12-15: PHY ID 0243:0c54, 100 Mbit/s full).
 #define BOARD_ETH_PHY_RESET_GPIO  51
+
+// The speaker (speaker.c): an ES8311 codec (U9) on I2C at 0x18 (its CE pin is
+// tied low) and I2S, into an NS4150B amplifier (U11) on the SPK connector (H6,
+// MX1.25 2-pin), enabled by PA_CTRL (pulled low by R69, so off until driven).
+// The codec's ADC output (GPIO11) and the board's microphone are not used.
+// From the board's schematic; not yet heard on the bench.
+#define BOARD_CODEC_SDA_GPIO       7
+#define BOARD_CODEC_SCL_GPIO       8
+#define BOARD_CODEC_MCLK_GPIO     13
+#define BOARD_CODEC_BCLK_GPIO     12
+#define BOARD_CODEC_LRCK_GPIO     10
+#define BOARD_CODEC_DIN_GPIO       9      // DSDIN: the P4's I2S output, the codec's DAC input
+#define BOARD_AMP_ENABLE_GPIO     53      // PA_CTRL, high: on
 
 #else
 #error "no board for this target: the server builds for esp32c6 (XIAO) and esp32p4 (P4-ETH)"

@@ -9,15 +9,18 @@ static const char *const off_on[] = { "Off", "On" };
 static const char *const antennas[] = { "Automatic", "Built-in", "External" };   // net.h NET_ANT_*
 
 static const scf_group_t groups[] = {
-    { "wifi",     "WiFi" },
-    { "server",   "Server" },
-    { "channels", "Channels" },
-    { "system",   "System" },
-    { "tailscale", "Tailscale" },
+    { "wifi",     "WiFi", false },
+    { "server",   "Server", false },
+    { "channels", "Channels", true },   // the "On the air" card: add, rename, remove (server/main/web.c)
+    { "system",   "System", false },
+    { "tailscale", "Tailscale", false },
 };
 
 #define CH(n) { "ch" #n, "Channel " #n, "channels", n == 1 ? "Under Lobby: a station's button names it Lobby/<name>. Empty leaves it out." : NULL, \
                 SCF_TEXT, 0, 0, SRV_NAME_MAX - 1, NULL, 0, "chans", "c" #n, 's', F(sub[n - 1]), 0 }
+
+#define TOKEN(n) { "ch" #n "_token", "Channel " #n " access token", "channels", NULL, \
+                  SCF_TEXT, 0, 0, SRV_TOKEN_MAX - 1, NULL, 0, "chans", "t" #n, 's', F(sub_token[n - 1]), 0 }
 
 static const scf_field_t fields[] = {
     { "wifi_ssid", "Network", "wifi", "The WiFi network the server joins. Without one it offers its own, ntrak-server-XXXX, with this page at 192.168.4.1.",
@@ -41,6 +44,7 @@ static const scf_field_t fields[] = {
     { "lobby", "Lobby", "channels", "Where users arrive; the channels below sit under it.",
       SCF_TEXT, 0, 0, SRV_NAME_MAX - 1, NULL, 0, "chans", "lobby", 's', F(lobby), 0 },
     CH(1), CH(2), CH(3), CH(4), CH(5), CH(6), CH(7), CH(8),
+    TOKEN(1), TOKEN(2), TOKEN(3), TOKEN(4), TOKEN(5), TOKEN(6), TOKEN(7), TOKEN(8),
 
     { "ntp_server", "Time server", "system", "Used when DHCP does not name one.",
       SCF_TEXT, 0, 0, 63, NULL, 0, "system", "ntp", 's', F(ntp_server), 0 },
@@ -154,6 +158,8 @@ const char *server_config_check(const server_config_t *c)
     for (int i = 0; i < SRV_SUBCHANNELS_MAX; i++) if (c->sub[i][0]) names[n++] = c->sub[i];
     for (int i = 0; i < n; i++)
         if (strchr(names[i], '/')) return "Channel names cannot contain '/': stations use it in paths";
+    for (int i = 0; i < SRV_SUBCHANNELS_MAX; i++)
+        if (strchr(c->sub_token[i], ',')) return "An access token cannot contain ',': lists of them are written with commas";
     for (int i = 2; i < n; i++) {                       // the root's name is in no path, so it may repeat
         if (!strcmp(names[i], c->lobby)) return "A channel under Lobby has Lobby's name";
         for (int k = i + 1; k < n; k++)
@@ -167,7 +173,10 @@ void server_config_to_srv(const server_config_t *c, srv_cfg_t *out)
     srv_cfg_defaults(out);
     snprintf(out->root, sizeof out->root, "%s", c->root);
     snprintf(out->lobby, sizeof out->lobby, "%s", c->lobby);
-    for (int i = 0; i < SRV_SUBCHANNELS_MAX; i++) snprintf(out->sub[i], sizeof out->sub[i], "%s", c->sub[i]);
+    for (int i = 0; i < SRV_SUBCHANNELS_MAX; i++) {
+        snprintf(out->sub[i], sizeof out->sub[i], "%s", c->sub[i]);
+        snprintf(out->sub_token[i], sizeof out->sub_token[i], "%s", c->sub_token[i]);
+    }
     out->lobby_hears_all = c->lobby_hears_all != 0;
     out->max_users = c->max_users;
     out->max_bandwidth = (uint32_t)c->max_bitrate_kbps * 1000;

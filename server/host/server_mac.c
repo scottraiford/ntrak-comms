@@ -279,7 +279,7 @@ int main(int argc, char **argv)
     signal(SIGPIPE, SIG_IGN);
     char path[64];
     logline("server", "listening on %d (TCP and UDP), %d channels:", port, srv_channel_count(srv));
-    for (int i = 0; i < srv_channel_count(srv); i++) if (srv_channel_path(srv, (uint32_t)i, path, sizeof path)) logline("server", "  %d %s", i, path);
+    for (int i = 0; i < SRV_CHANNELS_MAX; i++) if (srv_channel_path(srv, (uint32_t)i, path, sizeof path)) logline("server", "  %d %s", i, path);
 
     uint32_t last_tick = now_ms();
     while (!stop) {

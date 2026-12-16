@@ -57,8 +57,12 @@ FIELDS = {
 BOARD_ONLY = {"wifi_ssid": "xiao", "wifi_psk": "xiao", "antenna": "xiao", "led": "xiao",
               "ts_key": "p4", "ts_name": "p4"}
 MAX_USERS = {"xiao": 44, "p4": 38}          # server/main/control.h: sockets less those kept back
+def token(v):
+    if "," in v: sys.exit(f"'{v}': access tokens cannot contain ','")
+    return s(31)(v)
 for i in range(1, 9):
     FIELDS[f"ch{i}"] = ("chans", f"c{i}", "string", name)
+    FIELDS[f"ch{i}_token"] = ("chans", f"t{i}", "string", token)   # empty: open to all
 
 def main():
     ap = argparse.ArgumentParser()

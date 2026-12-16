@@ -21,6 +21,9 @@
 #if BOARD_TAILSCALE
 #include "tailscale.h"
 #endif
+#if BOARD_SPEAKER
+#include "speaker.h"
+#endif
 #if !BOARD_WIFI
 #include "bootloader_random.h"
 #endif
@@ -105,6 +108,9 @@ void app_main(void)
     memcpy(sc.cert_sha256, id.sha256, sizeof sc.cert_sha256);     // discovery replies carry it
     if (control_start(&id, &sc) != ESP_OK) { ESP_LOGE(TAG, "the server did not start"); return; }
     net_advertise(conf.root, CONTROL_PORT);
+#if BOARD_SPEAKER
+    if (speaker_start() == ESP_OK) speaker_restore(control_core());   // the PA system as it was left
+#endif
 #if BOARD_BUTTON
     button_start();                                 // after WiFi: a short press blinks the address
 #endif

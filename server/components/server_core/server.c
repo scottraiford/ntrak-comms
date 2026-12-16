@@ -18,7 +18,10 @@
 #define SLOTS_EXTRA      4            // connections beyond max_users, so a full server can say so
 
 typedef struct {
+    bool     used;
     char     name[SRV_NAME_MAX];
+    char     token[SRV_TOKEN_MAX];    // empty: open to all
+    uint32_t token_hash;
     uint32_t parent;
 } chan_t;
 
@@ -28,6 +31,8 @@ typedef struct {
     uint32_t   session;
     uint32_t   channel;
     char       name[SRV_NAME_MAX];
+    uint32_t   token_hash[SRV_USER_TOKENS];          // its access tokens (msg_token_hash)
+    int        n_tokens;
     srv_addr_t tcp_addr, udp_addr;
     mumble_crypt_t crypt;
     uint32_t   last_rx, last_voice;
@@ -45,8 +50,8 @@ typedef struct {
 struct srv {
     srv_cfg_t  cfg;
     srv_ops_t  ops;
-    chan_t     ch[SRV_CHANNELS_MAX];
-    int        n_ch;
+    chan_t     ch[SRV_CHANNELS_MAX];      // by id; unused slots are channels removed or never made
+    uint32_t   monitor;               // the monitored channels, a bit per id
     user_t   **u;                     // slots, allocated as connections arrive
     int        n_slots;
     uint32_t   next_session;
@@ -57,6 +62,8 @@ struct srv {
 };
 
 // ---------------------------------------------------------------- plumbing
+
+static bool ch_ok(const srv_t *s, uint32_t id) { return id < SRV_CHANNELS_MAX && s->ch[id].used; }
 
 static void logf_(srv_t *s, int level, const char *fmt, ...)
 {
@@ -164,12 +171,35 @@ static void voice_to(srv_t *s, user_t *to, const uint8_t *pkt, size_t n)
 }
 
 // Who hears a channel: its own users, and Lobby's when the channel is under
-// Lobby and lobby_hears_all is set.
-static bool hears(const srv_t *s, const user_t *listener, uint32_t channel)
+// Lobby and lobby_hears_all is set. `in` is the listener's channel.
+static bool hears(const srv_t *s, uint32_t in, uint32_t channel)
 {
-    if (listener->channel == channel) return true;
-    return s->cfg.lobby_hears_all && listener->channel == LOBBY_ID && channel != LOBBY_ID &&
-           channel < (uint32_t)s->n_ch && s->ch[channel].parent == LOBBY_ID;
+    if (in == channel) return true;
+    return s->cfg.lobby_hears_all && in == LOBBY_ID && channel != LOBBY_ID &&
+           ch_ok(s, channel) && s->ch[channel].parent == LOBBY_ID;
+}
+
+// Whether the user may enter (and, from Lobby, hear) a channel: open, or its
+// access token is among the user's tokens.
+static bool may_enter(const srv_t *s, const user_t *u, uint32_t id)
+{
+    if (!ch_ok(s, id) || !s->ch[id].token[0]) return true;
+    for (int i = 0; i < u->n_tokens; i++) if (u->token_hash[i] == s->ch[id].token_hash) return true;
+    return false;
+}
+
+static void evict(srv_t *s, uint32_t id, bool all);
+
+static void take_tokens(user_t *u, const msg_auth_t *a)
+{
+    u->n_tokens = a->n_tokens;
+    memcpy(u->token_hash, a->token_hash, sizeof u->token_hash);
+}
+
+static void set_token(chan_t *c, const char *token)
+{
+    snprintf(c->token, SRV_TOKEN_MAX, "%s", token);
+    c->token_hash = msg_token_hash((const uint8_t *)c->token, strlen(c->token));
 }
 
 static void handle_voice(srv_t *s, user_t *u, const uint8_t *p, size_t n, bool via_udp)
@@ -205,10 +235,17 @@ static void handle_voice(srv_t *s, user_t *u, const uint8_t *p, size_t n, bool v
     if (!out) return;
     if (target == VOICE_TARGET_LOOPBACK) { voice_to(s, u, s->voice, out); return; }
     if (target != VOICE_TARGET_NORMAL) return;        // whispers (voice targets) are not supported
+    if (s->monitor && s->ops.monitor)
+        for (uint32_t c = 0; c < SRV_CHANNELS_MAX; c++)
+            if ((s->monitor >> c & 1) && hears(s, c, u->channel)) {
+                s->ops.monitor(s->ops.ctx, u->session, seq, p + pos, len, last);
+                break;                                // once, however many monitored channels hear it
+            }
     for (int i = 0; i < s->n_slots; i++) {
         user_t *l = s->u[i];
         if (!live(l) || l == u || l->self_deaf) continue;
-        if (hears(s, l, u->channel)) voice_to(s, l, s->voice, out);
+        if (hears(s, l->channel, u->channel) && (l->channel == u->channel || may_enter(s, l, u->channel)))
+            voice_to(s, l, s->voice, out);
     }
 }
 
@@ -240,9 +277,14 @@ static bool name_ok(const char *name)
 
 static void on_authenticate(srv_t *s, user_t *u, const uint8_t *p, size_t n)
 {
-    if (u->authed) return;                            // a later Authenticate only updates tokens
     msg_auth_t a;
     if (!msg_decode_authenticate(p, n, &a)) { kick(s, u); return; }
+    take_tokens(u, &a);
+    if (u->authed) {                                  // a later one only updates them; without the
+        LOGD(s, "%s: %d access tokens", u->name, u->n_tokens);   // code it is in, it goes to Lobby
+        evict(s, u->channel, false);
+        return;
+    }
     snprintf(u->name, sizeof u->name, "%s", a.username);
     if (a.name_too_long || !name_ok(a.username)) { reject(s, u, REJECT_INVALID_USERNAME, "Invalid user name"); return; }
 
@@ -275,7 +317,8 @@ static void on_authenticate(srv_t *s, user_t *u, const uint8_t *p, size_t n)
     send_built(s, u, MT_CRYPTSETUP, m);
     send_built(s, u, MT_CODECVERSION, msg_codecversion(PAYLOAD(s), ROOM));
 
-    for (int i = 0; i < s->n_ch; i++) {
+    for (int i = 0; i < SRV_CHANNELS_MAX; i++) {
+        if (!s->ch[i].used) continue;
         m = msg_channelstate(PAYLOAD(s), ROOM, (uint32_t)i, i != 0, s->ch[i].parent, s->ch[i].name, i);
         if (m) send_built(s, u, MT_CHANNELSTATE, m);
     }
@@ -308,7 +351,7 @@ static void on_userstate(srv_t *s, user_t *u, const uint8_t *p, size_t n)
     msg_userstate_t out = { .session = u->session, .has_actor = true, .actor = u->session };
     bool changed = false;
     if (m.has_channel && m.channel != u->channel) {
-        if (m.channel >= (uint32_t)s->n_ch) { deny(s, u, DENY_PERMISSION, PERM_ENTER, m.channel, NULL); return; }
+        if (!ch_ok(s, m.channel) || !may_enter(s, u, m.channel)) { deny(s, u, DENY_PERMISSION, PERM_ENTER, m.channel, NULL); return; }
         if (u->talking) { u->talking = false; emit(s, SRV_EVT_TALK_STOP, u, NULL); }
         u->channel = m.channel;
         out.has_channel = true; out.channel = m.channel;
@@ -410,7 +453,7 @@ static void dispatch(srv_t *s, user_t *u, uint16_t type, const uint8_t *p, size_
     case MT_PERMISSIONQUERY: {
         uint32_t ch;
         if (!msg_decode_permissionquery(p, n, &ch)) break;
-        size_t m = msg_permissionquery(PAYLOAD(s), ROOM, ch, PERM_EVERYONE);
+        size_t m = msg_permissionquery(PAYLOAD(s), ROOM, ch, may_enter(s, u, ch) ? PERM_EVERYONE : PERM_EVERYONE & ~PERM_ENTER);
         if (m) send_built(s, u, MT_PERMISSIONQUERY, m);
         break;
     }
@@ -622,13 +665,15 @@ srv_t *srv_create(const srv_cfg_t *cfg, const srv_ops_t *ops)
     s->next_session = 1;
     snprintf(s->ch[0].name, SRV_NAME_MAX, "%s", cfg->root[0] ? cfg->root : "Root");
     snprintf(s->ch[1].name, SRV_NAME_MAX, "%s", cfg->lobby[0] ? cfg->lobby : "Lobby");
+    s->ch[0].used = s->ch[1].used = true;
     s->ch[1].parent = 0;
-    s->n_ch = 2;
     for (int i = 0; i < SRV_SUBCHANNELS_MAX; i++) {
         if (!cfg->sub[i][0]) continue;
-        snprintf(s->ch[s->n_ch].name, SRV_NAME_MAX, "%s", cfg->sub[i]);
-        s->ch[s->n_ch].parent = LOBBY_ID;
-        s->n_ch++;
+        chan_t *c = &s->ch[2 + i];                    // its slot's id, empty slots before it or not
+        snprintf(c->name, SRV_NAME_MAX, "%s", cfg->sub[i]);
+        set_token(c, cfg->sub_token[i]);
+        c->parent = LOBBY_ID;
+        c->used = true;
     }
     return s;
 }
@@ -651,11 +696,24 @@ int srv_talking(const srv_t *s)
     for (int i = 0; i < s->n_slots; i++) if (live(s->u[i]) && s->u[i]->talking) n++;
     return n;
 }
-int srv_channel_count(const srv_t *s) { return s->n_ch; }
+int srv_channel_count(const srv_t *s)
+{
+    int n = 0;
+    for (int i = 0; i < SRV_CHANNELS_MAX; i++) n += s->ch[i].used;
+    return n;
+}
+
+void srv_set_monitor(srv_t *s, uint32_t channels)
+{
+    uint32_t in_use = 0;
+    for (int i = 0; i < SRV_CHANNELS_MAX; i++) if (s->ch[i].used) in_use |= 1u << i;
+    s->monitor = channels & in_use;
+}
+uint32_t srv_monitor(const srv_t *s) { return s->monitor; }
 
 bool srv_channel_path(const srv_t *s, uint32_t id, char *buf, size_t cap)
 {
-    if (id >= (uint32_t)s->n_ch || cap == 0) return false;
+    if (!ch_ok(s, id) || cap == 0) return false;
     int w;
     if (id == 0) w = snprintf(buf, cap, "/");
     else if (s->ch[id].parent == 0) w = snprintf(buf, cap, "%s", s->ch[id].name);
@@ -685,3 +743,100 @@ int srv_users(const srv_t *s, srv_user_info_t *out, int cap)
     }
     return n;
 }
+
+// ---------------------------------------------------------------- editing the tree
+
+// Whether `name` may be channel `id`'s (the configuration's rules: server_config_check).
+static const char *name_problem(const srv_t *s, uint32_t id, const char *name)
+{
+    size_t n = name ? strlen(name) : 0;
+    if (n == 0) return "A channel needs a name";
+    if (n >= SRV_NAME_MAX) return "That name is too long";
+    if (strchr(name, '/')) return "Channel names cannot contain '/': stations use it in paths";
+    if (id == 0) return NULL;                         // the root's name is in no path, so it may repeat
+    for (uint32_t i = 1; i < SRV_CHANNELS_MAX; i++)
+        if (i != id && s->ch[i].used && !strcmp(s->ch[i].name, name))
+            return i == LOBBY_ID || id == LOBBY_ID ? "Lobby and a channel under it cannot share a name"
+                                                   : "Another channel already has that name";
+    return NULL;
+}
+
+static void announce_channel(srv_t *s, uint32_t id)
+{
+    chan_t *c = &s->ch[id];
+    size_t m = msg_channelstate(PAYLOAD(s), ROOM, id, id != 0, c->parent, c->name, (int32_t)id);
+    if (m) broadcast_built(s, MT_CHANNELSTATE, m);
+}
+
+const char *srv_channel_add(srv_t *s, const char *name, uint32_t *id)
+{
+    uint32_t free_id = 0;
+    for (uint32_t i = 2; i < SRV_CHANNELS_MAX && !free_id; i++) if (!s->ch[i].used) free_id = i;
+    if (!free_id) return "There is room for no more channels";
+    const char *why = name_problem(s, free_id, name);
+    if (why) return why;
+    chan_t *c = &s->ch[free_id];
+    snprintf(c->name, SRV_NAME_MAX, "%s", name);
+    c->parent = LOBBY_ID;
+    set_token(c, "");
+    c->used = true;
+    announce_channel(s, free_id);
+    LOGI(s, "channel %u '%s' added", (unsigned)free_id, c->name);
+    if (id) *id = free_id;
+    return NULL;
+}
+
+const char *srv_channel_rename(srv_t *s, uint32_t id, const char *name)
+{
+    if (!ch_ok(s, id)) return "No such channel";
+    const char *why = name_problem(s, id, name);
+    if (why) return why;
+    LOGI(s, "channel %u '%s' renamed '%s'", (unsigned)id, s->ch[id].name, name);
+    snprintf(s->ch[id].name, SRV_NAME_MAX, "%s", name);
+    announce_channel(s, id);
+    return NULL;
+}
+
+// Users of a channel to Lobby, each as a move everyone hears: all of them, or
+// only those the channel's access token now keeps out.
+static void evict(srv_t *s, uint32_t id, bool all)
+{
+    for (int i = 0; i < s->n_slots; i++) {
+        user_t *u = s->u[i];
+        if (!live(u) || u->channel != id || (!all && may_enter(s, u, id))) continue;
+        if (u->talking) { u->talking = false; emit(s, SRV_EVT_TALK_STOP, u, NULL); }
+        u->channel = LOBBY_ID;
+        msg_userstate_t out = { .session = u->session, .has_channel = true, .channel = LOBBY_ID };
+        size_t m = msg_userstate(PAYLOAD(s), ROOM, &out);
+        if (m) broadcast_built(s, MT_USERSTATE, m);
+        emit(s, SRV_EVT_MOVE, u, NULL);
+    }
+}
+
+const char *srv_channel_remove(srv_t *s, uint32_t id)
+{
+    if (!ch_ok(s, id)) return "No such channel";
+    if (id < 2) return "The server's own channel and Lobby cannot be removed";
+    evict(s, id, true);
+    LOGI(s, "channel %u '%s' removed", (unsigned)id, s->ch[id].name);
+    s->ch[id].used = false;
+    set_token(&s->ch[id], "");
+    s->monitor &= ~(1u << id);
+    size_t m = msg_channelremove(PAYLOAD(s), ROOM, id);
+    if (m) broadcast_built(s, MT_CHANNELREMOVE, m);
+    return NULL;
+}
+
+const char *srv_channel_set_token(srv_t *s, uint32_t id, const char *token)
+{
+    if (!ch_ok(s, id)) return "No such channel";
+    if (id < 2) return "Only a channel under Lobby can have an access token";
+    if (strlen(token) >= SRV_TOKEN_MAX) return "That access token is too long";
+    if (strchr(token, ',')) return "An access token cannot contain ',': lists of them are written with commas";
+    set_token(&s->ch[id], token);
+    LOGI(s, "channel %u '%s' %s", (unsigned)id, s->ch[id].name, token[0] ? "has an access token" : "is open to all");
+    evict(s, id, false);
+    return NULL;
+}
+
+const char *srv_channel_token(const srv_t *s, uint32_t id) { return ch_ok(s, id) ? s->ch[id].token : ""; }

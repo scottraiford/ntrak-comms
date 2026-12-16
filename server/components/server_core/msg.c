@@ -46,6 +46,13 @@ size_t msg_channelstate(uint8_t *b, size_t cap, uint32_t id, bool has_parent, ui
     return done(&w);
 }
 
+size_t msg_channelremove(uint8_t *b, size_t cap, uint32_t id)
+{
+    pb_writer_t w; pb_w_init(&w, b, cap);
+    pb_w_varint(&w, 1, id);
+    return done(&w);
+}
+
 size_t msg_userstate(uint8_t *b, size_t cap, const msg_userstate_t *m)
 {
     pb_writer_t w; pb_w_init(&w, b, cap);
@@ -136,6 +143,13 @@ bool msg_decode_version(const uint8_t *p, size_t n, uint32_t *version)
     return !r.error;
 }
 
+uint32_t msg_token_hash(const uint8_t *p, size_t n)
+{
+    uint32_t h = 2166136261u;
+    while (n--) { h ^= *p++; h *= 16777619u; }
+    return h;
+}
+
 bool msg_decode_authenticate(const uint8_t *p, size_t n, msg_auth_t *m)
 {
     pb_reader_t r; pb_field_t f; pb_r_init(&r, p, n);
@@ -144,6 +158,8 @@ bool msg_decode_authenticate(const uint8_t *p, size_t n, msg_auth_t *m)
         if (f.field == 1 && f.wire == 2) {
             m->name_too_long = f.len >= SRV_NAME_MAX;
             pb_copy_string(m->username, sizeof m->username, &f);
+        } else if (f.field == 3 && f.wire == 2) {     // tokens, repeated
+            if (m->n_tokens < SRV_USER_TOKENS) m->token_hash[m->n_tokens++] = msg_token_hash(f.data, f.len);
         } else if (f.field == 5 && f.wire == 0) {
             m->opus = f.varint != 0;
         }

@@ -32,7 +32,11 @@ typedef struct {
     unsigned    caps;                // SCF_CAP_* the row needs; 0 everywhere
 } scf_field_t;
 
-typedef struct { const char *id, *title; } scf_group_t;
+typedef struct {
+    const char *id, *title;
+    bool        live;                // edited while running elsewhere on the page, not on the settings form;
+                                     // still defaults, NVS and server.csv through the table
+} scf_group_t;
 
 typedef struct {
     char     wifi_ssid[33];
@@ -45,6 +49,7 @@ typedef struct {
     char     root[SRV_NAME_MAX];
     char     lobby[SRV_NAME_MAX];
     char     sub[SRV_SUBCHANNELS_MAX][SRV_NAME_MAX];
+    char     sub_token[SRV_SUBCHANNELS_MAX][SRV_TOKEN_MAX];   // each channel's access token; empty: open to all
     char     ntp_server[64];
     char     timezone[48];           // POSIX TZ
     char     syslog_host[64];        // empty: no syslog

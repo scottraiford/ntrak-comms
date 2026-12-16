@@ -29,6 +29,7 @@ size_t msg_version(uint8_t *b, size_t cap, uint32_t version, const char *release
 size_t msg_cryptsetup(uint8_t *b, size_t cap, const uint8_t *key, const uint8_t *client_nonce, const uint8_t *server_nonce);
 size_t msg_codecversion(uint8_t *b, size_t cap);
 size_t msg_channelstate(uint8_t *b, size_t cap, uint32_t id, bool has_parent, uint32_t parent, const char *name, int32_t position);
+size_t msg_channelremove(uint8_t *b, size_t cap, uint32_t id);
 
 typedef struct {
     uint32_t session;
@@ -50,7 +51,14 @@ size_t msg_permissiondenied(uint8_t *b, size_t cap, uint32_t type, uint32_t perm
 size_t msg_permissionquery(uint8_t *b, size_t cap, uint32_t channel, uint32_t permissions);
 
 // ---- decoders: false on malformed input ----
-typedef struct { char username[SRV_NAME_MAX]; bool name_too_long; bool opus; } msg_auth_t;
+typedef struct {
+    char username[SRV_NAME_MAX]; bool name_too_long; bool opus;
+    uint32_t token_hash[SRV_USER_TOKENS]; int n_tokens;   // the access tokens, as msg_token_hash; more are dropped
+} msg_auth_t;
+// An access token as the core keeps it: 32-bit FNV-1a, so a user's tokens cost 64
+// bytes, not 512 (the XIAO holds 44 users in internal RAM). A false match needs
+// a guess that collides, which is no easier than guessing the token.
+uint32_t msg_token_hash(const uint8_t *p, size_t n);
 typedef struct { bool has_session; uint32_t session; bool has_channel; uint32_t channel;
                  bool has_self_mute; bool self_mute; bool has_self_deaf; bool self_deaf; } msg_userstate_in_t;
 typedef struct { bool has_client_nonce; uint8_t client_nonce[16]; } msg_cryptsetup_in_t;

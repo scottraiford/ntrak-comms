@@ -24,7 +24,8 @@ int main(void)
     size_t nf, ng;
     const scf_field_t *f = server_config_fields(&nf);
     const scf_group_t *g = server_config_groups(&ng);
-    CHECK(nf == 25 && ng == 5);                                  // 3 WiFi, 4 server, 10 channels, 6 system, 2 Tailscale
+    CHECK(nf == 33 && ng == 5);                                  // 3 WiFi, 4 server, 10 channels, 6 system, 2 Tailscale
+    for (size_t k = 0; k < ng; k++) CHECK(g[k].live == !strcmp(g[k].id, "channels"));   // edited on "On the air", not the form
     for (size_t i = 0; i < nf; i++) {
         CHECK(server_config_field(f[i].key) == &f[i]);
         bool group = false;
@@ -45,7 +46,7 @@ int main(void)
         const unsigned xiao = SCF_CAP_WIFI | SCF_CAP_LED, p4 = SCF_CAP_TAILSCALE;
         int nx = 0, np = 0;
         for (size_t i = 0; i < nf; i++) { nx += server_config_shown(&f[i], xiao); np += server_config_shown(&f[i], p4); }
-        CHECK(nx == 23 && np == 21);                             // the XIAO: no Tailscale; the P4: no WiFi or light
+        CHECK(nx == 31 && np == 29);                             // the XIAO: no Tailscale; the P4: no WiFi or light
         CHECK(server_config_shown(server_config_field("antenna"), xiao) && !server_config_shown(server_config_field("antenna"), p4));
         CHECK(!server_config_shown(server_config_field("led"), p4) && server_config_shown(server_config_field("ts_key"), p4));
         CHECK(server_config_shown(server_config_field("root"), 0));          // untagged rows are everywhere
@@ -90,10 +91,15 @@ int main(void)
     c.lobby[0] = 0;
     CHECK(server_config_check(&c) != NULL);
     strcpy(c.lobby, "Lobby");
+    strcpy(c.sub_token[4], "yard,2");
+    CHECK(server_config_check(&c) != NULL);                         // stations split codes on commas
+    strcpy(c.sub_token[4], "yard 2");
+    CHECK(server_config_check(&c) == NULL);
 
     // ---- what the core gets ----
     srv_cfg_t s;
     server_config_to_srv(&c, &s);
+    CHECK(!strcmp(s.sub_token[4], "yard 2") && !s.sub_token[0][0]);
     CHECK(!strcmp(s.root, "Red") && !strcmp(s.lobby, "Lobby") && !strcmp(s.sub[4], "Yard") && !s.lobby_hears_all && s.max_users == 44);
     CHECK(s.max_bandwidth == 144000);
     DONE();

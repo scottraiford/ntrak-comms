@@ -77,8 +77,13 @@ static uint32_t rng_state = 12345;
 static void o_random(void *ctx, void *b, size_t n) { uint8_t *p = b; while (n--) { rng_state = rng_state * 1103515245u + 12345u; *p++ = (uint8_t)(rng_state >> 16); } }
 static int srv_events[5];
 static void o_event(void *ctx, const srv_event_t *ev) { srv_events[ev->kind]++; }
+static struct { int n, lasts; uint32_t session; int64_t seq; size_t len; uint8_t first; } mon;
+static void o_monitor(void *ctx, uint32_t session, int64_t seq, const uint8_t *opus, size_t len, bool last)
+{
+    mon.n++; mon.lasts += last; mon.session = session; mon.seq = seq; mon.len = len; mon.first = len ? opus[0] : 0;
+}
 static const srv_ops_t ops = { .tcp_send = o_tcp_send, .tcp_close = o_tcp_close, .udp_send = o_udp_send,
-                               .now_ms = o_now, .random = o_random, .event = o_event };
+                               .now_ms = o_now, .random = o_random, .event = o_event, .monitor = o_monitor };
 
 // ---- the client's transport ----
 static int t_connect(void *ctx, const char *host, uint16_t port)
@@ -320,6 +325,157 @@ int main(void)
                                                                      && ui[i].addr.ip == d->tcp.ip && ui[i].addr.port == d->tcp.port;
     CHECK(d_udp);
 
+    // ---- the monitored channels: what a user in any of them would hear ----
+    CHECK(srv_monitor(srv) == 0 && mon.n == 0);                     // none at create: nothing above reached it
+    srv_set_monitor(srv, 1u << 3);                                  // Blue, where b is
+    CHECK(srv_monitor(srv) == 1u << 3);
+    talk(a, 0xA5, 2);                                               // Red: not Blue's
+    CHECK(mon.n == 0);
+    talk(b, 0xB1, 3);
+    CHECK(mon.n == 3 && mon.lasts == 1 && mon.session == mumble_client_session(b->c));
+    CHECK(mon.len == 40 && mon.first == 0xB1 && mon.seq > 0);
+    srv_set_monitor(srv, 1u << 1);                                  // Lobby hears every channel under it
+    talk(a, 0xA6, 2);
+    talk(c, 0xC2, 2);
+    CHECK(mon.n == 7 && mon.session == mumble_client_session(c->c) && mon.first == 0xC2);
+    srv_set_monitor(srv, 1u << 2);                                  // Red, voice arriving over UDP
+    talk(d, 0xD2, 2);
+    CHECK(mon.n == 9 && mon.session == mumble_client_session(d->c) && mon.first == 0xD2);
+    talk(c, 0xC3, 2);                                               // Red does not hear Lobby
+    CHECK(mon.n == 9);
+    srv_set_monitor(srv, 1u << 2 | 1u << 3);                        // Red and Blue together
+    talk(b, 0xB2, 2);
+    CHECK(mon.n == 11 && mon.first == 0xB2);
+    srv_set_monitor(srv, 1u << 1 | 1u << 2);                        // Lobby and Red both hear Red: once each frame
+    talk(d, 0xD4, 2);
+    CHECK(mon.n == 13 && mon.first == 0xD4);
+    srv_set_monitor(srv, 0xffffffffu);                              // ids that are not channels are dropped
+    CHECK(srv_monitor(srv) == 0x3f);
+    srv_set_monitor(srv, 0);
+    talk(d, 0xD3, 2);
+    CHECK(mon.n == 13);
+    CHECK(a->voice_n == 9);                                         // d's three twos in Red reached a as usual
+
+    // ---- editing the tree while running: every client is told ----
+    {
+        uint32_t id = 0;
+        CHECK(srv_channel_add(srv, "Yard", &id) == NULL && id == 6);     // Red..Purple hold 2-5
+        pump(3, 1);
+        CHECK(srv_channel_count(srv) == 7);
+        CHECK(srv_channel_path(srv, 6, path, sizeof path) && !strcmp(path, "Lobby/Yard"));
+        CHECK(mumble_find_channel_path(a->c, "Lobby/Yard") == 6 && mumble_find_channel_path(d->c, "Lobby/Yard") == 6);
+        CHECK(srv_channel_add(srv, "Red", NULL) != NULL);                // the rules of the configuration
+        CHECK(srv_channel_add(srv, "Lobby", NULL) != NULL);
+        CHECK(srv_channel_add(srv, "a/b", NULL) != NULL);
+        CHECK(srv_channel_add(srv, "", NULL) != NULL);
+        CHECK(srv_channel_add(srv, "0123456789012345678901234567890123", NULL) != NULL);
+        CHECK(srv_channel_rename(srv, 6, "Siding") == NULL);
+        pump(3, 1);
+        CHECK(mumble_find_channel_path(a->c, "Lobby/Siding") == 6 && mumble_find_channel_path(a->c, "Lobby/Yard") < 0);
+        CHECK(srv_channel_rename(srv, 2, "Blue") != NULL);
+        CHECK(srv_channel_rename(srv, 1, "Siding") != NULL);
+        CHECK(srv_channel_rename(srv, 7, "Spur") != NULL);              // not a channel
+        CHECK(srv_channel_rename(srv, 0, "Red") == NULL);               // the root's name is in no path
+        CHECK(srv_channel_rename(srv, 0, cfg.root) == NULL);
+
+        join(b, "Lobby/Siding");                                     // removing a channel moves its users to Lobby
+        int moves = srv_events[SRV_EVT_MOVE];
+        srv_set_monitor(srv, 1u << 6 | 1u << 2);
+        CHECK(srv_channel_remove(srv, 1) != NULL && srv_channel_remove(srv, 0) != NULL);
+        CHECK(srv_channel_remove(srv, 6) == NULL);
+        pump(3, 1);
+        CHECK(mumble_client_channel(b->c) == 1);
+        CHECK(srv_events[SRV_EVT_MOVE] == moves + 1);
+        CHECK(mumble_find_channel_path(a->c, "Lobby/Siding") < 0 && !srv_channel_path(srv, 6, path, sizeof path));
+        CHECK(srv_monitor(srv) == 1u << 2);
+        CHECK(srv_channel_remove(srv, 6) != NULL);
+        CHECK(srv_channel_add(srv, "Yard", &id) == NULL && id == 6);     // the free id again
+        CHECK(srv_channel_remove(srv, 3) == NULL);                       // Blue: the others keep their ids
+        CHECK(srv_channel_path(srv, 4, path, sizeof path) && !strcmp(path, "Lobby/Green"));
+        CHECK(srv_channel_add(srv, "Blue", &id) == NULL && id == 3);
+        CHECK(srv_channel_remove(srv, 6) == NULL);
+        pump(3, 1);
+        CHECK(srv_channel_count(srv) == 6 && mumble_channel_count(a->c) == 6);
+        srv_set_monitor(srv, 0);
+        join(b, "Lobby/Blue");
+    }
+
+    // ---- access tokens: a locked channel admits, and lets Lobby hear, only users with its code ----
+    {
+        CHECK(srv_channel_set_token(srv, 1, "yard") != NULL);          // Lobby cannot be locked
+        CHECK(srv_channel_set_token(srv, 4, "ya,rd") != NULL);
+        CHECK(srv_channel_set_token(srv, 4, "0123456789012345678901234567890123") != NULL);
+        CHECK(srv_channel_set_token(srv, 9, "yard") != NULL);          // not a channel
+        CHECK(srv_channel_set_token(srv, 4, "yard") == NULL);          // Green
+        CHECK(!strcmp(srv_channel_token(srv, 4), "yard") && !strcmp(srv_channel_token(srv, 2), ""));
+        CHECK(mumble_join_channel(a->c, 4) == MUMBLE_OK);               // a has no code: refused, stays in Red
+        pump(3, 1);
+        CHECK(mumble_client_channel(a->c) == 2);
+        peer_t *e = client(5, "Demo 6", false);
+        pump(4, 1);
+        static const uint8_t both[] = { 0x1a, 5, 'o', 't', 'h', 'e', 'r', 0x1a, 4, 'y', 'a', 'r', 'd' };   // tokens: field 3, repeated
+        raw_send(e, MT_AUTHENTICATE, both, sizeof both, 64);           // as desktop Mumble sends its token list after joining
+        pump(2, 1);
+        join(e, "Lobby/Green");
+        int c_heard = c->voice_n, a_heard = a->voice_n, moves = srv_events[SRV_EVT_MOVE];
+        srv_set_monitor(srv, 1u << 4);
+        talk(e, 0xE1, 2);
+        CHECK(c->voice_n == c_heard);                                   // Lobby hears all, but not a locked channel without its code
+        CHECK(mon.n == 15 && mon.first == 0xE1);                        // the server's own monitor hears it
+        srv_set_monitor(srv, 0);
+        CHECK(srv_channel_set_token(srv, 2, "yard") == NULL);          // locking Red moves a and d, who lack the code, to Lobby
+        pump(3, 1);
+        CHECK(mumble_client_channel(a->c) == 1 && mumble_client_channel(d->c) == 1);
+        CHECK(srv_events[SRV_EVT_MOVE] == moves + 2);
+        join(e, "Lobby/Red");                                           // e has it
+        talk(e, 0xE2, 2);
+        CHECK(c->voice_n == c_heard && a->voice_n == a_heard);
+        {                                                               // a new token list without the code: to Lobby
+            static const uint8_t other[] = { 0x1a, 5, 'o', 't', 'h', 'e', 'r' }, yard[] = { 0x1a, 4, 'y', 'a', 'r', 'd' };   // field 3
+            int moved = srv_events[SRV_EVT_MOVE];
+            raw_send(e, MT_AUTHENTICATE, other, sizeof other, 64);     // as desktop Mumble sends when its list changes
+            pump(3, 1);
+            CHECK(mumble_client_channel(e->c) == 1 && srv_events[SRV_EVT_MOVE] == moved + 1);
+            raw_send(e, MT_AUTHENTICATE, yard, sizeof yard, 64);
+            pump(3, 1);
+            join(e, "Lobby/Red");
+            uint8_t many[(2 + 4) * (SRV_USER_TOKENS + 1)];             // "t00".."t15", then "yard": past the limit, ignored
+            size_t nm = 0;
+            for (int k = 0; k <= SRV_USER_TOKENS; k++) {
+                many[nm++] = 0x1a; many[nm++] = 3;
+                if (k < SRV_USER_TOKENS) { many[nm++] = 't'; many[nm++] = (uint8_t)('0' + k / 10); many[nm++] = (uint8_t)('0' + k % 10); }
+                else { many[nm - 1] = 4; memcpy(many + nm, "yard", 4); nm += 4; }
+            }
+            raw_send(e, MT_AUTHENTICATE, many, nm, 64);
+            pump(3, 1);
+            CHECK(mumble_client_channel(e->c) == 1 && srv_events[SRV_EVT_MOVE] == moved + 3);   // out, back in, out
+            CHECK(srv_channel_set_token(srv, 3, "t15") == NULL);       // the sixteenth counts
+            join(e, "Lobby/Blue");
+            CHECK(srv_channel_set_token(srv, 3, "") == NULL);
+            raw_send(e, MT_AUTHENTICATE, yard, sizeof yard, 64);
+            pump(3, 1);
+            join(e, "Lobby/Red");
+            moved = srv_events[SRV_EVT_MOVE] - 2;                       // keep the counts below as they were
+            raw_send(e, MT_AUTHENTICATE, yard, 0, 64);                 // an empty list clears them, as a station sends it
+            pump(3, 1);
+            CHECK(mumble_client_channel(e->c) == 1 && srv_events[SRV_EVT_MOVE] == moved + 3);   // out, back in, out
+            raw_send(e, MT_AUTHENTICATE, yard, sizeof yard, 64);
+            pump(3, 1);
+            join(e, "Lobby/Red");
+        }
+        CHECK(srv_channel_set_token(srv, 2, "") == NULL && srv_channel_set_token(srv, 4, "") == NULL);
+        talk(e, 0xE3, 2);                                               // open again: Lobby hears Red
+        CHECK(c->voice_n == c_heard + 2 && a->voice_n == a_heard + 2 && d->voice_n > 0);
+        join(a, "Lobby/Red");
+        join(d, "Lobby/Red");
+        mumble_client_destroy(e->c);
+        e->c = NULL;
+        e->open = false;
+        srv_conn_closed(srv, e->conn);
+        pump(2, 1);
+        CHECK(srv_user_count(srv) == 4);
+    }
+
     // ---- the server list's ping ----
     {
         uint8_t q[12] = { 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8 };
@@ -424,7 +580,7 @@ int main(void)
         CHECK(mvarint_decode(back + 1, (size_t)k - 1, &sess) && (uint32_t)sess == raw_session);
         CHECK(!memcmp(back + k - 4, "\x01\x02\x03\x04", 4));
     }
-    CHECK(a->voice_n == 3);                                         // and nobody else heard it
+    CHECK(a->voice_n == 11);                                        // and nobody else heard it (9, and 2 of e's from Lobby)
 
     // ---- silence: a connection that says nothing for 30 s is dropped ----
     clock_ms += 31000;

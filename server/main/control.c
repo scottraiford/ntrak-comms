@@ -1,6 +1,9 @@
 #include "control.h"
 #include "logsink.h"
 #include "voice.h"
+#if BOARD_SPEAKER
+#include "speaker.h"
+#endif
 
 #include <errno.h>
 #include <stdbool.h>
@@ -134,6 +137,13 @@ static void o_event(void *ctx, const srv_event_t *ev)
     else ESP_LOGI("event", "%s %s in %s", k[ev->kind], ev->name, ev->channel);
     logsink_event(ev);
 }
+
+#if BOARD_SPEAKER
+static void o_monitor(void *ctx, uint32_t session, int64_t seq, const uint8_t *opus, size_t len, bool last)
+{
+    speaker_voice(session, seq, opus, len, last);
+}
+#endif
 
 // ---------------------------------------------------------------- connections
 
@@ -307,7 +317,11 @@ esp_err_t control_start(const tls_identity_t *id, const srv_cfg_t *cfg)
     lock = xSemaphoreCreateMutex();
     if (!lock) return ESP_ERR_NO_MEM;
     srv_ops_t ops = { .tcp_send = o_tcp_send, .tcp_close = o_tcp_close, .udp_send = o_udp_send,
-                      .now_ms = o_now, .random = o_random, .log = o_log, .event = o_event };
+                      .now_ms = o_now, .random = o_random, .log = o_log, .event = o_event,
+#if BOARD_SPEAKER
+                      .monitor = o_monitor,
+#endif
+    };
     srv = srv_create(cfg, &ops);
     if (!srv) return ESP_ERR_NO_MEM;
 

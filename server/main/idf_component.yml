@@ -6,10 +6,17 @@
 ## MicroLink, the Tailscale client, only for the board that has one (the P4-ETH,
 ## main/board.h): MIT and BSD-3-Clause. A tailnet address is an ordinary lwIP
 ## interface to it, so nothing else in the server knows Tailscale is there.
+##
+## esp_codec_dev, Espressif's codec drivers (Apache-2.0), for the P4-ETH's
+## ES8311: the speaker that plays a monitored channel (main/speaker.c).
 dependencies:
   idf: ">=5.5"
   espressif/mdns: "^1.8"
   camm2325/microlink:
     version: "2.3.0"
+    rules:
+      - if: "target == esp32p4"
+  espressif/esp_codec_dev:
+    version: "^1.3.4"
     rules:
       - if: "target == esp32p4"

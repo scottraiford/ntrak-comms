@@ -21,6 +21,9 @@
 #if BOARD_TAILSCALE
 #include "tailscale.h"
 #endif
+#if BOARD_SPEAKER
+#include "speaker.h"
+#endif
 
 static const char *TAG = "web";
 
@@ -125,6 +128,7 @@ static esp_err_t get_schema(httpd_req_t *req)
         cJSON *go = cJSON_CreateObject();
         cJSON_AddStringToObject(go, "id", g[k].id);
         cJSON_AddStringToObject(go, "title", g[k].title);
+        if (g[k].live) cJSON_AddBoolToObject(go, "live", true);
         cJSON *fs = cJSON_AddArrayToObject(go, "fields");
         for (size_t i = 0; i < nf; i++) {
             if (strcmp(f[i].group, g[k].id) || !server_config_shown(&f[i], BOARD_CAPS)) continue;
@@ -283,10 +287,23 @@ static esp_err_t get_status(httpd_req_t *req)
     core_lock();
     srv_t *s = control_core();
     int n = s ? srv_users(s, u, cap) : 0;
-    int nch = s ? srv_channel_count(s) : 0;
-    for (int i = 0; i < nch; i++) {
+#if BOARD_SPEAKER
+    if (s && speaker_ready()) {                       // the PA system card: the channels it plays, by id, and its volume
+        cJSON *mo = cJSON_AddArrayToObject(root, "monitor");
+        for (int i = 0; i < SRV_CHANNELS_MAX; i++) if (srv_monitor(s) >> i & 1) cJSON_AddItemToArray(mo, cJSON_CreateNumber(i));
+        cJSON_AddNumberToObject(root, "volume", speaker_volume());
+    }
+#endif
+    cJSON_AddNumberToObject(root, "channelsMax", SRV_SUBCHANNELS_MAX);           // under Lobby
+    cJSON_AddBoolToObject(root, "lobbyHearsAll", running.lobby_hears_all);
+    for (int i = 0; s && i < SRV_CHANNELS_MAX; i++) {                            // by id: ids have gaps once one is removed
         char path[2 * SRV_NAME_MAX];
-        if (srv_channel_path(s, (uint32_t)i, path, sizeof path)) cJSON_AddItemToArray(chans, cJSON_CreateString(path));
+        if (!srv_channel_path(s, (uint32_t)i, path, sizeof path)) continue;
+        cJSON *co = cJSON_CreateObject();
+        cJSON_AddNumberToObject(co, "id", i);
+        cJSON_AddStringToObject(co, "path", path);
+        cJSON_AddStringToObject(co, "token", srv_channel_token(s, (uint32_t)i));   // the page is the place it is set
+        cJSON_AddItemToArray(chans, co);
     }
     core_unlock();
     cJSON_AddNumberToObject(root, "uptime", (double)(esp_timer_get_time() / 1000000));
@@ -426,6 +443,159 @@ static esp_err_t post_restart(httpd_req_t *req)
     restart_soon();
     return ESP_OK;
 }
+
+// A small JSON body, whole, NUL-terminated.
+static esp_err_t read_body(httpd_req_t *req, char *buf, size_t cap)
+{
+    if (req->content_len == 0 || req->content_len >= cap) return ESP_FAIL;
+    size_t got = 0;
+    while (got < req->content_len) {
+        int n = httpd_req_recv(req, buf + got, req->content_len - got);
+        if (n == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        if (n <= 0) return ESP_FAIL;
+        got += (size_t)n;
+    }
+    buf[got] = 0;
+    return ESP_OK;
+}
+
+// The "On the air" card edits the channels while the server runs: {"add": name},
+// {"rename": id, "name": name}, {"remove": id} or {"lock": id, "token": token} (an
+// empty token opens it). Every client is told at once (srv_channel_*; a removed
+// channel's users move to Lobby, as do a locked one's without the token), and the change is
+// saved to the configuration, running and saved alike, so it asks for no restart.
+// Configuration slots by id: 0 the server name, 1 Lobby, 2 + i channel i + 1.
+static char *channel_slot(server_config_t *c, uint32_t id) { return id == 0 ? c->root : id == 1 ? c->lobby : c->sub[id - 2]; }
+static char *token_slot(server_config_t *c, uint32_t id) { return c->sub_token[id - 2]; }   // ids 2 and up
+
+static esp_err_t post_channel(httpd_req_t *req)
+{
+    char body[200];
+    if (read_body(req, body, sizeof body) != ESP_OK) return reply_text(req, "400 Bad Request", "Expected a channel change.");
+    cJSON *in = cJSON_Parse(body);
+    cJSON *add = cJSON_GetObjectItem(in, "add"), *ren = cJSON_GetObjectItem(in, "rename"),
+          *rem = cJSON_GetObjectItem(in, "remove"), *nm = cJSON_GetObjectItem(in, "name"),
+          *lock = cJSON_GetObjectItem(in, "lock"), *cd = cJSON_GetObjectItem(in, "token");
+    enum { NONE, ADD, RENAME, REMOVE, LOCK } op = cJSON_IsString(add) ? ADD : cJSON_IsNumber(ren) && cJSON_IsString(nm) ? RENAME
+                                                : cJSON_IsNumber(rem) ? REMOVE : cJSON_IsNumber(lock) && cJSON_IsString(cd) ? LOCK : NONE;
+    char name[SRV_NAME_MAX] = "";                        // a longer one is refused, as the core would
+    char token[SRV_TOKEN_MAX] = "";
+    uint32_t id = 0;
+    bool len_ok = true;
+    if (op == ADD || op == RENAME) {
+        const char *v = op == ADD ? add->valuestring : nm->valuestring;
+        len_ok = strlen(v) < sizeof name;
+        snprintf(name, sizeof name, "%s", v);
+    }
+    if (op == LOCK) {
+        len_ok = strlen(cd->valuestring) < sizeof token;
+        snprintf(token, sizeof token, "%s", cd->valuestring);
+    }
+    if (op == RENAME || op == REMOVE || op == LOCK) {
+        int v = (op == RENAME ? ren : op == REMOVE ? rem : lock)->valueint;
+        id = v < 0 || v >= SRV_CHANNELS_MAX ? SRV_CHANNELS_MAX : (uint32_t)v;
+    }
+    cJSON_Delete(in);
+    if (op == NONE) return reply_text(req, "400 Bad Request", "Expected a channel change.");
+    if (!len_ok) return reply_text(req, "400 Bad Request", op == LOCK ? "That access token is too long" : "That name is too long");
+
+    char before[2 * SRV_NAME_MAX] = "", after[2 * SRV_NAME_MAX] = "";
+    const char *why;
+#if BOARD_SPEAKER
+    static char pa[SPEAKER_PATHS_MAX];                    // the httpd task only
+#endif
+    core_lock();
+    srv_t *s = control_core();
+    if (!s) why = "The server is not running.";
+    else {
+        if (op != ADD) srv_channel_path(s, id, before, sizeof before);
+        why = op == ADD ? srv_channel_add(s, name, &id) : op == RENAME ? srv_channel_rename(s, id, name)
+            : op == REMOVE ? srv_channel_remove(s, id) : srv_channel_set_token(s, id, token);
+        if (!why && op != REMOVE) srv_channel_path(s, id, after, sizeof after);
+#if BOARD_SPEAKER
+        if (!why && speaker_ready()) speaker_paths(s, pa, sizeof pa);
+#endif
+    }
+    core_unlock();
+    if (why) return reply_text(req, "400 Bad Request", why);
+
+    char m[256];
+    size_t k = srv_syslog_kv(m, sizeof m, 0, "event", op == ADD ? "added" : op == RENAME ? "renamed" : op == REMOVE ? "removed"
+                                                    : token[0] ? "locked" : "opened");   // never the token itself
+    if (op != ADD && op != LOCK) k = srv_syslog_kv(m, sizeof m, k, op == RENAME ? "from" : "path", before);
+    if (op != REMOVE) k = srv_syslog_kv(m, sizeof m, k, op == RENAME ? "to" : "path", after);
+    logsink_line(SRV_LOG_NOTICE, "channel", m);
+
+    if (op == LOCK) {
+        snprintf(token_slot(&running, id), SRV_TOKEN_MAX, "%s", token);
+        snprintf(token_slot(&saved, id), SRV_TOKEN_MAX, "%s", token);
+    } else {
+        snprintf(channel_slot(&running, id), SRV_NAME_MAX, "%s", op == REMOVE ? "" : name);
+        snprintf(channel_slot(&saved, id), SRV_NAME_MAX, "%s", op == REMOVE ? "" : name);
+        if (op != RENAME) { token_slot(&running, id)[0] = 0; token_slot(&saved, id)[0] = 0; }   // a new or removed channel is open
+    }
+#if BOARD_SPEAKER
+    if (speaker_ready() && (op == RENAME || op == REMOVE)) speaker_save(pa);   // the PA system keeps channels by path
+#endif
+    if (config_save(&saved) != ESP_OK)
+        return reply_text(req, "500 Internal Server Error", "Changed, but it could not be saved: it lasts only until the server restarts.");
+    return reply_text(req, "200 OK", "Done.");
+}
+
+#if BOARD_SPEAKER
+// The PA system card: {"channels": [indexes in /api/status's channels], "volume":
+// 0..100}, either or both. Any set of channels, none to silence it. Kept in NVS
+// (speaker_save) for the next boot.
+static esp_err_t post_speaker(httpd_req_t *req)
+{
+    char body[256];
+    if (read_body(req, body, sizeof body) != ESP_OK) return reply_text(req, "400 Bad Request", "Expected channels or a volume.");
+    if (!speaker_ready()) return reply_text(req, "503 Service Unavailable", "The speaker is not working.");
+    cJSON *in = cJSON_Parse(body);
+    cJSON *chs = cJSON_GetObjectItem(in, "channels"), *vol = cJSON_GetObjectItem(in, "volume");
+    bool ok = cJSON_IsObject(in) && (chs || vol) && (!chs || cJSON_IsArray(chs)) && (!vol || cJSON_IsNumber(vol));
+    uint32_t want = 0;
+    cJSON *c;
+    if (ok && chs) cJSON_ArrayForEach(c, chs) {
+        if (!cJSON_IsNumber(c) || c->valueint < 0 || c->valueint >= SRV_CHANNELS_MAX) { ok = false; break; }
+        want |= 1u << c->valueint;
+    }
+    int v = vol ? vol->valueint : -1;
+    cJSON_Delete(in);
+    if (!ok) return reply_text(req, "400 Bad Request", "Expected channels or a volume.");
+
+    bool vol_changed = v >= 0 && v != speaker_volume();
+    if (vol_changed) {
+        speaker_set_volume(v);
+        char m[48];
+        snprintf(m, sizeof m, "event=\"volume\" volume=%d", speaker_volume());
+        logsink_line(SRV_LOG_INFO, "pa", m);
+    }
+    static char paths[SPEAKER_PATHS_MAX];             // the httpd task only
+    uint32_t was = 0, now = 0;
+    core_lock();
+    srv_t *s = control_core();
+    if (s) {
+        was = srv_monitor(s);
+        if (chs) srv_set_monitor(s, want);
+        now = srv_monitor(s);
+        speaker_paths(s, paths, sizeof paths);
+    }
+    core_unlock();
+    if (!s) return reply_text(req, "503 Service Unavailable", "The server is not running.");
+    if (now != was) {
+        speaker_play(now != 0);
+        static char m[SPEAKER_PATHS_MAX + 32];
+        if (now) {
+            snprintf(m, sizeof m, "event=\"on\" channels=\"%s\"", paths);
+            for (char *p = m; (p = strchr(p, '\n')); ) *p++ = ',';
+        } else snprintf(m, sizeof m, "event=\"off\"");
+        logsink_line(SRV_LOG_NOTICE, "pa", m);
+    }
+    if (vol_changed || now != was) speaker_save(paths);    // flash: outside the core's lock
+    return reply_text(req, "200 OK", "Done.");
+}
+#endif
 
 // ---------------------------------------------------------------- certificate
 
@@ -578,6 +748,7 @@ esp_err_t web_start(const tls_identity_t *id, const server_config_t *run, uint16
         { .uri = "/api/log",     .method = HTTP_GET,  .handler = get_log },
         { .uri = "/api/restart", .method = HTTP_POST, .handler = post_restart },
         { .uri = "/api/certificate", .method = HTTP_POST, .handler = post_certificate },
+        { .uri = "/api/channel", .method = HTTP_POST, .handler = post_channel },
         { .uri = "/ota",         .method = HTTP_POST, .handler = post_image },
         { .uri = "/ota",         .method = HTTP_GET,  .handler = get_redirect_root },
     };
@@ -585,6 +756,10 @@ esp_err_t web_start(const tls_identity_t *id, const server_config_t *run, uint16
 #if BOARD_WIFI
     static const httpd_uri_t scan_uri = { .uri = "/api/scan", .method = HTTP_POST, .handler = post_scan };
     httpd_register_uri_handler(h, &scan_uri);
+#endif
+#if BOARD_SPEAKER
+    static const httpd_uri_t speaker_uri = { .uri = "/api/speaker", .method = HTTP_POST, .handler = post_speaker };
+    httpd_register_uri_handler(h, &speaker_uri);
 #endif
     ESP_LOGI(TAG, "page on port %d", cfg.server_port);
     return ESP_OK;

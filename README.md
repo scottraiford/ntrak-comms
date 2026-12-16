@@ -25,10 +25,11 @@ Android). What exists:
   SNTP (DHCP's server, then a configured one) for the clock on the configuration screen, syslog
   of every connection, join, PTT and configuration event as `key="value"` lines over UDP, and the
   whole station as a macOS app for demos and testing.
-- The server (`server/`, `docs/server.md`): channels, voice relay over UDP or the TLS tunnel,
+- The server (`server/`, `docs/server.md`): channels (edited live, each optionally locked with an
+  access token that clients present), voice relay over UDP or the TLS tunnel,
   discovery, an always-on page with settings, live status, a log and firmware upload (opened
-  only by someone at the server), syslog, and on the P4-ETH Tailscale and voice encryption on
-  the chip's AES engine.
+  only by someone at the server), syslog, and on the P4-ETH Tailscale, voice encryption on
+  the chip's AES engine and a PA system: a speaker that plays the channels picked on the page.
 - About 3,000 host checks across fifteen test programs, two host stations relaying real voice
   through the development server, a voice load test for the server, and a headless tour of
   every screen. The board support layer is a transcription of M5's sources, still being checked

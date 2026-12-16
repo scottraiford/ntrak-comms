@@ -16,10 +16,12 @@
 // ops callback. Not thread-safe: one caller at a time (the device glue holds a
 // mutex, so voice can be handled on its own task).
 //
-// Channels are a fixed tree made at create: the root (id 0), Lobby (id 1, under
-// the root) and up to SRV_SUBCHANNELS_MAX channels under Lobby (ids 2...).
-// Stations name them by path, "Lobby/Red". Users arrive in Lobby. With
-// lobby_hears_all, voice in a channel under Lobby also reaches Lobby's users.
+// Channels are a two-level tree: the root (id 0), Lobby (id 1, under the root)
+// and up to SRV_SUBCHANNELS_MAX channels under Lobby, each at a fixed id: cfg.sub[i]
+// is id 2 + i, so adding or removing one never renumbers another. Stations name
+// them by path, "Lobby/Red". Users arrive in Lobby. With lobby_hears_all, voice in
+// a channel under Lobby also reaches Lobby's users. The page edits the tree while
+// running (srv_channel_add/_rename/_remove) and every client is told.
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -33,6 +35,8 @@
 #define SRV_TEXT_MAX        512       // ServerConfig.message_length
 #define SRV_TIMEOUT_MS    30000       // nothing from a client in this long: dropped
 #define SRV_VERSION   0x00010400u     // 1.4.0: keeps 1.5 clients on legacy voice framing
+#define SRV_TOKEN_MAX        32       // an access token, with its NUL
+#define SRV_USER_TOKENS      16       // the access tokens kept per user, as many as a station keeps; more are ignored
 
 typedef struct {
     uint32_t ip;                      // IPv4, host byte order
@@ -66,12 +70,19 @@ typedef struct {
     void     (*random)(void *ctx, void *buf, size_t len);
     void     (*log)(void *ctx, int level, const char *msg);     // 0 error .. 3 debug; may be NULL
     void     (*event)(void *ctx, const srv_event_t *ev);        // may be NULL
+    // Voice heard in the monitored channels (srv_set_monitor), decrypted: the
+    // talker's session, its sequence (10 ms units), one Opus frame and whether it
+    // ends the transmission. Once per frame however many monitored channels hear
+    // it. Called from inside srv_udp or srv_conn_data, so under the caller's lock:
+    // it must not block. May be NULL.
+    void     (*monitor)(void *ctx, uint32_t session, int64_t sequence, const uint8_t *opus, size_t len, bool last);
 } srv_ops_t;
 
 typedef struct {
     char     root[SRV_NAME_MAX];      // the root's name; stations' paths do not include it
     char     lobby[SRV_NAME_MAX];
     char     sub[SRV_SUBCHANNELS_MAX][SRV_NAME_MAX];   // empty entries are skipped
+    char     sub_token[SRV_SUBCHANNELS_MAX][SRV_TOKEN_MAX];   // each one's access token; empty: open to all
     bool     lobby_hears_all;
     uint16_t max_users;               // authenticated users; at least 1
     uint32_t max_bandwidth;           // bits/s per client, announced in ServerSync
@@ -111,5 +122,33 @@ typedef struct {
 int  srv_user_count(const srv_t *s);                                  // authenticated
 int  srv_talking(const srv_t *s);                                     // users transmitting now
 int  srv_users(const srv_t *s, srv_user_info_t *out, int cap);        // fills, returns the count
-int  srv_channel_count(const srv_t *s);
+int  srv_channel_count(const srv_t *s);                                // channels in use
+// False for an id that is not a channel now; ids run 0 .. SRV_CHANNELS_MAX - 1.
 bool srv_channel_path(const srv_t *s, uint32_t id, char *buf, size_t cap);
+
+// Editing the tree while running, as the page does. Names follow the same rules
+// as the configuration (server_config_check): present, shorter than
+// SRV_NAME_MAX, no '/', and under Lobby unique and not Lobby's name; the root's
+// may repeat one. Each returns NULL once every client has been told
+// (ChannelState, or ChannelRemove after moving the channel's users to Lobby,
+// which they hear as a move), else why not. The caller saves the result.
+const char *srv_channel_add(srv_t *s, const char *name, uint32_t *id);     // under Lobby, the first free id
+const char *srv_channel_rename(srv_t *s, uint32_t id, const char *name);   // the root, Lobby or a channel
+const char *srv_channel_remove(srv_t *s, uint32_t id);                     // a channel under Lobby
+
+// Access tokens (Mumble's access tokens). A channel under Lobby may have one; a
+// user may then enter it, and hear it from Lobby with lobby_hears_all, only if
+// the code is among the tokens its Authenticate carried (a later Authenticate
+// replaces them, as Mumble clients send when their list changes). Matched
+// exactly, case and all. Setting a code moves the channel's users who lack it to
+// Lobby. A code is shorter than SRV_TOKEN_MAX and has no ',' (stations list theirs
+// separated by commas); empty opens the channel. The monitor (ops.monitor) is the
+// server's own and hears every channel.
+const char *srv_channel_set_token(srv_t *s, uint32_t id, const char *token);
+const char *srv_channel_token(const srv_t *s, uint32_t id);                // "" when open or not a channel
+
+// The monitored channels, a bit per channel id (bit 0 the root): what a user in
+// any of them would hear (lobby_hears_all included) also goes to ops.monitor.
+// Bits for ids that are not channels are dropped. None at create.
+void     srv_set_monitor(srv_t *s, uint32_t channels);
+uint32_t srv_monitor(const srv_t *s);

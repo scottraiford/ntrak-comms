@@ -28,10 +28,23 @@ button.o{background:var(--orange)}button.r{background:var(--red)}button:disabled
 #msg{font-weight:700;color:var(--green)}#msg.err{color:var(--red)}
 .chans{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}
 .chan{border:1px solid var(--line);border-radius:8px;padding:10px 12px}
-.chan h3{margin:0 0 6px;font:700 16px Battambang,Georgia,serif;color:var(--green)}
+.chan h3{margin:0 0 6px;font:700 16px Battambang,Georgia,serif;color:var(--green);display:flex;align-items:center;gap:6px}
+.chan .nm{cursor:text;border-bottom:1px dashed transparent;flex:1}.chan .nm:hover{border-bottom-color:#bbb}
+.chan h3 input{font:inherit;color:var(--ink);padding:1px 6px;flex:1}
+.chan .del{background:none;color:#999;padding:2px 4px;border-radius:6px;line-height:0}.chan .del:hover{color:var(--red);background:#fbe9e5}
+.chan .del svg{width:16px;height:16px}
+#chanMsg{color:var(--red);font-weight:700}
+.chan .lock{color:var(--orange);line-height:0}.chan .lock svg{width:15px;height:15px}
+.chan .tok{display:flex;align-items:center;gap:8px;margin:6px 0;font-size:13px;color:#777}
+.chan .tok input{flex:1;min-width:0;font-size:13px;padding:3px 6px}
 .chan ul{list-style:none;margin:0;padding:0}.chan li{display:flex;justify-content:space-between;gap:8px}
 .chan .none{color:#999}
 .chan .who{cursor:help;border-bottom:1px dotted #bbb}
+.picks{list-style:none;margin:0 0 14px;padding:0;border:1px solid var(--line);border-radius:8px;max-width:460px}
+.picks li{border-bottom:1px solid var(--line)}.picks li:last-child{border-bottom:0}
+.picks label{display:flex;gap:10px;align-items:center;margin:0;padding:6px 12px;font-weight:400;cursor:pointer}
+.picks input{width:auto;margin:0}.picks .path{margin-left:auto}.picks input,.vol input{accent-color:var(--green)}
+.vol{align-items:center;max-width:460px}.vol label{margin:0}.vol input{flex:1;padding:0}#volv{min-width:3em;text-align:right}
 .talk{color:#fff;background:var(--red);border-radius:10px;padding:0 8px;font-size:13px}
 .path{color:#999;font-size:13px}
 code{font-size:13px;word-break:break-all;background:#f4f4f4;padding:2px 5px;border-radius:4px}
@@ -51,7 +64,15 @@ code{font-size:13px;word-break:break-all;background:#f4f4f4;padding:2px 5px;bord
 <div class="card warn" id="restartCard" hidden><b>Saved changes are waiting for a restart.</b>
   <button type="button" class="r" id="restart2">Restart now</button></div>
 <div class="card" id="tsCard" hidden><h2>Tailscale</h2><p id="ts"></p></div>
-<div class="card"><h2>On the air</h2><div class="chans" id="chans"></div></div>
+<div class="card"><h2>On the air</h2><div class="chans" id="chans"></div>
+<div class="bar" style="margin-top:14px"><button type="button" class="o" id="addChan">Add channel</button>
+<small style="display:inline">Click a channel's name to rename it. Changes reach everyone at once and are kept.</small>
+<span id="chanMsg"></span></div></div>
+<div class="card" id="spkCard" hidden><h2>PA system</h2>
+<p>The speaker connected to the server plays what someone in each ticked channel would hear.
+These choices are kept when the server restarts.</p>
+<ul class="picks" id="spkChans"></ul>
+<div class="row vol"><label for="vol">Volume</label><input type="range" id="vol" min="0" max="100" step="5"><span id="volv"></span></div></div>
 <div class="card"><h2>Log</h2>
 <div class="row"><div><input id="logq" placeholder="Filter: a station, an event, a channel..." autocomplete="off"></div></div>
 <div class="log" id="log"><div class="none">Nothing logged yet.</div></div>
@@ -160,21 +181,162 @@ function antennaText(a) {
 
 // Every channel with who is in it, refreshed every two seconds.
 async function live() {
-  try { const S2 = await (await fetch('/api/state')).json(); if (S2.otaOpen !== T.otaOpen) { T = S2; fwCard(); } } catch (e) {}
+  try {
+    const S2 = await (await fetch('/api/state')).json();
+    if (S2.otaOpen !== T.otaOpen || S2.name !== T.name) { T = S2; status(); }
+  } catch (e) {}
   let L;
+  const g = spkGen;
   try { L = await (await fetch('/api/status')).json(); } catch (e) { return; }
   $('#status').innerHTML = (L.clock ? `<span>${esc(L.clock)}</span>` : '') + `<span>Firmware ${esc(T.version)}</span><span>Up ${dur(L.uptime)}</span>` +
     `<span>${L.users.length} of ${T.maxUsers} users</span><span>${L.free / 1024 | 0} KB free</span>` +
     antennaText(L.antenna) + ethText(L.ethernet) + tsCard(L.tailscale);
-  $('#chans').innerHTML = L.channels.filter(c => c !== '/' || L.users.some(u => u.channel === '/')).map(c => {
-    const us = L.users.filter(u => u.channel === c);
-    const name = c === '/' ? (T.name || 'Root') : c.split('/').pop();
+  chanList = L;
+  if (!editing) renderChans();
+  if (g === spkGen) speakerCard(L);                                    // not a state from before the last change
+}
+
+// The channel cards. Names rename in place (click, type, Enter; Esc gives up), channels under
+// Lobby have a delete button and an access token (Enter or leaving the field sets it, empty opens
+// the channel), and "Add channel" adds one under Lobby - each confirmed, each live for everyone
+// at once (/api/channel). The refresh leaves the cards alone while a name or token is open.
+let chanList, editing = false;
+const chanName = c => c.id === 0 ? (T.name || 'Root') : c.path.split('/').pop();
+const TRASH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ' +
+  'aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6"/></svg>';
+const LOCK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ' +
+  'aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
+function renderChans() {
+  const L = chanList;
+  $('#chans').innerHTML = L.channels.map(c => {
+    const us = L.users.filter(u => u.channel === c.path);
     const items = us.length ? us.map(u => `<li><span class="who" title="${esc(u.ip)}">${esc(u.name)}${u.mute ? ' (muted)' : ''}</span>` +
         `<span>${u.talking ? '<span class="talk">talking</span>' : `<span class="path">${u.udp ? 'UDP' : 'TCP'}</span>`}</span></li>`).join('')
       : '<li class="none">nobody</li>';
-    return `<div class="chan"><h3>${esc(name)}</h3><div class="path">${esc(c)}</div><ul>${items}</ul></div>`;
+    const del = c.id >= 2 ? `<button type="button" class="del" title="Delete this channel" aria-label="Delete ${esc(chanName(c))}">${TRASH}</button>` : '';
+    const lock = c.token ? `<span class="lock" title="Only those with its access token can enter" role="img" aria-label="Locked">${LOCK}</span>` : '';
+    const tok = c.id >= 2 ? `<label class="tok">Access token <input type="text" maxlength="31" value="${esc(c.token)}" ` +
+        `placeholder="None: open to all" spellcheck="false" autocomplete="off"></label>` : '';
+    return `<div class="chan" data-id="${c.id}"><h3><span class="nm" title="Click to rename">${esc(chanName(c))}</span>${lock}${del}</h3>` +
+      `<div class="path">${c.id === 0 ? 'Server root channel' : c.id === 1 ? 'Lobby' : esc(c.path)}</div>${tok}<ul>${items}</ul></div>`;
   }).join('');
+  const subs = L.channels.filter(c => c.id >= 2).length;
+  $('#addChan').disabled = subs >= L.channelsMax;
+  $('#addChan').title = subs >= L.channelsMax ? `There is room for ${L.channelsMax} channels under Lobby` : '';
 }
+async function chanSend(body) {
+  $('#chanMsg').textContent = '';
+  try {
+    const r = await fetch('/api/channel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (!r.ok) $('#chanMsg').textContent = await r.text();
+  } catch (e) { $('#chanMsg').textContent = 'Failed: ' + e; }
+  await live();
+}
+function renameConfirm(c, to) {
+  if (c.id === 0) return confirm(`Rename the server's own channel from "${chanName(c)}" to "${to}"? Everyone connected sees the new name at once.`);
+  if (c.id === 1) {
+    const ex = chanList.channels.find(x => x.id >= 2);
+    return confirm(`Rename "${chanName(c)}" to "${to}"? The paths of the channels under it change too` +
+                   (ex ? ` (${ex.path} becomes ${to}/${chanName(ex)})` : '') + `, so stations' buttons must be set again.`);
+  }
+  const was = c.path, now = c.path.replace(/[^/]*$/, to);
+  return confirm(`Rename "${chanName(c)}" to "${to}"? Everyone connected sees it at once. Stations with a button on ${was} ` +
+                 `must be set to ${now}.`);
+}
+$('#chans').onclick = e => {
+  const card = e.target.closest('.chan');
+  if (!card) return;
+  const c = chanList.channels.find(x => x.id === +card.dataset.id);
+  if (!c) return;
+  if (e.target.closest('.del')) {
+    const n = chanList.users.filter(u => u.channel === c.path).length;
+    if (confirm(`Delete "${chanName(c)}"?` + (n ? ` ${n === 1 ? 'The person in it moves' : 'The ' + n + ' people in it move'} to ${chanList.channels[1].path}.` : '') +
+                ` Stations with a button on ${c.path} lose that button's channel.`)) chanSend({ remove: c.id });
+    return;
+  }
+  const nm = e.target.closest('.nm');
+  if (!nm || editing) return;
+  editing = true;
+  const box = document.createElement('input');
+  box.value = chanName(c);
+  box.maxLength = 31;
+  box.setAttribute('aria-label', 'New name for ' + chanName(c));
+  nm.replaceWith(box);
+  box.focus();
+  box.select();
+  let done = false;
+  const finish = async keep => {
+    if (done) return;
+    done = true;
+    const to = box.value.trim();
+    if (keep && to && to !== chanName(c) && renameConfirm(c, to)) { editing = false; await chanSend({ rename: c.id, name: to }); return; }
+    editing = false;
+    renderChans();
+  };
+  box.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); finish(true); } else if (ev.key === 'Escape') finish(false); };
+  box.onblur = () => finish(true);
+};
+// The access token field: open while focused, set on Enter or leaving it, put back on Esc.
+function tokenConfirm(c, to) {
+  if (!to) return confirm(`Open "${chanName(c)}" to everyone? Any station or client can then enter it.`);
+  return confirm(`Lock "${chanName(c)}" with the access token "${to}"? Only stations and clients given this token can enter it` +
+                 (chanList.lobbyHearsAll ? ` or hear it from ${chanList.channels[1].path}` : '') +
+                 `; anyone in it now without the token moves to ${chanList.channels[1].path}.`);
+}
+$('#chans').addEventListener('focusin', e => { if (e.target.closest('.tok')) editing = true; });
+$('#chans').addEventListener('keydown', e => {
+  const box = e.target.closest('.tok input');
+  if (!box) return;
+  if (e.key === 'Enter') { e.preventDefault(); box.blur(); }
+  else if (e.key === 'Escape') { box.dataset.cancel = '1'; box.blur(); }
+});
+$('#chans').addEventListener('focusout', async e => {
+  const box = e.target.closest('.tok input');
+  if (!box) return;
+  const c = chanList.channels.find(x => x.id === +box.closest('.chan').dataset.id);
+  const to = box.value.trim();
+  editing = false;
+  if (c && !box.dataset.cancel && to !== c.token) {
+    if (to.includes(',')) { $('#chanMsg').textContent = "An access token cannot contain ',': lists of them are written with commas"; renderChans(); return; }
+    if (tokenConfirm(c, to)) { await chanSend({ lock: c.id, token: to }); return; }
+  }
+  renderChans();
+});
+$('#addChan').onclick = () => {
+  const name = (prompt(`Name of the new channel, under ${chanList ? chanList.channels[1].path : 'Lobby'}:`) || '').trim();
+  if (name) chanSend({ add: name });
+};
+
+// The PA system card, on a server with a speaker (monitor present): any channels at once, and the
+// volume. The list is rebuilt only when the channels change; otherwise each refresh only
+// reflects the server's state, leaving alone what is being changed right now.
+let spkBusy = false, spkGen = 0, spkSig = '';
+function speakerCard(L) {
+  $('#spkCard').hidden = !L.monitor;
+  if (!L.monitor) return;
+  const sig = L.channels.map(c => c.id + ':' + c.path + ':' + chanName(c)).join('|');   // rebuilt when channels change
+  if (sig !== spkSig) {
+    spkSig = sig;
+    $('#spkChans').innerHTML = L.channels.map(c => `<li><label><input type="checkbox" data-ch="${c.id}">` +
+        `${esc(chanName(c))}<span class="path">${c.id === 0 ? '' : esc(c.path)}</span></label></li>`).join('');
+  }
+  if (spkBusy) return;
+  for (const b of document.querySelectorAll('#spkChans input')) b.checked = L.monitor.includes(+b.dataset.ch);
+  if (document.activeElement !== $('#vol')) $('#vol').value = L.volume;
+  $('#volv').textContent = $('#vol').value;
+}
+async function speakerSend(body) {
+  spkBusy = true;
+  spkGen++;
+  try { await fetch('/api/speaker', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); }
+  catch (e) {}
+  spkBusy = false;
+  live();
+}
+$('#spkChans').onchange = () =>
+  speakerSend({ channels: [...document.querySelectorAll('#spkChans input:checked')].map(b => +b.dataset.ch) });
+$('#vol').oninput = () => { $('#volv').textContent = $('#vol').value; };
+$('#vol').onchange = () => speakerSend({ volume: +$('#vol').value });
 
 // The log: fetched incrementally, kept newest first, parsed from RFC 5424 where it can be.
 let logNext = 0, logRows = [];
@@ -224,7 +386,7 @@ function field(f) {
 function render() {
   status();
   let h = '';
-  for (const g of S.groups) h += `<div class="card"><h2>${esc(g.title)}</h2><div class="grid">${g.fields.map(field).join('')}</div></div>`;
+  for (const g of S.groups) if (!g.live) h += `<div class="card"><h2>${esc(g.title)}</h2><div class="grid">${g.fields.map(field).join('')}</div></div>`;
   h += `<div class="card bar"><button type="submit">Save</button><span id="msg"></span>` +
        `<small style="display:inline">Saved settings take effect when the server restarts.</small></div>`;
   $('#f').innerHTML = h;
@@ -243,6 +405,7 @@ function render() {
 function collect() {
   const o = {};
   for (const g of S.groups) for (const f of g.fields) {
+    if (g.live) continue;                                // "On the air" saves those as they change; the form has none
     const el = document.querySelector(`#f [name="${f.key}"]`);
     o[f.key] = f.kind === 'number' || f.kind === 'choice' ? +el.value : el.value;
   }

@@ -49,6 +49,12 @@ it, and nothing else uses the ADC.
 Sockets: Tailscale holds about four (WireGuard, STUN, the coordination server, the relay), so
 `control.h` keeps 16 back instead of 10 and the P4-ETH takes **38 users** to the XIAO's 44.
 
+Audio, from the schematic: an **ES8311** codec on I2C (SDA 7, SCL 8, address 0x18) and I2S
+(MCLK 13, BCLK 12, LRCK 10, the codec's DAC input on 9, its ADC output on 11), into an
+**NS4150B** amplifier on 5 V whose enable is GPIO53 (pulled low: off until driven), driving
+the 2-pin MX1.25 **SPK** connector. An analog microphone feeds the codec; it is not used. The
+server plays the channels picked on its page there (see "The PA system").
+
 ## Decisions
 
 - **TLS.** 1.2 only, one cipher suite (ECDHE-ECDSA-AES128-GCM-SHA256), P-256 only. The key is
@@ -144,7 +150,8 @@ firmware prints a status line every 10 s until WiFi is up, then every minute.
   reconnecting before its old connection times out). UserState moves and self-mute/deaf are
   relayed; text goes to the channels and users named; Ping is answered with the UDP cipher's
   counters; a client's CryptSetup resyncs or asks for the server's nonce; PermissionQuery is
-  answered "everyone may"; channel edits and kicks are refused. Voice is validated, stamped with
+  answered "everyone may", less Enter on a channel whose access token the client lacks ("Access
+  tokens" below); channel edits and kicks are refused. Voice is validated, stamped with
   the talker's session and sent over UDP to clients whose UDP works (an address is learned by
   whichever user from that IP can decrypt the datagram) and through the tunnel to the rest.
   Target 31 loops back; whispers are dropped; the 12-byte server-list ping is answered. Nothing
@@ -155,7 +162,7 @@ firmware prints a status line every 10 s until WiFi is up, then every minute.
 - **Tests.** `make server-test` runs the core against the stations' own client in one process
   (memory pipes for TLS and UDP): sync, channel paths, isolation, Lobby hearing its channels,
   UDP learning, the user limit, name replacement, split frames, oversized messages, text,
-  loopback, refused channel edits, the list ping, the timeout. `make server-itest` runs the
+  loopback, refused channel edits, live channel edits, access tokens, the list ping, the timeout. `make server-itest` runs the
   stations' host CLIs through `make server-run`: 25/25 packets over UDP, and two whole stations
   (codec included) decoding 101 frames of a 2 s transmission.
 - **Fixed on the way:** the station CLI's talk sequence holds the button, which since latching
@@ -213,7 +220,9 @@ logins and the pings), twice the admission reserve.
   boards"). Channel names are checked: present, unique under Lobby,
   no '/' (stations use it in paths). The device loads and saves NVS through the table
   (`config_nvs.c`); `tools/server_provision.py` writes the same keys from `server.csv`.
-  Changes apply on restart; the page says when saved changes are waiting for one.
+  Changes apply on restart; the page says when saved changes are waiting for one. The
+  Channels group is the exception: it is marked live in the table and left off the form,
+  because the "On the air" card edits it while the server runs (see "Editing channels").
 - **The page** (`server/main/web/index.html`, embedded, the stations' look and logo): "On the
   air" - every channel with who is in it, UDP or TCP, talking, and each user's address on
   hovering over the name - refreshed every 2 s; the
@@ -241,7 +250,7 @@ logins and the pings), twice the admission reserve.
 - **Syslog.** RFC 5424 over UDP in the stations' format (`srv_syslog.c`, `test_syslog`),
   facility local0, `key="value"` messages, MSGIDs `boot`, `join`, `leave`, `move`, `talk`
   (`event="start"`/`"stop"`), `config` (every changed key; passwords and keys as `***`), `ota`,
-  `rollback`, `restart`, `time`, `certificate`, `setup` and `wifi`, plus every console line
+  `rollback`, `restart`, `time`, `certificate`, `setup`, `wifi`, `channel` (added, renamed, removed, locked, opened) and `pa`, plus every console line
   under its tag (see "The log"). Lines are formatted where the event happens - often inside the
   core's lock - and queued; a priority-1 task resolves the host (every ten minutes) and sends,
   so DNS never holds up voice. With no host configured nothing is formatted.
@@ -420,6 +429,103 @@ syslog (`tailscale`, `ethernet` MSGIDs) carry the same.
 
 Not done: making the server an exit node or subnet router for the tailnet (MicroLink supports
 both); only the server itself is reachable over Tailscale.
+
+## Editing channels
+
+The "On the air" card edits the channel tree while the server runs. Click a channel's name to
+rename it (Enter keeps it, Esc gives up), the bin icon on a channel under Lobby deletes it, and
+**Add channel** adds one under Lobby, up to eight. Each asks first, saying what it does to
+stations: a station's buttons hold channel paths, so a renamed or deleted channel leaves a
+button pointing at a path that is gone until the station is set again; renaming Lobby changes
+every path under it. The server's own channel and Lobby can be renamed but not deleted. The
+server's own channel shows on the card always, as it is the server's name. Under their names
+the two cards say what they are, "Server root channel" and "Lobby", where the others show
+their path.
+
+The change reaches everyone at once, as on a desktop Mumble server: the core
+(`srv_channel_add`, `_rename`, `_remove`; `test_server`, against the stations' client) sends a
+ChannelState to every client, or for a deleted channel first moves its users to Lobby (a move
+each, which they see and the log records) and then sends ChannelRemove. Desktop Mumble and the
+stations update their lists live. Names follow the configuration's rules (present, under 32
+bytes, no '/', under Lobby unique and not Lobby's own; the server's name may repeat one), and
+a refused change says why on the card.
+
+Each channel under Lobby keeps a fixed id, its slot in the configuration (channel *n* is id
+*n* + 1; the server's own is 0, Lobby 1), so deleting one renumbers nothing: the PA system's
+choices and clients' views stay put, and a new channel takes the first free slot. The web
+handler writes the same change into both the running and the saved configuration (the
+`chans` namespace in NVS), so it survives a restart without asking for one; the PA system's
+saved paths are written again after a rename or delete. The log has `channel event="added"
+path=...`, `event="renamed" from=... to=...` and `event="removed" path=...`. A desktop client's
+LAN server list shows the server's new name only after a restart (mDNS is advertised at boot);
+discovery replies carry it at once.
+
+## Access tokens
+
+A channel under Lobby can be locked with an **access token**: its card on "On the air" has an
+*Access token* field (Enter or leaving the field sets it, Esc gives up, empty opens the channel,
+each confirmed), and a lock icon beside the name while one is set. Only a client that presents
+the token may enter the channel, or hear it from Lobby when *Lobby hears all channels* is on.
+The server's own channel and Lobby are always open. Setting a token moves anyone in the channel
+who lacks it to Lobby, as a move everyone sees. The PA system belongs to the server and plays
+any channel, locked or not.
+
+These are Mumble's own access tokens, so desktop Mumble needs nothing new: its *Server > Access
+Tokens* list is sent when connecting and again whenever it changes, and the server takes the
+latest list; one that no longer holds the token of the channel the client is in moves it to
+Lobby. Tokens are matched exactly, case included, are up to 31 bytes, and cannot contain a
+comma (lists of them are written with commas). Stations send theirs from their *Access
+tokens* setting (Audio configuration, or the `access_tokens` column of `stations.csv`): in the
+first Authenticate, and again, alone, whenever the list is saved, so a change needs no
+reconnect; an empty list clears them.
+
+The core (`srv_channel_set_token`; `test_server`, against the stations' client) keeps each
+client's tokens as 32-bit FNV-1a hashes, sixteen at most, as many as a station keeps (64 bytes
+a user, not 512: the XIAO keeps 44 users in internal RAM; a client's tokens past the sixteenth
+are ignored), and checks a hash against the channel's on every move and on
+every frame Lobby would hear. A refused move is a PermissionDenied for Enter, which desktop
+Mumble shows and a station reports as its button being refused; PermissionQuery tells desktop clients which channels they may enter, so they grey
+out the rest. The web handler saves a token into both configurations, like a rename (NVS
+`chans`, keys `t1`..`t8`; `ch1_token`..`ch8_token` in `server.csv`), and a deleted or new
+channel starts open. The log records `channel event="locked" path=...` and `event="opened"
+path=...`, never the token.
+
+This keeps people out of channels they were not given, not people determined to get in: tokens
+cross the network only inside TLS, but this page shows them and has no password. There are still
+no user identities (no certificates), so anyone can connect under any name.
+
+## The PA system
+
+On the P4-ETH the page has a **PA system** card: a list of every channel to tick and a volume
+slider. The speaker on the board's SPK connector plays what someone in any ticked channel would
+hear - its own talkers, and with "Lobby hears all channels" on, Lobby plays every channel under
+it. Any number of channels at once; with none ticked it is silent. A change applies at once,
+the volume when the slider is let go, and both are kept across restarts. The XIAO has no
+speaker and shows no card.
+
+The card's state is not a setting in the settings table: those apply only after Save and a
+restart, and this applies at once. It has its own NVS namespace, `pa`: `channels`, the ticked
+channels' paths joined by newlines, and `volume` (0-100; 70 until one is saved,
+`SPEAKER_VOLUME`). Paths rather than channel numbers, so that after the channels are renamed or
+removed the saved list matches by name and a missing channel is dropped (the log says so when
+none is left). `make server-flash-config` does not write it, and erasing the `nvs` partition
+clears it.
+
+The core does the choosing (`srv_set_monitor`, a bit per channel; `test_server`): the ticked
+channels are a listener that is not a user, and every frame they would hear is handed once,
+decrypted, to the board's glue under the core's lock. `speaker.c` copies each frame into a
+queue and returns; its own task (core 1, above the voice task) decodes and mixes with the
+stations' receive path, compiled from their sources (`components/audio/audio_pipeline.c` with
+libopus: a 40 ms jitter margin, loss concealment, up to three talkers at once, a fourth
+dropped), at a station's 24 kHz, and writes each 20 ms to the codec, whose DMA paces it. The
+amplifier is on only while a channel is ticked, and the decoders start afresh each time it
+comes on. The volume is the codec's own (`esp_codec_dev_set_out_vol`), changed between frames
+without touching the stream. The log has `speaker event="ready"` at boot (or `"failed"` with
+the reason, and then no card), then `pa event="restored"` with what was saved, and
+`pa event="on" channels="Lobby/Red,Lobby/Blue"` / `"off"` / `event="volume"` for each change.
+
+Not yet heard on the bench: the pins and the codec's settings come from the schematic and
+Espressif's ES8311 driver (`esp_codec_dev`), and the level through a real speaker is unknown.
 
 ## Opening firmware upload
 
