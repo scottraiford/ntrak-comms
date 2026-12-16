@@ -146,6 +146,20 @@ static void on_event(void *user, const mumble_event_t *ev)
     }
 }
 
+// This Mac's UDP drops (full socket buffers), so a result can be told from the
+// Mac's own limits: what the server sent and this Mac then dropped is not the
+// server's loss.
+static long mac_udp_drops(void)
+{
+    FILE *f = popen("netstat -s -p udp 2>/dev/null", "r");
+    if (!f) return -1;
+    char line[256];
+    long n = -1;
+    while (fgets(line, sizeof line, f)) if (strstr(line, "full socket buffers")) n = atol(line);
+    pclose(f);
+    return n;
+}
+
 static void poll_all(void)
 {
     for (int i = 0; i < n_clients; i++)
@@ -260,8 +274,8 @@ int main(int argc, char **argv)
     int on_udp = 0;
     for (int i = 0; i < n_clients; i++) { on_udp += mumble_client_udp(cl[i].c); session_of[i] = mumble_client_session(cl[i].c); }
     printf("%d clients ready, %d on UDP\n\n", alive(), on_udp);
-    printf("%7s %9s %8s %7s %7s %7s %7s %7s %10s %9s  %s\n",
-           "talkers", "pkts/s", "lost", "late", "p50 ms", "p99 ms", "max ms", "worst", "clean", "mac slip", "");
+    printf("%7s %9s %8s %7s %7s %7s %7s %7s %10s %9s %9s  %s\n",
+           "talkers", "pkts/s", "lost", "late", "p50 ms", "p99 ms", "max ms", "worst", "clean", "mac slip", "mac drop", "");
     fflush(stdout);
 
     for (int si = 0; si < n_steps; si++) {
@@ -278,6 +292,7 @@ int main(int argc, char **argv)
         for (int t = 0; t < k; t++) seq[t] = (int64_t)step_id * SEQ_STEP;
         for (int t = 0; t < k; t++) next[t] = start + (uint64_t)t * 20000u / (uint64_t)k;
         uint64_t slip_max = 0;
+        long drops0 = mac_udp_drops();
         int failed_sends = 0;
         for (;;) {
             uint64_t t = now_us();
@@ -300,6 +315,8 @@ int main(int argc, char **argv)
             usleep(200);
         }
         spin_ms(1500);                                 // stragglers
+        long drops1 = mac_udp_drops();
+        long mac_drop = drops0 >= 0 && drops1 >= drops0 ? drops1 - drops0 : -1;
 
         // ---- score the step
         uint64_t expected = 0, got = 0, late = 0, reord = 0;
@@ -336,9 +353,9 @@ int main(int argc, char **argv)
         double late_pct = got ? 100.0 * (double)late / (double)got : 0;
         char clean[24];
         snprintf(clean, sizeof clean, "%d/%d", streams - dirty, streams);
-        printf("%7d %9.0f %7.2f%% %6.2f%% %7d %7d %6d%s %6.1f%% %10s %7.1f ms  %s%s\n",
+        printf("%7d %9.0f %7.2f%% %6.2f%% %7d %7d %6d%s %6.1f%% %10s %7.1f ms %9ld  %s%s\n",
                k, (double)got / secs, lost_pct, late_pct, p50, p99, mx, mx == BINS - 1 ? "+" : " ", 100 * worst, clean,
-               slip_max / 1000.0, dirty ? "NOT CLEAN" : "clean",
+               slip_max / 1000.0, mac_drop, dirty ? (mac_drop > 0 ? "NOT CLEAN (this Mac dropped some)" : "NOT CLEAN") : "clean",
                failed_sends ? " (send errors)" : "");
         if (reord) printf("        %llu frames out of order\n", (unsigned long long)reord);
         fflush(stdout);

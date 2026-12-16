@@ -8,6 +8,7 @@
 #include "config_nvs.h"
 #include "control.h"
 #include "logsink.h"
+#include "aes_hw.h"
 #include "net.h"
 #include "tls_identity.h"
 #include "web.h"
@@ -67,6 +68,7 @@ void app_main(void)
     bootloader_random_enable();
 #endif
     logsink_init();                                 // from here on, console lines reach the page's log
+    aes_hw_start();                                 // voice encryption on the AES engine, if it checks out
     board_init();
     ESP_LOGI(TAG, "ntrak-server %s", esp_app_get_description()->version);
     esp_err_t err = nvs_flash_init();

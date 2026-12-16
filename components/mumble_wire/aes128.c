@@ -21,6 +21,11 @@ static const uint8_t sbox[256] = {
 };
 static uint8_t inv_sbox[256];
 static int inv_ready;
+static const aes128_backend_t *backend;
+
+void aes128_use(const aes128_backend_t *b) { backend = b; }
+void aes128_begin(const aes128_t *a) { if (backend && backend->begin) backend->begin(a); }
+void aes128_end(const aes128_t *a)   { if (backend && backend->end) backend->end(a); }
 
 static uint8_t xtime(uint8_t x) { return (uint8_t)((x << 1) ^ ((x & 0x80) ? 0x1b : 0)); }
 static uint8_t mul(uint8_t a, uint8_t b)
@@ -33,6 +38,7 @@ static uint8_t mul(uint8_t a, uint8_t b)
 void aes128_set_key(aes128_t *a, const uint8_t key[16])
 {
     if (!inv_ready) { for (int i = 0; i < 256; i++) inv_sbox[sbox[i]] = (uint8_t)i; inv_ready = 1; }
+    memcpy(a->key, key, 16);
     memcpy(a->rk, key, 16);
     uint8_t rcon = 1;
     for (int i = 16; i < 176; i += 4) {
@@ -85,7 +91,7 @@ static void inv_shift_rows(uint8_t s[16])
     memcpy(s, t, 16);
 }
 
-void aes128_encrypt_block(const aes128_t *a, const uint8_t in[16], uint8_t out[16])
+void aes128_encrypt_block_c(const aes128_t *a, const uint8_t in[16], uint8_t out[16])
 {
     uint8_t s[16];
     memcpy(s, in, 16);
@@ -99,7 +105,7 @@ void aes128_encrypt_block(const aes128_t *a, const uint8_t in[16], uint8_t out[1
     memcpy(out, s, 16);
 }
 
-void aes128_decrypt_block(const aes128_t *a, const uint8_t in[16], uint8_t out[16])
+void aes128_decrypt_block_c(const aes128_t *a, const uint8_t in[16], uint8_t out[16])
 {
     uint8_t s[16];
     memcpy(s, in, 16);
@@ -111,4 +117,16 @@ void aes128_decrypt_block(const aes128_t *a, const uint8_t in[16], uint8_t out[1
         if (round != 0) inv_mix_columns(s);
     }
     memcpy(out, s, 16);
+}
+
+void aes128_encrypt_block(const aes128_t *a, const uint8_t in[16], uint8_t out[16])
+{
+    if (backend) backend->encrypt_block(a, in, out);
+    else aes128_encrypt_block_c(a, in, out);
+}
+
+void aes128_decrypt_block(const aes128_t *a, const uint8_t in[16], uint8_t out[16])
+{
+    if (backend) backend->decrypt_block(a, in, out);
+    else aes128_decrypt_block_c(a, in, out);
 }

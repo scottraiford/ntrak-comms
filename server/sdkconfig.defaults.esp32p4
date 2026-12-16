@@ -20,3 +20,9 @@ CONFIG_ML_PACKET_FILTER_ENFORCE=y
 # and rolls back on the network as a whole (server_main.c); a second rule would
 # undo a good update whenever Tailscale is slow, signed out or down.
 # CONFIG_ML_OTA_ROLLBACK is not set
+
+# Voice throughput: sendto runs lwIP in the calling task under the core lock
+# instead of a round trip to the lwIP task per packet, and lwIP's hot paths
+# sit in IRAM rather than behind the flash cache.
+CONFIG_LWIP_TCPIP_CORE_LOCKING=y
+CONFIG_LWIP_IRAM_OPTIMIZATION=y

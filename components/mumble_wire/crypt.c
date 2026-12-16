@@ -118,7 +118,9 @@ void mumble_crypt_encrypt(mumble_crypt_t *c, const uint8_t *plain, size_t len, u
 {
     for (int i = 0; i < 16; i++) if (++c->encrypt_iv[i]) break;     // 128-bit increment
     uint8_t tag[16];
+    aes128_begin(&c->aes);
     ocb_encrypt(c, plain, dst + 4, len, c->encrypt_iv, tag);
+    aes128_end(&c->aes);
     dst[0] = c->encrypt_iv[0];
     dst[1] = tag[0]; dst[2] = tag[1]; dst[3] = tag[2];
 }
@@ -159,7 +161,9 @@ bool mumble_crypt_decrypt(mumble_crypt_t *c, const uint8_t *src, size_t len, uin
         }
     }
 
+    aes128_begin(&c->aes);
     bool ok = ocb_decrypt(c, src + 4, dst, len - 4, c->decrypt_iv, tag);
+    aes128_end(&c->aes);
     if (!ok || memcmp(tag, src + 1, 3) != 0) {
         memcpy(c->decrypt_iv, saveiv, 16);
         return false;

@@ -197,11 +197,29 @@ its own note so a person in the channel hears the crowd. Every client measures e
 loss and its trip through the server (one process, one clock). A stream is clean below 1 %
 of frames lost or more than 60 ms behind its fastest. The cost is per copy sent: a talker is
 copied to everyone who hears its channel, so the limit is talkers x listeners, not talkers.
-On the P4-ETH over the LAN (2026-12-16) the server forwarded about 2,000-2,800 packets/s and
-dropped beyond that: with 26 clients in one channel 2 talkers were clean and 3 were not; with
-10 clients plus one desktop listener, 4 were clean (0.3 % lost) and 5 lost 5 %. Delivered
-frames were never late (median 10-22 ms while clean). Talkers in different channels share
-the same budget, about 40-45 streams of 50 packets/s.
+Measured on the P4-ETH from a Mac wired to the same switch (2026-12-16), with the voice
+task's own counters (`voice` lines in the log while it is at least 20 % busy):
+
+| P4-ETH | Per relayed packet | Most it relays | 32 listeners in one channel |
+|---|---|---|---|
+| AES in C | 420 us (360 of it OCB2) | ~2,300/s | 2 talkers clean |
+| AES engine | 92 us (`sendto` 57) | ~10,400/s | 6 clean, 8 not |
+| + lwIP core locking, IRAM | 77 us (`sendto` 43) | ~12,500/s | 6 clean, 8 lose 2 % |
+
+Past the limit the voice task is 98 % busy and frames are dropped, never late: the trip
+through the server stays 1-3 ms (median) while clean. No send ever failed. The limit is
+talkers x listeners: everyone in a channel of 16 could talk at once. (From this Mac over
+2.4 GHz WiFi through two routers the WiFi saturated near 4,000-5,000 packets/s first; the
+tool counts this Mac's own UDP drops for that reason.)
+
+**The AES engine** (`aes_hw.c`). Every relayed packet is sealed once per listener, and the
+portable AES in `mumble_wire` spends ~29 us a block on the P4 against 1.3 us on the chip's
+engine in register mode (IDF's ECB call sets up a DMA transfer per block, which costs more
+than the C). At boot the engine is checked against the C on known and random blocks, both
+ways, and used only if they agree (`aes event="engine"` in the log, with both timings);
+`mumble_wire` takes it as a backend (`aes128_use`) and stays portable. The engine is claimed
+once per packet through IDF's AES lock, which mbedTLS shares. The XIAO build has the same
+code; it has not been run there yet.
 
 **The transient when many users leave at once, found and reduced.** With 44 users leaving 50 ms
 apart the lowest free heap first fell to 58 KB, ~100 KB below the 44-user level. Each

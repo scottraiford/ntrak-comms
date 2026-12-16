@@ -2,9 +2,9 @@
 # the network and the parts the board has.
 idf_build_get_property(target IDF_TARGET)
 
-set(srcs "server_main.c" "tls_identity.c" "control.c" "voice.c" "web.c" "config_nvs.c" "logsink.c" "net_mdns.c")
+set(srcs "server_main.c" "tls_identity.c" "control.c" "voice.c" "web.c" "config_nvs.c" "logsink.c" "net_mdns.c" "aes_hw.c")
 set(requires esp_netif esp_event nvs_flash esp_http_server mbedtls app_update esp_timer json
-             server_core server_config espressif__mdns)
+             server_core server_config mumble_wire espressif__mdns)
 
 if(target STREQUAL "esp32c6")
     # Seeed XIAO ESP32-C6: WiFi, the antenna switch, the status light, the button.

@@ -3,6 +3,17 @@
 #include "mumble_wire/crypt.h"
 #include <string.h>
 
+// A backend that counts its calls and hands them to the C, as a hardware one
+// would to its engine: it gets the raw key in a->key.
+static int hw_enc, hw_dec, hw_key_ok, hw_open, hw_opens;
+static const uint8_t *want_key;
+static void hw_encrypt(const aes128_t *a, const uint8_t in[16], uint8_t out[16])
+{ hw_enc++; hw_key_ok += !memcmp(a->key, want_key, 16); aes128_encrypt_block_c(a, in, out); }
+static void hw_decrypt(const aes128_t *a, const uint8_t in[16], uint8_t out[16])
+{ hw_dec++; aes128_decrypt_block_c(a, in, out); }
+static void hw_begin(const aes128_t *a) { hw_open++; hw_opens++; }
+static void hw_end(const aes128_t *a)   { hw_open--; }
+
 int main(void)
 {
     // FIPS-197 C.1: AES-128 single block.
@@ -69,5 +80,22 @@ int main(void)
     mumble_crypt_encrypt(&tx, plain, 17, enc);
     CHECK(mumble_crypt_decrypt(&rx, enc, 21, dec));
     CHECK(dec[0] == 1 && !memcmp(dec + 1, plain + 1, 16));    // the flipped bit is the mitigation working
+
+    // A backend: every block goes through it, with the raw key, and OCB2 still
+    // round-trips; NULL hands blocks back to the C.
+    static const aes128_backend_t hw = { hw_encrypt, hw_decrypt, hw_begin, hw_end };
+    want_key = key;
+    aes128_use(&hw);
+    aes128_encrypt_block(&a, pt, out);
+    CHECK(!memcmp(out, ct, 16) && hw_enc == 1 && hw_key_ok == 1);
+    for (int i = 0; i < 200; i++) plain[i] = (uint8_t)(i * 5 + 1);
+    mumble_crypt_encrypt(&tx, plain, 60, enc);
+    CHECK(mumble_crypt_decrypt(&rx, enc, 64, dec) && !memcmp(dec, plain, 60));
+    CHECK(hw_enc == 10 && hw_dec == 3 && hw_key_ok == hw_enc);   // 1 + 6 to seal 60 bytes + 3 to open; three whole blocks decrypted
+    CHECK(hw_opens == 2 && hw_open == 0);                        // one claim per packet each way, both released
+    aes128_use(NULL);
+    int before = hw_enc;
+    aes128_encrypt_block(&a, pt, out);
+    CHECK(!memcmp(out, ct, 16) && hw_enc == before);
     DONE();
 }
