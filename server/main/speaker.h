@@ -30,7 +30,7 @@ void speaker_set_volume(int volume);  // 0..100, at once
 // volume. speaker_restore applies what was saved, after the core and the
 // speaker have started; it takes the core's lock.
 void speaker_paths(srv_t *s, char *buf, size_t cap);   // the monitored channels; call with the core's lock held
-void speaker_save(const char *paths);                  // and the volume; writes flash, so not under the lock
+void speaker_save(const char *paths, bool broadcast);  // and the volume; writes flash, so not under the lock
 void speaker_restore(srv_t *s);
 // One Opus frame from the monitored channel. Called under the core's lock (one
 // caller at a time); never blocks: a frame that finds the queue full is dropped.

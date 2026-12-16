@@ -152,3 +152,10 @@ const char *srv_channel_token(const srv_t *s, uint32_t id);                // ""
 // Bits for ids that are not channels are dropped. None at create.
 void     srv_set_monitor(srv_t *s, uint32_t channels);
 uint32_t srv_monitor(const srv_t *s);
+
+// Broadcast: voice spoken in a monitored channel (by someone in it, not heard
+// there through lobby_hears_all) also goes to every user in every channel, as
+// an announcement - access tokens included, since it is pushed out, not
+// entered. Off at start; the monitor's channels and this together are the PA.
+void srv_set_broadcast(srv_t *s, bool on);
+bool srv_broadcast(const srv_t *s);

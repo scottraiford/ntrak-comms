@@ -356,6 +356,29 @@ int main(void)
     CHECK(mon.n == 13);
     CHECK(a->voice_n == 9);                                         // d's three twos in Red reached a as usual
 
+    // ---- broadcast: voice in a monitored channel reaches every channel ----
+    {
+        int na = a->voice_n, nb = b->voice_n, nc = c->voice_n, nd = d->voice_n, nm = mon.n;
+        CHECK(!srv_broadcast(srv));
+        srv_set_monitor(srv, 1u << 3);                              // the PA plays Blue
+        srv_set_broadcast(srv, true);
+        talk(b, 0xB5, 2);                                           // b in Blue: Red and Lobby hear it too, b not itself
+        CHECK(a->voice_n == na + 2 && d->voice_n == nd + 2 && c->voice_n == nc + 2 && b->voice_n == nb);
+        talk(a, 0xA7, 2);                                           // Red is not the PA's: as usual
+        CHECK(b->voice_n == nb && d->voice_n == nd + 4 && c->voice_n == nc + 4);
+        srv_set_monitor(srv, 1u << 1);                              // Lobby: Red heard through Lobby is not broadcast
+        talk(a, 0xA8, 2);
+        CHECK(b->voice_n == nb && c->voice_n == nc + 6);
+        talk(c, 0xC5, 2);                                           // voice in Lobby itself is
+        CHECK(a->voice_n == na + 4 && b->voice_n == nb + 2 && d->voice_n == nd + 8);
+        srv_set_broadcast(srv, false);
+        talk(c, 0xC6, 2);                                           // off: Lobby's voice stays in Lobby
+        CHECK(a->voice_n == na + 4 && b->voice_n == nb + 2);
+        CHECK(mon.n == nm + 8);                                     // the PA itself: Blue's two, then Lobby's six
+        srv_set_monitor(srv, 0);
+        mon.n = nm;                                                 // the counts below run on from before
+    }
+
     // ---- editing the tree while running: every client is told ----
     {
         uint32_t id = 0;
@@ -580,7 +603,7 @@ int main(void)
         CHECK(mvarint_decode(back + 1, (size_t)k - 1, &sess) && (uint32_t)sess == raw_session);
         CHECK(!memcmp(back + k - 4, "\x01\x02\x03\x04", 4));
     }
-    CHECK(a->voice_n == 11);                                        // and nobody else heard it (9, and 2 of e's from Lobby)
+    CHECK(a->voice_n == 15);                                        // and nobody else heard it (9, 4 broadcast, 2 of e's from Lobby)
 
     // ---- silence: a connection that says nothing for 30 s is dropped ----
     clock_ms += 31000;

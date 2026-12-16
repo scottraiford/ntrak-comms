@@ -167,13 +167,14 @@ void speaker_paths(srv_t *s, char *buf, size_t cap)
     }
 }
 
-void speaker_save(const char *paths)
+void speaker_save(const char *paths, bool broadcast)
 {
     nvs_handle_t h;
     esp_err_t err = nvs_open("pa", NVS_READWRITE, &h);
     if (err == ESP_OK) {
         err = nvs_set_str(h, "channels", paths);
         if (err == ESP_OK) err = nvs_set_u8(h, "volume", (uint8_t)volume);
+        if (err == ESP_OK) err = nvs_set_u8(h, "all", broadcast);
         if (err == ESP_OK) err = nvs_commit(h);
         nvs_close(h);
     }
@@ -185,11 +186,12 @@ void speaker_restore(srv_t *s)
     if (!task || !s) return;
     static char paths[SPEAKER_PATHS_MAX];
     size_t len = sizeof paths;
-    uint8_t v = SPEAKER_VOLUME;
+    uint8_t v = SPEAKER_VOLUME, all = 0;
     nvs_handle_t h;
     if (nvs_open("pa", NVS_READONLY, &h) != ESP_OK) return;     // nothing saved yet
     if (nvs_get_str(h, "channels", paths, &len) != ESP_OK) paths[0] = 0;
     nvs_get_u8(h, "volume", &v);
+    nvs_get_u8(h, "all", &all);                                    // absent before broadcast existed: off
     nvs_close(h);
     speaker_set_volume(v);
 
@@ -204,10 +206,11 @@ void speaker_restore(srv_t *s)
         }
     }
     srv_set_monitor(s, m);
+    srv_set_broadcast(s, all != 0);
     core_unlock();
     for (char *p = paths; (p = strchr(p, '\n')); ) *p++ = ',';
     static char msg[SPEAKER_PATHS_MAX + 128];
-    snprintf(msg, sizeof msg, "event=\"restored\" channels=\"%s\" volume=%d%s", paths, volume,
+    snprintf(msg, sizeof msg, "event=\"restored\" channels=\"%s\" volume=%d broadcast=%s%s", paths, volume, all ? "on" : "off",
              m || !paths[0] ? "" : " note=\"none of the saved channels exists now\"");
     logsink_line(SRV_LOG_NOTICE, "pa", msg);
     speaker_play(m != 0);

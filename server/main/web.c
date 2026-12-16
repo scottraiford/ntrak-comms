@@ -292,6 +292,7 @@ static esp_err_t get_status(httpd_req_t *req)
         cJSON *mo = cJSON_AddArrayToObject(root, "monitor");
         for (int i = 0; i < SRV_CHANNELS_MAX; i++) if (srv_monitor(s) >> i & 1) cJSON_AddItemToArray(mo, cJSON_CreateNumber(i));
         cJSON_AddNumberToObject(root, "volume", speaker_volume());
+        cJSON_AddBoolToObject(root, "broadcast", srv_broadcast(s));
     }
 #endif
     cJSON_AddNumberToObject(root, "channelsMax", SRV_SUBCHANNELS_MAX);           // under Lobby
@@ -503,6 +504,7 @@ static esp_err_t post_channel(httpd_req_t *req)
     const char *why;
 #if BOARD_SPEAKER
     static char pa[SPEAKER_PATHS_MAX];                    // the httpd task only
+    bool pa_all = false;
 #endif
     core_lock();
     srv_t *s = control_core();
@@ -513,7 +515,7 @@ static esp_err_t post_channel(httpd_req_t *req)
             : op == REMOVE ? srv_channel_remove(s, id) : srv_channel_set_token(s, id, token);
         if (!why && op != REMOVE) srv_channel_path(s, id, after, sizeof after);
 #if BOARD_SPEAKER
-        if (!why && speaker_ready()) speaker_paths(s, pa, sizeof pa);
+        if (!why && speaker_ready()) { speaker_paths(s, pa, sizeof pa); pa_all = srv_broadcast(s); }
 #endif
     }
     core_unlock();
@@ -535,7 +537,7 @@ static esp_err_t post_channel(httpd_req_t *req)
         if (op != RENAME) { token_slot(&running, id)[0] = 0; token_slot(&saved, id)[0] = 0; }   // a new or removed channel is open
     }
 #if BOARD_SPEAKER
-    if (speaker_ready() && (op == RENAME || op == REMOVE)) speaker_save(pa);   // the PA system keeps channels by path
+    if (speaker_ready() && (op == RENAME || op == REMOVE)) speaker_save(pa, pa_all);   // the PA system keeps channels by path
 #endif
     if (config_save(&saved) != ESP_OK)
         return reply_text(req, "500 Internal Server Error", "Changed, but it could not be saved: it lasts only until the server restarts.");
@@ -544,16 +546,17 @@ static esp_err_t post_channel(httpd_req_t *req)
 
 #if BOARD_SPEAKER
 // The PA system card: {"channels": [indexes in /api/status's channels], "volume":
-// 0..100}, either or both. Any set of channels, none to silence it. Kept in NVS
+// 0..100, "broadcast": true|false}, any of them. Any set of channels, none to silence it. Kept in NVS
 // (speaker_save) for the next boot.
 static esp_err_t post_speaker(httpd_req_t *req)
 {
     char body[256];
-    if (read_body(req, body, sizeof body) != ESP_OK) return reply_text(req, "400 Bad Request", "Expected channels or a volume.");
+    if (read_body(req, body, sizeof body) != ESP_OK) return reply_text(req, "400 Bad Request", "Expected channels, a volume or broadcast.");
     if (!speaker_ready()) return reply_text(req, "503 Service Unavailable", "The speaker is not working.");
     cJSON *in = cJSON_Parse(body);
-    cJSON *chs = cJSON_GetObjectItem(in, "channels"), *vol = cJSON_GetObjectItem(in, "volume");
-    bool ok = cJSON_IsObject(in) && (chs || vol) && (!chs || cJSON_IsArray(chs)) && (!vol || cJSON_IsNumber(vol));
+    cJSON *chs = cJSON_GetObjectItem(in, "channels"), *vol = cJSON_GetObjectItem(in, "volume"), *all = cJSON_GetObjectItem(in, "broadcast");
+    bool ok = cJSON_IsObject(in) && (chs || vol || all) && (!chs || cJSON_IsArray(chs)) && (!vol || cJSON_IsNumber(vol)) &&
+              (!all || cJSON_IsBool(all));
     uint32_t want = 0;
     cJSON *c;
     if (ok && chs) cJSON_ArrayForEach(c, chs) {
@@ -561,8 +564,9 @@ static esp_err_t post_speaker(httpd_req_t *req)
         want |= 1u << c->valueint;
     }
     int v = vol ? vol->valueint : -1;
+    int want_all = all ? cJSON_IsTrue(all) : -1;
     cJSON_Delete(in);
-    if (!ok) return reply_text(req, "400 Bad Request", "Expected channels or a volume.");
+    if (!ok) return reply_text(req, "400 Bad Request", "Expected channels, a volume or broadcast.");
 
     bool vol_changed = v >= 0 && v != speaker_volume();
     if (vol_changed) {
@@ -573,12 +577,16 @@ static esp_err_t post_speaker(httpd_req_t *req)
     }
     static char paths[SPEAKER_PATHS_MAX];             // the httpd task only
     uint32_t was = 0, now = 0;
+    bool all_was = false, all_now = false;
     core_lock();
     srv_t *s = control_core();
     if (s) {
         was = srv_monitor(s);
+        all_was = srv_broadcast(s);
         if (chs) srv_set_monitor(s, want);
+        if (want_all >= 0) srv_set_broadcast(s, want_all);
         now = srv_monitor(s);
+        all_now = srv_broadcast(s);
         speaker_paths(s, paths, sizeof paths);
     }
     core_unlock();
@@ -592,7 +600,8 @@ static esp_err_t post_speaker(httpd_req_t *req)
         } else snprintf(m, sizeof m, "event=\"off\"");
         logsink_line(SRV_LOG_NOTICE, "pa", m);
     }
-    if (vol_changed || now != was) speaker_save(paths);    // flash: outside the core's lock
+    if (all_now != all_was) logsink_line(SRV_LOG_NOTICE, "pa", all_now ? "event=\"broadcast\" broadcast=\"on\"" : "event=\"broadcast\" broadcast=\"off\"");
+    if (vol_changed || now != was || all_now != all_was) speaker_save(paths, all_now);    // flash: outside the core's lock
     return reply_text(req, "200 OK", "Done.");
 }
 #endif

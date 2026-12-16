@@ -503,15 +503,25 @@ it. Any number of channels at once; with none ticked it is silent. A change appl
 the volume when the slider is let go, and both are kept across restarts. The XIAO has no
 speaker and shows no card.
 
+**Broadcast to every channel**, a switch on the same card, makes the PA an announcement: what is
+said in a ticked channel, by someone in it, also goes to every user in every channel, stations
+and desktop clients alike, whatever channel they are in and whatever access token it needs (it is
+pushed to them, not entered). Voice a ticked channel only hears from elsewhere - Lobby hearing the
+channels under it - is not broadcast, so ticking Lobby broadcasts Lobby's own talkers, not every
+channel to every other. A self-deafened client hears none of it. It is off until switched on, and
+kept with the rest of the card. A station plays whatever voice the server sends it, so it needs no
+change for this; its talker line names whoever is speaking.
+
 The card's state is not a setting in the settings table: those apply only after Save and a
 restart, and this applies at once. It has its own NVS namespace, `pa`: `channels`, the ticked
-channels' paths joined by newlines, and `volume` (0-100; 70 until one is saved,
-`SPEAKER_VOLUME`). Paths rather than channel numbers, so that after the channels are renamed or
+channels' paths joined by newlines, `volume` (0-100; 70 until one is saved,
+`SPEAKER_VOLUME`) and `all`, broadcast (0 or 1; off when absent). Paths rather than channel numbers, so that after the channels are renamed or
 removed the saved list matches by name and a missing channel is dropped (the log says so when
 none is left). `make server-flash-config` does not write it, and erasing the `nvs` partition
 clears it.
 
-The core does the choosing (`srv_set_monitor`, a bit per channel; `test_server`): the ticked
+The core does the choosing (`srv_set_monitor`, a bit per channel, and `srv_set_broadcast`;
+`test_server`): the ticked
 channels are a listener that is not a user, and every frame they would hear is handed once,
 decrypted, to the board's glue under the core's lock. `speaker.c` copies each frame into a
 queue and returns; its own task (core 1, above the voice task) decodes and mixes with the
@@ -522,7 +532,8 @@ amplifier is on only while a channel is ticked, and the decoders start afresh ea
 comes on. The volume is the codec's own (`esp_codec_dev_set_out_vol`), changed between frames
 without touching the stream. The log has `speaker event="ready"` at boot (or `"failed"` with
 the reason, and then no card), then `pa event="restored"` with what was saved, and
-`pa event="on" channels="Lobby/Red,Lobby/Blue"` / `"off"` / `event="volume"` for each change.
+`pa event="on" channels="Lobby/Red,Lobby/Blue"` / `"off"` / `event="volume"` /
+`event="broadcast" broadcast="on"` for each change.
 
 Not yet heard on the bench: the pins and the codec's settings come from the schematic and
 Espressif's ES8311 driver (`esp_codec_dev`), and the level through a real speaker is unknown.

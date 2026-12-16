@@ -52,6 +52,7 @@ struct srv {
     srv_ops_t  ops;
     chan_t     ch[SRV_CHANNELS_MAX];      // by id; unused slots are channels removed or never made
     uint32_t   monitor;               // the monitored channels, a bit per id
+    bool       broadcast;             // voice in a monitored channel also goes to everyone (srv_set_broadcast)
     user_t   **u;                     // slots, allocated as connections arrive
     int        n_slots;
     uint32_t   next_session;
@@ -241,10 +242,11 @@ static void handle_voice(srv_t *s, user_t *u, const uint8_t *p, size_t n, bool v
                 s->ops.monitor(s->ops.ctx, u->session, seq, p + pos, len, last);
                 break;                                // once, however many monitored channels hear it
             }
+    bool to_all = s->broadcast && (s->monitor >> u->channel & 1);   // an announcement: every channel hears it
     for (int i = 0; i < s->n_slots; i++) {
         user_t *l = s->u[i];
         if (!live(l) || l == u || l->self_deaf) continue;
-        if (hears(s, l->channel, u->channel) && (l->channel == u->channel || may_enter(s, l, u->channel)))
+        if (to_all || (hears(s, l->channel, u->channel) && (l->channel == u->channel || may_enter(s, l, u->channel))))
             voice_to(s, l, s->voice, out);
     }
 }
@@ -710,6 +712,8 @@ void srv_set_monitor(srv_t *s, uint32_t channels)
     s->monitor = channels & in_use;
 }
 uint32_t srv_monitor(const srv_t *s) { return s->monitor; }
+void srv_set_broadcast(srv_t *s, bool on) { s->broadcast = on; }
+bool srv_broadcast(const srv_t *s) { return s->broadcast; }
 
 bool srv_channel_path(const srv_t *s, uint32_t id, char *buf, size_t cap)
 {

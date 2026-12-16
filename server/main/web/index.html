@@ -43,6 +43,7 @@ button.o{background:var(--orange)}button.r{background:var(--red)}button:disabled
 .picks{list-style:none;margin:0 0 14px;padding:0;border:1px solid var(--line);border-radius:8px;max-width:460px}
 .picks li{border-bottom:1px solid var(--line)}.picks li:last-child{border-bottom:0}
 .picks label{display:flex;gap:10px;align-items:center;margin:0;padding:6px 12px;font-weight:400;cursor:pointer}
+.bc{display:flex;gap:8px;align-items:center;margin-top:14px;font-weight:700}.bc input{width:auto;margin:0;accent-color:var(--green)}
 .picks input{width:auto;margin:0}.picks .path{margin-left:auto}.picks input,.vol input{accent-color:var(--green)}
 .vol{align-items:center;max-width:460px}.vol label{margin:0}.vol input{flex:1;padding:0}#volv{min-width:3em;text-align:right}
 .talk{color:#fff;background:var(--red);border-radius:10px;padding:0 8px;font-size:13px}
@@ -72,7 +73,11 @@ code{font-size:13px;word-break:break-all;background:#f4f4f4;padding:2px 5px;bord
 <p>The speaker connected to the server plays what someone in each ticked channel would hear.
 These choices are kept when the server restarts.</p>
 <ul class="picks" id="spkChans"></ul>
-<div class="row vol"><label for="vol">Volume</label><input type="range" id="vol" min="0" max="100" step="5"><span id="volv"></span></div></div>
+<div class="row vol"><label for="vol">Volume</label><input type="range" id="vol" min="0" max="100" step="5"><span id="volv"></span></div>
+<label class="bc"><input type="checkbox" id="bcast">Broadcast to every channel</label>
+<small>What is said in a ticked channel is also heard in every other channel, by stations and desktop clients alike,
+locked channels included. Voice a ticked channel only hears from another (Lobby hearing the channels under it) is not
+broadcast.</small></div>
 <div class="card"><h2>Log</h2>
 <div class="row"><div><input id="logq" placeholder="Filter: a station, an event, a channel..." autocomplete="off"></div></div>
 <div class="log" id="log"><div class="none">Nothing logged yet.</div></div>
@@ -307,8 +312,8 @@ $('#addChan').onclick = () => {
   if (name) chanSend({ add: name });
 };
 
-// The PA system card, on a server with a speaker (monitor present): any channels at once, and the
-// volume. The list is rebuilt only when the channels change; otherwise each refresh only
+// The PA system card, on a server with a speaker (monitor present): any channels at once, the
+// volume, and whether what is said in them goes to every channel too. The list is rebuilt only when the channels change; otherwise each refresh only
 // reflects the server's state, leaving alone what is being changed right now.
 let spkBusy = false, spkGen = 0, spkSig = '';
 function speakerCard(L) {
@@ -322,6 +327,7 @@ function speakerCard(L) {
   }
   if (spkBusy) return;
   for (const b of document.querySelectorAll('#spkChans input')) b.checked = L.monitor.includes(+b.dataset.ch);
+  $('#bcast').checked = !!L.broadcast;
   if (document.activeElement !== $('#vol')) $('#vol').value = L.volume;
   $('#volv').textContent = $('#vol').value;
 }
@@ -337,6 +343,7 @@ $('#spkChans').onchange = () =>
   speakerSend({ channels: [...document.querySelectorAll('#spkChans input:checked')].map(b => +b.dataset.ch) });
 $('#vol').oninput = () => { $('#volv').textContent = $('#vol').value; };
 $('#vol').onchange = () => speakerSend({ volume: +$('#vol').value });
+$('#bcast').onchange = () => speakerSend({ broadcast: $('#bcast').checked });
 
 // The log: fetched incrementally, kept newest first, parsed from RFC 5424 where it can be.
 let logNext = 0, logRows = [];
