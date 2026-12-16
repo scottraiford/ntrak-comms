@@ -18,7 +18,9 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "mbedtls/net_sockets.h"
+#include "mbedtls/error.h"
 #include "mbedtls/ssl.h"
+#include "server_core/srv_syslog.h"
 
 static const char *TAG = "control";
 
@@ -150,6 +152,27 @@ static void conn_free(int i, const char *why)
     ESP_LOGD(TAG, "closed (%s): %d connections, heap free %u", why, st.conns, (unsigned)heap_free());
 }
 
+// A handshake that failed or timed out, on the console and so in the event log
+// and syslog (MSGID tls): the client's address and why, so a client that cannot connect can be
+// diagnosed from the page. `err` is mbedTLS's code, 0 for a timeout.
+static void handshake_failed(const conn_t *c, int err)
+{
+    char ip[16], why[96], m[200];
+    snprintf(ip, sizeof ip, "%u.%u.%u.%u", (unsigned)(c->peer.ip >> 24), (unsigned)(c->peer.ip >> 16 & 255),
+             (unsigned)(c->peer.ip >> 8 & 255), (unsigned)(c->peer.ip & 255));
+    if (err) mbedtls_strerror(err, why, sizeof why);
+    else snprintf(why, sizeof why, "no handshake within %d s", CONTROL_HANDSHAKE_MS / 1000);
+    size_t k = srv_syslog_kv(m, sizeof m, 0, "event", "handshake_failed");
+    k = srv_syslog_kv(m, sizeof m, k, "ip", ip);
+    if (err) {
+        char code[12];
+        snprintf(code, sizeof code, "-0x%04x", -err);
+        k = srv_syslog_kv(m, sizeof m, k, "error", code);
+    }
+    srv_syslog_kv(m, sizeof m, k, "reason", why);
+    ESP_LOGW("tls", "%s", m);                       // to the log as MSGID tls (logsink.h)
+}
+
 // Not under the lock: the core does not know this connection yet.
 static void handshake_step(int i)
 {
@@ -158,7 +181,7 @@ static void handshake_step(int i)
     if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) return;
     if (r) {
         st.failed++;
-        ESP_LOGW(TAG, "handshake failed: -0x%04x", -r);
+        handshake_failed(c, r);
         core_lock(); conn_free(i, "handshake"); core_unlock();
         return;
     }
@@ -272,7 +295,7 @@ static void control_task(void *arg)
             conn_t *c = conns[i];
             if (!c) continue;
             if (c->closing) conn_free(i, "closed");
-            else if (!c->up && now - c->t0 > (int64_t)CONTROL_HANDSHAKE_MS * 1000) { st.failed++; conn_free(i, "handshake timeout"); }
+            else if (!c->up && now - c->t0 > (int64_t)CONTROL_HANDSHAKE_MS * 1000) { st.failed++; handshake_failed(c, 0); conn_free(i, "handshake timeout"); }
         }
         if (now - last_tick >= 1000 * 1000) { last_tick = now; srv_tick(srv); }
         core_unlock();

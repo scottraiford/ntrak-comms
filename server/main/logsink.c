@@ -1,6 +1,7 @@
 #include "logsink.h"
 
 #include <errno.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -9,6 +10,7 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <time.h>
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_netif_sntp.h"
 #include "esp_timer.h"
@@ -16,6 +18,7 @@
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "board.h"
 #include "net.h"
 #include "server_core/srv_syslog.h"
 
@@ -30,6 +33,9 @@ typedef struct { uint16_t n; char s[LINE_MAX_LEN]; } line_t;
 static QueueHandle_t q;                         // lines to forward; NULL without a syslog host
 static SemaphoreHandle_t ring_lock;
 static srv_logring_t ring;
+static QueueHandle_t capq;                      // console lines, formatted, waiting for capture_task
+static vprintf_like_t console;                  // the console's own writer, still used for the serial port
+static volatile uint32_t cap_dropped;
 static int fd = -1;                             // bound to 514 when listening; else any port
 static char host[64], ntp[64];
 static uint16_t port;
@@ -89,6 +95,114 @@ static void sender_task(void *arg)
     }
 }
 
+// ---------------------------------------------------------------- the console's lines
+
+#define CAP_TEXT  240
+#define CAP_DEPTH  32
+
+// Any task, at any stack depth - some that log have little to spare - so this
+// only formats into a buffer and queues it: no parsing, locks or sockets here.
+// The console write runs first, so a line reaches the serial port whatever
+// happens next.
+static int capture(const char *fmt, va_list ap)
+{
+    static __thread bool busy;                  // a log line from inside this function
+    va_list ap2;
+    va_copy(ap2, ap);
+    int r = console(fmt, ap);
+    if (!busy) {
+        busy = true;
+        char *b = malloc(CAP_TEXT);
+        if (b) {
+            vsnprintf(b, CAP_TEXT, fmt, ap2);
+            if (xQueueSend(capq, &b, 0) != pdTRUE) { free(b); cap_dropped++; }
+        }
+        busy = false;
+    }
+    va_end(ap2);
+    return r;
+}
+
+// "\033[0;33mW (1234) tag: text\033[0m\n" -> severity, tag, text. Lines that are
+// not one ESP_LOGx line (partial writes, hex dumps, debug levels) are skipped.
+static bool parse_console(char *b, int *sev, char **tag, char **text)
+{
+    char *w = b;                                    // drop colour sequences, in place
+    for (char *r = b; *r; r++) {
+        if (*r == 0x1b && r[1] == '[') { r += 2; while (*r && *r != 'm') r++; if (!*r) break; continue; }
+        *w++ = *r;
+    }
+    *w = 0;
+    while (w > b && (w[-1] == '\n' || w[-1] == '\r' || w[-1] == ' ')) *--w = 0;
+    switch (b[0]) {
+    case 'E': *sev = SRV_LOG_ERR; break;
+    case 'W': *sev = SRV_LOG_WARNING; break;
+    case 'I': *sev = SRV_LOG_INFO; break;
+    default:  return false;
+    }
+    if (b[1] != ' ' || b[2] != '(') return false;
+    char *p = strchr(b + 3, ')');
+    if (!p || p[1] != ' ') return false;
+    *tag = p + 2;
+    char *colon = strchr(*tag, ':');
+    if (!colon || colon == *tag) return false;
+    *colon = 0;
+    for (char *t = *tag; *t; t++) if (*t <= ' ' || *t > '~') *t = '_';     // an RFC 5424 MSGID
+    if (colon - *tag > 32) (*tag)[32] = 0;
+    *text = colon + 1 + (colon[1] == ' ');
+    return **text != 0;
+}
+
+static void capture_task(void *arg)
+{
+    (void)arg;
+    static char line[300];
+    uint32_t told = 0;
+    for (;;) {
+        char *b;
+        if (xQueueReceive(capq, &b, portMAX_DELAY) != pdTRUE) continue;
+        int sev;
+        char *tag, *text;
+        if (parse_console(b, &sev, &tag, &text) && strcmp(tag, "event")) {
+            size_t n = srv_syslog_line(line, sizeof line, sev, LOGSINK_HOST, NULL, time(NULL), tag, text);
+            keep(line, n, 0);
+            forward(line, n);
+        }
+        free(b);
+        uint32_t d = cap_dropped;
+        if (d != told) {                            // a burst outran this task: say how much is missing
+            char m[48];
+            snprintf(m, sizeof m, "dropped=%lu", (unsigned long)(d - told));
+            size_t n = srv_syslog_line(line, sizeof line, SRV_LOG_WARNING, LOGSINK_HOST, NULL, time(NULL), "log", m);
+            keep(line, n, 0);
+            forward(line, n);
+            told = d;
+        }
+    }
+}
+
+void logsink_init(void)
+{
+    ring_lock = xSemaphoreCreateMutex();
+#if BOARD_LOG_LINES > SRV_LOG_ENTRIES
+    srv_log_entry_t *e = heap_caps_calloc(BOARD_LOG_LINES, sizeof *e, MALLOC_CAP_SPIRAM);
+    if (e) srv_logring_init(&ring, e, BOARD_LOG_LINES);
+    else
+#endif
+    {
+        static srv_log_entry_t small[SRV_LOG_ENTRIES];
+        srv_logring_init(&ring, small, SRV_LOG_ENTRIES);
+    }
+    capq = xQueueCreate(CAP_DEPTH, sizeof(char *));
+    if (!capq || xTaskCreate(capture_task, "logcap", 3072, NULL, 2, NULL) != pdPASS) {
+        ESP_LOGE(TAG, "no memory to copy console lines into the log");
+        return;
+    }
+    console = esp_log_set_vprintf(capture);
+}
+
+// ---------------------------------------------------------------- stations
+
 // Stations' lines, as they arrive: into the log, and on to the syslog host.
 static void receiver_task(void *arg)
 {
@@ -106,9 +220,6 @@ static void receiver_task(void *arg)
 
 void logsink_start(const server_config_t *c)
 {
-    ring_lock = xSemaphoreCreateMutex();
-    srv_logring_init(&ring);
-
     setenv("TZ", c->timezone[0] ? c->timezone : "UTC0", 1);
     tzset();
     snprintf(ntp, sizeof ntp, "%s", c->ntp_server[0] ? c->ntp_server : "pool.ntp.org");
@@ -120,7 +231,7 @@ void logsink_start(const server_config_t *c)
     sc.server_from_dhcp = true;
     sc.renew_servers_after_new_IP = true;
     sc.index_of_first_server = 1;
-    sc.ip_event_to_renew = IP_EVENT_STA_GOT_IP;
+    sc.ip_event_to_renew = BOARD_ETHERNET ? IP_EVENT_ETH_GOT_IP : IP_EVENT_STA_GOT_IP;
     sc.sync_cb = on_sync;
     esp_netif_sntp_init(&sc);
 
@@ -179,6 +290,8 @@ void logsink_log_range(uint32_t *first, uint32_t *next)
     *next = srv_logring_next(&ring);
     xSemaphoreGive(ring_lock);
 }
+
+uint32_t logsink_log_lines(void) { return srv_logring_cap(&ring); }
 
 bool logsink_log_get(uint32_t seq, srv_log_entry_t *out)
 {

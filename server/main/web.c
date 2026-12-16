@@ -1,4 +1,5 @@
 #include "web.h"
+#include "board.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,6 +18,9 @@
 #include "logsink.h"
 #include "net.h"
 #include "server_core/srv_syslog.h"
+#if BOARD_TAILSCALE
+#include "tailscale.h"
+#endif
 
 static const char *TAG = "web";
 
@@ -30,10 +34,13 @@ extern const uint8_t logo_jpg_start[]   asm("_binary_logo_jpg_start");
 extern const uint8_t logo_jpg_end[]     asm("_binary_logo_jpg_end");
 
 static const tls_identity_t *ident;
+static char cert_next[65];                      // a reissued certificate, in use after the restart
 static server_config_t running, saved;     // saved: what NVS holds now, maybe changed since boot
 static uint16_t limit;
+#if BOARD_WIFI
 static net_ap_t scan[SCAN_MAX];
 static int scan_n;
+#endif
 
 // ---------------------------------------------------------------- helpers
 
@@ -75,7 +82,7 @@ static bool restart_needed(void)
         if (f[i].type == 's' ? strcmp(server_config_str(&running, &f[i]), server_config_str(&saved, &f[i]))
                              : server_config_int(&running, &f[i]) != server_config_int(&saved, &f[i])) return true;
     }
-    return false;
+    return cert_next[0] != 0;
 }
 
 // ---------------------------------------------------------------- the page
@@ -114,12 +121,13 @@ static esp_err_t get_schema(httpd_req_t *req)
     const scf_group_t *g = server_config_groups(&ng);
     const scf_field_t *f = server_config_fields(&nf);
     for (size_t k = 0; k < ng; k++) {
+        if (!server_config_group_shown(&g[k], BOARD_CAPS)) continue;      // nothing for this board
         cJSON *go = cJSON_CreateObject();
         cJSON_AddStringToObject(go, "id", g[k].id);
         cJSON_AddStringToObject(go, "title", g[k].title);
         cJSON *fs = cJSON_AddArrayToObject(go, "fields");
         for (size_t i = 0; i < nf; i++) {
-            if (strcmp(f[i].group, g[k].id)) continue;
+            if (strcmp(f[i].group, g[k].id) || !server_config_shown(&f[i], BOARD_CAPS)) continue;
             cJSON *fo = cJSON_CreateObject();
             cJSON_AddStringToObject(fo, "key", f[i].key);
             cJSON_AddStringToObject(fo, "label", f[i].label);
@@ -145,6 +153,7 @@ static cJSON *config_json(const server_config_t *c)
     size_t nf;
     const scf_field_t *f = server_config_fields(&nf);
     for (size_t i = 0; i < nf; i++) {
+        if (!server_config_shown(&f[i], BOARD_CAPS)) continue;
         if (f[i].kind == SCF_PASSWORD) cJSON_AddStringToObject(root, f[i].key, "");    // never sent back
         else if (f[i].type == 's') cJSON_AddStringToObject(root, f[i].key, server_config_str(c, &f[i]));
         else cJSON_AddNumberToObject(root, f[i].key, server_config_int(c, &f[i]));
@@ -178,7 +187,7 @@ static esp_err_t post_config(httpd_req_t *req)
     const scf_field_t *f = server_config_fields(&nf);
     for (size_t i = 0; i < nf && !err[0]; i++) {
         cJSON *v = cJSON_GetObjectItemCaseSensitive(in, f[i].key);
-        if (!v) continue;
+        if (!v || !server_config_shown(&f[i], BOARD_CAPS)) continue;      // not a setting on this board
         const char *why;
         if (f[i].type == 's') why = cJSON_IsString(v) ? server_config_set_str(&next, &f[i], v->valuestring) : "expected text";
         else why = cJSON_IsNumber(v) ? server_config_set_int(&next, &f[i], (long)v->valuedouble, limit) : "expected a number";
@@ -220,18 +229,30 @@ static cJSON *state_json(void)
     snprintf(built, sizeof built, "%s %s", d->date, d->time);
     cJSON_AddStringToObject(root, "built", built);
     cJSON_AddStringToObject(root, "partition", run ? run->label : "?");
+    cJSON_AddStringToObject(root, "board", BOARD_NAME);
+    cJSON_AddNumberToObject(root, "logLines", logsink_log_lines());
+    cJSON_AddStringToObject(root, "network", net_kind());
     cJSON_AddStringToObject(root, "ip", net_ip());
+#if BOARD_WIFI
     cJSON_AddBoolToObject(root, "ap", net_ap_active());
     cJSON_AddStringToObject(root, "apSsid", net_ap_ssid());
+#endif
     cJSON_AddNumberToObject(root, "uptime", (double)(esp_timer_get_time() / 1000000));
     cJSON_AddNumberToObject(root, "free", heap_caps_get_free_size(MALLOC_CAP_8BIT));
     cJSON_AddNumberToObject(root, "minFree", heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT));
     cJSON_AddStringToObject(root, "fingerprint", ident->sha256_hex);
+    cJSON_AddBoolToObject(root, "certFlawed", ident->flawed && !cert_next[0]);
+    if (cert_next[0]) cJSON_AddStringToObject(root, "fingerprintNext", cert_next);
     char clock[40];
     cJSON_AddStringToObject(root, "clock", logsink_clock(clock, sizeof clock) ? clock : "");
     cJSON_AddNumberToObject(root, "maxUsers", running.max_users);
     cJSON_AddBoolToObject(root, "restartNeeded", restart_needed());
+#if BOARD_BUTTON
     cJSON_AddNumberToObject(root, "otaOpen", web_ota_seconds_left());
+#else
+    cJSON_AddBoolToObject(root, "otaAlways", true);                    // no button to open it with
+#endif
+#if BOARD_WIFI
     cJSON *sc = cJSON_AddArrayToObject(root, "scan");
     for (int i = 0; i < scan_n; i++) {
         cJSON *o = cJSON_CreateObject();
@@ -240,17 +261,20 @@ static cJSON *state_json(void)
         cJSON_AddBoolToObject(o, "secure", scan[i].secure);
         cJSON_AddItemToArray(sc, o);
     }
+#endif
     return root;
 }
 
 static esp_err_t get_state(httpd_req_t *req) { return send_json(req, state_json()); }
 
+#if BOARD_WIFI
 static esp_err_t post_scan(httpd_req_t *req)
 {
     int n = net_scan(scan, SCAN_MAX);
     scan_n = n < 0 ? 0 : n;
     return send_json(req, state_json());
 }
+#endif
 
 static esp_err_t get_status(httpd_req_t *req)
 {
@@ -272,6 +296,7 @@ static esp_err_t get_status(httpd_req_t *req)
     cJSON_AddNumberToObject(root, "free", heap_caps_get_free_size(MALLOC_CAP_8BIT));
     char clock[40];
     cJSON_AddStringToObject(root, "clock", logsink_clock(clock, sizeof clock) ? clock : "");
+#if BOARD_WIFI
     net_antenna_t ant;
     net_antenna(&ant);
     cJSON *ao = cJSON_AddObjectToObject(root, "antenna");
@@ -282,6 +307,26 @@ static esp_err_t get_status(httpd_req_t *req)
         cJSON_AddNumberToObject(ao, "builtin", ant.survey_builtin);
         cJSON_AddNumberToObject(ao, "external", ant.survey_external);
     }
+#endif
+#if BOARD_ETHERNET
+    net_eth_t e;
+    net_eth(&e);
+    cJSON *eo = cJSON_AddObjectToObject(root, "ethernet");
+    cJSON_AddBoolToObject(eo, "link", e.link);
+    cJSON_AddNumberToObject(eo, "mbps", e.mbps);
+    cJSON_AddBoolToObject(eo, "full", e.full_duplex);
+#endif
+#if BOARD_TAILSCALE
+    static ts_status_t ts;                                // the httpd task only; the login link is long
+    ts_status(&ts);
+    cJSON *to = cJSON_AddObjectToObject(root, "tailscale");
+    cJSON_AddStringToObject(to, "state", ts.state);
+    cJSON_AddBoolToObject(to, "on", ts.on);
+    cJSON_AddBoolToObject(to, "refused", ts.refused);
+    cJSON_AddStringToObject(to, "name", ts.name);
+    cJSON_AddStringToObject(to, "address", ts.address);
+    if (ts.needs_login) cJSON_AddStringToObject(to, "login", ts.login);
+#endif
     cJSON *us = cJSON_AddArrayToObject(root, "users");
     for (int i = 0; i < n; i++) {
         cJSON *o = cJSON_CreateObject();
@@ -385,8 +430,23 @@ static esp_err_t post_restart(httpd_req_t *req)
     return ESP_OK;
 }
 
+// ---------------------------------------------------------------- certificate
+
+// A new certificate for the same key (tls_identity_reissue), in use after the
+// restart; stations that pinned the old one must pin the new one.
+static esp_err_t post_certificate(httpd_req_t *req)
+{
+    char next[65];
+    if (tls_identity_reissue(ident, next) != ESP_OK)
+        return reply_text(req, "500 Internal Server Error", "The new certificate could not be made or stored.");
+    memcpy(cert_next, next, sizeof cert_next);
+    logsink_line(SRV_LOG_NOTICE, "certificate", "event=\"reissued\" by=\"page\"");
+    return send_json(req, state_json());
+}
+
 // ---------------------------------------------------------------- firmware
 
+#if BOARD_BUTTON
 // Firmware upload is open only for WEB_OTA_OPEN_S after someone holds the
 // server's button (button.c): physical presence, instead of signed images, is
 // what keeps a stranger on the network from replacing the firmware.
@@ -399,12 +459,17 @@ int web_ota_seconds_left(void)
     int64_t left = ota_open_until_us - esp_timer_get_time();
     return left > 0 ? (int)((left + 999999) / 1000000) : 0;
 }
+#endif
+// A board without a usable button (BOARD_BUTTON 0) accepts an upload at any time:
+// anyone who can reach the page, on the LAN or the tailnet, can replace the firmware.
 
 static esp_err_t post_image(httpd_req_t *req)
 {
+#if BOARD_BUTTON
     if (!web_ota_seconds_left())
         return reply_text(req, "403 Forbidden", "Firmware upload is closed. Hold the button on the server for 3 seconds "
                                                 "(its light flashes), then upload within 10 minutes.");
+#endif
     const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
     if (!part) return reply_text(req, "500 Internal Server Error", "This server has nowhere to put new firmware.");
     char msg[200];
@@ -439,9 +504,11 @@ static esp_err_t post_image(httpd_req_t *req)
     }
     esp_app_desc_t d;
     const char *ver = esp_ota_get_partition_description(part, &d) == ESP_OK ? d.version : "?";
+#if BOARD_BUTTON
     ota_open_until_us = 0;                              // one upload per press
-    snprintf(msg, sizeof msg, "Firmware %s received. The server restarts into it now; if it cannot join WiFi within "
-             "5 minutes it goes back to the version it was running.", ver);
+#endif
+    snprintf(msg, sizeof msg, "Firmware %s received. The server restarts into it now; if it cannot reach the network "
+             "within 5 minutes it goes back to the version it was running.", ver);
     ESP_LOGW(TAG, "%s", msg);
     { char m[160]; size_t k = srv_syslog_kv(m, sizeof m, 0, "event", "written"); srv_syslog_kv(m, sizeof m, k, "version", ver);
       logsink_line(SRV_LOG_NOTICE, "ota", m); }
@@ -480,15 +547,19 @@ esp_err_t web_start(const tls_identity_t *id, const server_config_t *run, uint16
         { .uri = "/api/config",  .method = HTTP_GET,  .handler = get_config },
         { .uri = "/api/config",  .method = HTTP_POST, .handler = post_config },
         { .uri = "/api/state",   .method = HTTP_GET,  .handler = get_state },
-        { .uri = "/api/scan",    .method = HTTP_POST, .handler = post_scan },
         { .uri = "/api/status",  .method = HTTP_GET,  .handler = get_status },
         { .uri = "/api/heap",    .method = HTTP_GET,  .handler = get_heap },
         { .uri = "/api/log",     .method = HTTP_GET,  .handler = get_log },
         { .uri = "/api/restart", .method = HTTP_POST, .handler = post_restart },
+        { .uri = "/api/certificate", .method = HTTP_POST, .handler = post_certificate },
         { .uri = "/ota",         .method = HTTP_POST, .handler = post_image },
         { .uri = "/ota",         .method = HTTP_GET,  .handler = get_redirect_root },
     };
     for (size_t i = 0; i < sizeof uris / sizeof uris[0]; i++) httpd_register_uri_handler(h, &uris[i]);
+#if BOARD_WIFI
+    static const httpd_uri_t scan_uri = { .uri = "/api/scan", .method = HTTP_POST, .handler = post_scan };
+    httpd_register_uri_handler(h, &scan_uri);
+#endif
     ESP_LOGI(TAG, "page on port %d", cfg.server_port);
     return ESP_OK;
 }

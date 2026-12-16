@@ -1,24 +1,18 @@
-# Committed defaults for the server firmware. The generated `sdkconfig` is NOT
-# committed - change things here, then `rm server/sdkconfig` and rebuild, and grep
-# the generated file for the new symbol before believing a build or a size.
+# Committed defaults for the server firmware, both boards. ESP-IDF adds
+# sdkconfig.defaults.<target> after this file: the board's own settings are there.
+# The generated sdkconfig files are NOT committed - change things here, then
+# `make server-clean` (or server-p4-clean) and rebuild, and grep the generated
+# file for the new symbol before believing a build or a size.
 
-CONFIG_IDF_TARGET="esp32c6"
-
-# Seeed XIAO ESP32-C6: ESP32-C6FH4, 4 MB of flash in the package, no PSRAM (the
-# C6 has none). Everything below lives in its 512 KB of internal SRAM.
-CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 CONFIG_PARTITION_TABLE_CUSTOM=y
-CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
-
-# The USB-C connector reaches the C6's own USB Serial/JTAG.
-CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 CONFIG_FREERTOS_HZ=1000
 
-# OTA with rollback. Images are not signed: an upload is accepted only in the ten
-# minutes after someone holds the server's button (server/main/button.c), so
-# physical presence, not a key, keeps a stranger on the network from replacing
-# the firmware. The bootloader cannot be updated over the air, so rollback is
-# right from the first USB flash.
+# OTA with rollback. Images are not signed: on the XIAO an upload is accepted
+# only in the ten minutes after someone holds the server's button
+# (server/main/button.c), so physical presence, not a key, keeps a stranger on
+# the network from replacing the firmware; the P4-ETH has no usable button and
+# accepts one at any time (docs/server.md). The bootloader cannot be updated
+# over the air, so rollback is right from the first USB flash.
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 # CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT is not set
 

@@ -11,3 +11,7 @@ stations.csv
 ota_signing_key.pem
 server.csv
 server_signing_key.pem
+build-p4/
+sdkconfig.p4
+sdkconfig.p4.old
+dependencies.lock.*

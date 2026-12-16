@@ -24,7 +24,7 @@ int main(void)
     size_t nf, ng;
     const scf_field_t *f = server_config_fields(&nf);
     const scf_group_t *g = server_config_groups(&ng);
-    CHECK(nf == 23 && ng == 4);                                  // 3 WiFi, 4 server, 10 channels, 6 system
+    CHECK(nf == 25 && ng == 5);                                  // 3 WiFi, 4 server, 10 channels, 6 system, 2 Tailscale
     for (size_t i = 0; i < nf; i++) {
         CHECK(server_config_field(f[i].key) == &f[i]);
         bool group = false;
@@ -39,6 +39,24 @@ int main(void)
             CHECK(strcmp(f[i].key, f[k].key) && (strcmp(f[i].ns, f[k].ns) || strcmp(f[i].nvs_key, f[k].nvs_key)));
     }
     CHECK(server_config_field("nope") == NULL);
+
+    // ---- boards: tagged rows only where the board has the capability ----
+    {
+        const unsigned xiao = SCF_CAP_WIFI | SCF_CAP_LED, p4 = SCF_CAP_TAILSCALE;
+        int nx = 0, np = 0;
+        for (size_t i = 0; i < nf; i++) { nx += server_config_shown(&f[i], xiao); np += server_config_shown(&f[i], p4); }
+        CHECK(nx == 23 && np == 21);                             // the XIAO: no Tailscale; the P4: no WiFi or light
+        CHECK(server_config_shown(server_config_field("antenna"), xiao) && !server_config_shown(server_config_field("antenna"), p4));
+        CHECK(!server_config_shown(server_config_field("led"), p4) && server_config_shown(server_config_field("ts_key"), p4));
+        CHECK(server_config_shown(server_config_field("root"), 0));          // untagged rows are everywhere
+        int gx = 0, gp = 0;
+        for (size_t k = 0; k < ng; k++) { gx += server_config_group_shown(&g[k], xiao); gp += server_config_group_shown(&g[k], p4); }
+        CHECK(gx == 4 && gp == 4);                               // WiFi on the XIAO only, Tailscale on the P4 only
+        CHECK(!strcmp(c.ts_name, "ntrak-server") && !c.ts_key[0]);
+        const scf_field_t *tk = server_config_field("ts_key");
+        CHECK(server_config_set_str(&c, tk, "tskey-auth-k123-abc") == NULL && !strcmp(c.ts_key, "tskey-auth-k123-abc"));
+        CHECK(server_config_set_str(&c, tk, "") == NULL && !strcmp(c.ts_key, "tskey-auth-k123-abc"));   // empty keeps it
+    }
 
     // ---- setters ----
     const scf_field_t *ch5 = server_config_field("ch5"), *mu = server_config_field("max_users"),

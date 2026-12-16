@@ -5,11 +5,13 @@
 #include <string.h>
 
 static srv_logring_t r;
+static srv_log_entry_t entries[SRV_LOG_ENTRIES];
 
 int main(void)
 {
     srv_log_entry_t e;
-    srv_logring_init(&r);
+    srv_logring_init(&r, entries, SRV_LOG_ENTRIES);
+    CHECK(srv_logring_cap(&r) == SRV_LOG_ENTRIES);
     CHECK(srv_logring_first(&r) == 1 && srv_logring_next(&r) == 1);
     CHECK(!srv_logring_get(&r, 1, &e) && !srv_logring_get(&r, 0, &e));
 
@@ -42,5 +44,12 @@ int main(void)
     int held = 0;
     for (uint32_t s = first; s < next; s++) held += srv_logring_get(&r, s, &e);
     CHECK(held == SRV_LOG_ENTRIES);
+
+    // Another capacity: the owner's choice.
+    static srv_log_entry_t three[3];
+    srv_logring_t r3;
+    srv_logring_init(&r3, three, 3);
+    for (int i = 0; i < 5; i++) srv_logring_add(&r3, "x", 1, 0, 1, 0);
+    CHECK(srv_logring_first(&r3) == 3 && srv_logring_next(&r3) == 6 && !srv_logring_get(&r3, 2, &e) && srv_logring_get(&r3, 3, &e));
     DONE();
 }

@@ -13,52 +13,67 @@ static const scf_group_t groups[] = {
     { "server",   "Server" },
     { "channels", "Channels" },
     { "system",   "System" },
+    { "tailscale", "Tailscale" },
 };
 
 #define CH(n) { "ch" #n, "Channel " #n, "channels", n == 1 ? "Under Lobby: a station's button names it Lobby/<name>. Empty leaves it out." : NULL, \
-                SCF_TEXT, 0, 0, SRV_NAME_MAX - 1, NULL, 0, "chans", "c" #n, 's', F(sub[n - 1]) }
+                SCF_TEXT, 0, 0, SRV_NAME_MAX - 1, NULL, 0, "chans", "c" #n, 's', F(sub[n - 1]), 0 }
 
 static const scf_field_t fields[] = {
     { "wifi_ssid", "Network", "wifi", "The WiFi network the server joins. Without one it offers its own, ntrak-server-XXXX, with this page at 192.168.4.1.",
-      SCF_SSID, 0, 0, 32, NULL, 0, "wifi", "ssid", 's', F(wifi_ssid) },
+      SCF_SSID, 0, 0, 32, NULL, 0, "wifi", "ssid", 's', F(wifi_ssid), SCF_CAP_WIFI },
     { "wifi_psk", "Password", "wifi", "Leave empty to keep the current password.",
-      SCF_PASSWORD, 0, 0, 63, NULL, 0, "wifi", "psk", 's', F(wifi_psk) },
+      SCF_PASSWORD, 0, 0, 63, NULL, 0, "wifi", "psk", 's', F(wifi_psk), SCF_CAP_WIFI },
     { "antenna", "Antenna", "wifi", "Automatic measures both antennas at start-up and whenever WiFi is lost, and uses the external one (the U.FL connector) only if it is clearly stronger.",
-      SCF_CHOICE, 0, 2, 0, antennas, 3, "wifi", "ant", 'b', F(antenna) },
+      SCF_CHOICE, 0, 2, 0, antennas, 3, "wifi", "ant", 'b', F(antenna), SCF_CAP_WIFI },
 
     { "welcome", "Welcome text", "server", "Shown to desktop Mumble clients when they connect.",
-      SCF_TEXT, 0, 0, SRV_WELCOME_MAX - 1, NULL, 0, "server", "welcome", 's', F(welcome) },
+      SCF_TEXT, 0, 0, SRV_WELCOME_MAX - 1, NULL, 0, "server", "welcome", 's', F(welcome), 0 },
     { "max_users", "Maximum users", "server", "Stations and desktop clients together.",
-      SCF_NUMBER, 1, 0, 0, NULL, 0, "server", "max_users", 'h', F(max_users) },
+      SCF_NUMBER, 1, 0, 0, NULL, 0, "server", "max_users", 'h', F(max_users), 0 },
     { "max_bitrate", "Maximum bitrate", "server", "Per user, in kbps, packet overhead (about 20 kbps) included: a station encodes at most this less 20, and never above its own Bitrate setting (128 at most).",
-      SCF_NUMBER, 8, 144, 0, NULL, 0, "server", "max_kbps", 'h', F(max_bitrate_kbps) },
+      SCF_NUMBER, 8, 144, 0, NULL, 0, "server", "max_kbps", 'h', F(max_bitrate_kbps), 0 },
     { "lobby_hears_all", "Lobby hears all channels", "server", "Voice in a channel under Lobby also reaches everyone in Lobby; Lobby's own voice stays in Lobby.",
-      SCF_CHOICE, 0, 1, 0, off_on, 2, "server", "lobby_all", 'b', F(lobby_hears_all) },
+      SCF_CHOICE, 0, 1, 0, off_on, 2, "server", "lobby_all", 'b', F(lobby_hears_all), 0 },
 
     { "root", "Server name", "channels", "The root channel. Stations' channel paths do not include it.",
-      SCF_TEXT, 0, 0, SRV_NAME_MAX - 1, NULL, 0, "chans", "root", 's', F(root) },
+      SCF_TEXT, 0, 0, SRV_NAME_MAX - 1, NULL, 0, "chans", "root", 's', F(root), 0 },
     { "lobby", "Lobby", "channels", "Where users arrive; the channels below sit under it.",
-      SCF_TEXT, 0, 0, SRV_NAME_MAX - 1, NULL, 0, "chans", "lobby", 's', F(lobby) },
+      SCF_TEXT, 0, 0, SRV_NAME_MAX - 1, NULL, 0, "chans", "lobby", 's', F(lobby), 0 },
     CH(1), CH(2), CH(3), CH(4), CH(5), CH(6), CH(7), CH(8),
 
     { "ntp_server", "Time server", "system", "Used when DHCP does not name one.",
-      SCF_TEXT, 0, 0, 63, NULL, 0, "system", "ntp", 's', F(ntp_server) },
+      SCF_TEXT, 0, 0, 63, NULL, 0, "system", "ntp", 's', F(ntp_server), 0 },
     { "timezone", "Time zone", "system", "POSIX TZ, e.g. EST5EDT,M3.2.0,M11.1.0",
-      SCF_TEXT, 0, 0, 47, NULL, 0, "system", "tz", 's', F(timezone) },
+      SCF_TEXT, 0, 0, 47, NULL, 0, "system", "tz", 's', F(timezone), 0 },
     { "syslog_host", "Syslog host", "system", "A machine collecting syslog over UDP; empty for none.",
-      SCF_TEXT, 0, 0, 63, NULL, 0, "system", "syslog", 's', F(syslog_host) },
+      SCF_TEXT, 0, 0, 63, NULL, 0, "system", "syslog", 's', F(syslog_host), 0 },
     { "syslog_port", "Syslog port", "system", NULL,
-      SCF_NUMBER, 1, 65535, 0, NULL, 0, "system", "syslog_port", 'h', F(syslog_port) },
+      SCF_NUMBER, 1, 65535, 0, NULL, 0, "system", "syslog_port", 'h', F(syslog_port), 0 },
     { "syslog_listen", "Accept syslog from stations", "system", "Stations' syslog on UDP 514 shows in this page's log, and is forwarded to the syslog host if one is set.",
-      SCF_CHOICE, 0, 1, 0, off_on, 2, "system", "syslog_rx", 'b', F(syslog_listen) },
+      SCF_CHOICE, 0, 1, 0, off_on, 2, "system", "syslog_rx", 'b', F(syslog_listen), 0 },
     { "led", "Status light", "system", "Breathes while running, glows while someone talks, blinks without WiFi.",
-      SCF_CHOICE, 0, 1, 0, off_on, 2, "system", "led", 'b', F(led) },
+      SCF_CHOICE, 0, 1, 0, off_on, 2, "system", "led", 'b', F(led), SCF_CAP_LED },
+
+    { "ts_key", "Auth key", "tailscale", "A key made in the Tailscale admin console (Settings, Keys). Leave empty to keep the current key. With no key, this page shows a link to sign in instead. Turn off key expiry for this device in the admin console, or it drops off the tailnet when the key expires.",
+      SCF_PASSWORD, 0, 0, 127, NULL, 0, "tailscale", "key", 's', F(ts_key), SCF_CAP_TAILSCALE },
+    { "ts_name", "Device name", "tailscale", "How the server appears on the tailnet.",
+      SCF_TEXT, 0, 0, 63, NULL, 0, "tailscale", "name", 's', F(ts_name), SCF_CAP_TAILSCALE },
 };
 
 _Static_assert(SRV_SUBCHANNELS_MAX == 8, "the channel rows above are CH(1)..CH(8)");
 
 const scf_group_t *server_config_groups(size_t *n) { *n = sizeof groups / sizeof groups[0]; return groups; }
 const scf_field_t *server_config_fields(size_t *n) { *n = sizeof fields / sizeof fields[0]; return fields; }
+
+bool server_config_shown(const scf_field_t *f, unsigned caps) { return !f->caps || (f->caps & caps); }
+
+bool server_config_group_shown(const scf_group_t *g, unsigned caps)
+{
+    for (size_t i = 0; i < sizeof fields / sizeof fields[0]; i++)
+        if (!strcmp(fields[i].group, g->id) && server_config_shown(&fields[i], caps)) return true;
+    return false;
+}
 
 const scf_field_t *server_config_field(const char *key)
 {
@@ -83,6 +98,7 @@ void server_config_defaults(server_config_t *c, uint16_t max_users_limit)
     c->syslog_port = 514;
     c->syslog_listen = 1;
     c->led = 1;
+    snprintf(c->ts_name, sizeof c->ts_name, "%s", "ntrak-server");
 }
 
 const char *server_config_str(const server_config_t *c, const scf_field_t *f)

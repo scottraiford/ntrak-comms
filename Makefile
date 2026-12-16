@@ -138,19 +138,25 @@ fullclean: clean
 	@rm -f sdkconfig sdkconfig.old dependencies.lock
 
 # ---------------------------------------------------------------- the server
-# The Mumble server, a second firmware for a Seeed XIAO ESP32-C6 (server/,
-# docs/server.md). Same rules as the stations: server-flash, server-flash-config,
-# server-log and server-monitor are hardware access. esptool checks the chip, so
-# these refuse a station's S3 even when it is the first /dev/cu.usbmodem*.
+# The Mumble server, a second firmware (server/, docs/server.md), for two boards:
+# a Seeed XIAO ESP32-C6 (server-*) and a Waveshare ESP32-P4-ETH (server-p4-*),
+# one source tree, a build directory and a generated sdkconfig each. Same rules
+# as the stations: flash, flash-config, log, monitor and ota are hardware access.
+# esptool checks the chip, so these refuse the wrong board (or a station's S3)
+# even when it is the first /dev/cu.usbmodem*.
 
 SERVER_DIR := server
-SERVER_IDF := $(IDF) idf.py -C $(SERVER_DIR) -B $(SERVER_DIR)/build
+SERVER_IDF := $(IDF) idf.py -C $(SERVER_DIR) -B $(SERVER_DIR)/build -D IDF_TARGET=esp32c6
+SERVER_P4  := -C $(SERVER_DIR) -B $(SERVER_DIR)/build-p4 -D IDF_TARGET=esp32p4 -D SDKCONFIG=$(CURDIR)/$(SERVER_DIR)/sdkconfig.p4
+SERVER_P4_IDF := $(IDF) idf.py $(SERVER_P4)
 SERVER_CSV ?= server.csv
 N          ?= 40
 HOLD       ?= 30
 
 .PHONY: server-build server-flash server-log server-monitor server-size \
-        server-clean server-provision server-flash-config server-load server-test server-ota
+        server-clean server-provision server-flash-config server-load server-test server-ota \
+        server-p4-build server-p4-flash server-p4-log server-p4-monitor server-p4-size \
+        server-p4-clean server-p4-flash-config server-p4-ota
 
 # The variables are defined with the host builds below, so expand them at run time.
 server-test:
@@ -182,7 +188,7 @@ server-clean: check-idf
 
 server-provision: check-idf
 	@test -f "$(SERVER_CSV)" || { echo "$(SERVER_CSV) not found - copy server.example.csv to server.csv and fill it in"; exit 1; }
-	@$(IDF) python tools/server_provision.py --csv "$(SERVER_CSV)"
+	@$(IDF) python tools/server_provision.py --csv "$(SERVER_CSV)" $(if $(PROVISION_BOARD),--board $(PROVISION_BOARD) --out "$(HOST_BUILD)/server-nvs-$(PROVISION_BOARD).bin")
 
 # Pushes the image to the server's page; the server restarts into it. Upload is open
 # only for ten minutes after someone holds the server's button.
@@ -195,6 +201,39 @@ server-ota: check-idf
 server-flash-config: check-port
 	@$(MAKE) --no-print-directory server-provision SERVER_CSV="$(SERVER_CSV)"
 	@$(IDF) python -m esptool --chip esp32c6 -p "$(PORT)" write_flash 0x9000 "$(HOST_BUILD)/server-nvs.bin"
+
+# The Waveshare ESP32-P4-ETH: Ethernet and Tailscale, no WiFi, button or light.
+# Its console is a CH343P on UART0, which resets the board when the port opens, so
+# server-p4-log shows the boot (and drops the server's clients: say so first).
+# Firmware upload is open at any time on this board; server-p4-ota needs no button.
+server-p4-build: check-idf
+	@$(SERVER_P4_IDF) build
+
+server-p4-flash: check-port
+	@$(SERVER_P4_IDF) -p "$(PORT)" flash
+
+server-p4-log: check-port
+	@command -v gtimeout >/dev/null || { echo "gtimeout missing: brew install coreutils"; exit 1; }
+	@$(IDF) gtimeout $(LOG_SECONDS) idf.py $(SERVER_P4) -p "$(PORT)" monitor | tee "$(LOG_FILE)" || true
+	@echo "--- captured to $(LOG_FILE)"
+
+server-p4-monitor: check-port
+	@$(SERVER_P4_IDF) -p "$(PORT)" monitor
+
+server-p4-size: check-idf
+	@$(SERVER_P4_IDF) size
+
+server-p4-clean: check-idf
+	@$(SERVER_P4_IDF) fullclean; rm -f $(SERVER_DIR)/sdkconfig.p4 $(SERVER_DIR)/sdkconfig.p4.old
+
+server-p4-ota: check-idf
+	@test -n "$(HOST)" || { echo "usage: make server-p4-ota HOST=<server ip or tailnet address>"; exit 1; }
+	@test -f $(SERVER_DIR)/build-p4/ntrak-server.bin || { echo "run: make server-p4-build"; exit 1; }
+	@curl -sS --fail-with-body -H "Content-Type: application/octet-stream" --data-binary @$(SERVER_DIR)/build-p4/ntrak-server.bin "http://$(HOST)/ota"; echo
+
+server-p4-flash-config: check-port
+	@$(MAKE) --no-print-directory server-provision SERVER_CSV="$(SERVER_CSV)" PROVISION_BOARD=p4
+	@$(IDF) python -m esptool --chip esp32p4 -p "$(PORT)" write_flash 0x9000 "$(HOST_BUILD)/server-nvs-p4.bin"
 
 # Milestone 0: TLS clients one at a time against a running server, heap read after each.
 server-load: check-idf

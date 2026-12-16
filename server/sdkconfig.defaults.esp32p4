@@ -1,0 +1,22 @@
+# Waveshare ESP32-P4-ETH (main/board.h), after sdkconfig.defaults.
+
+# ESP32-P4NRW32: 32 MB of PSRAM in the package, 32 MB of external flash.
+CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_p4.csv"
+CONFIG_SPIRAM=y
+
+# The USB-C connector reaches UART0 through a CH343P, IDF's default console.
+
+# Wired Ethernet: the P4's own EMAC, an IP101 PHY on RMII (net_eth.c).
+CONFIG_ETH_ENABLED=y
+CONFIG_ETH_USE_ESP32_EMAC=y
+
+# Tailscale (MicroLink, main/tailscale.c). The packet filter enforces the
+# tailnet's access rules on what reaches the server, as on any Tailscale node.
+CONFIG_ML_PACKET_FILTER_ENFORCE=y
+
+# MicroLink can confirm an updated image itself once it reaches the tailnet, and
+# roll it back if it does not within five minutes. The server already confirms
+# and rolls back on the network as a whole (server_main.c); a second rule would
+# undo a good update whenever Tailscale is slow, signed out or down.
+# CONFIG_ML_OTA_ROLLBACK is not set

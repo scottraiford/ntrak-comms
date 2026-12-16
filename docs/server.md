@@ -1,11 +1,22 @@
 # The server
 
 A Mumble server for the six stations, running on a **Seeed XIAO ESP32-C6** as a WiFi client on
-the layout's network. It is a second firmware in this repository (`server/`), built and flashed
-through the `server-*` Makefile targets. It serves the stations first: desktop Mumble clients
+the layout's network, or on a **Waveshare ESP32-P4-ETH** on wired Ethernet with a Tailscale
+client. It is a second firmware in this repository (`server/`), one source tree built for
+either board: the XIAO through the `server-*` Makefile targets, the P4-ETH through `server-p4-*`. It serves the stations first: desktop Mumble clients
 must be able to connect, join and talk, but features only they would use are left out.
 
-## The board
+## The boards
+
+The build's target picks the board (`server/main/board.h`): `esp32c6` is the XIAO, `esp32p4`
+the P4-ETH. Each board says what it has - WiFi, Ethernet, Tailscale, a status light, a button -
+and the server starts only those parts. Settings tagged with a capability in the settings table
+(`SCF_CAP_*`) exist only on boards that have it: the page, `/api/schema`, `/api/config` and a
+save all leave the others out, so the XIAO shows no Tailscale settings and the P4-ETH no WiFi or
+status light. `sdkconfig.defaults` is shared; `sdkconfig.defaults.esp32c6` and `.esp32p4` hold
+each board's own (flash size, partition table, console, PSRAM, Ethernet).
+
+### Seeed XIAO ESP32-C6
 
 Read from the bench unit with esptool: **ESP32-C6FH4** (QFN32, revision v0.1), one RISC-V core
 at 160 MHz, 512 KB of SRAM and no PSRAM (the C6 has none), **4 MB of flash** in the package,
@@ -16,11 +27,41 @@ selects the antenna, low for the ceramic one on the board and high for the U.FL 
 (Seeed's board file in espressif/arduino-esp32, `variants/XIAO_ESP32C6`). `server/main/board.h`
 holds the choice. The user LED is GPIO15.
 
+### Waveshare ESP32-P4-ETH
+
+Read from the bench unit: **ESP32-P4NRW32** (revision v3.2), two RISC-V cores at 400 MHz,
+**32 MB of PSRAM** in the package, **32 MB of flash** (GD25Q256), the USB-C connector on UART0
+through a CH343P, which resets the board when the port opens. `partitions_p4.csv` gives two OTA
+slots of 4 MB; the rest of the flash is unused.
+
+Ethernet is the P4's own EMAC with an **IP101GRI** PHY on RMII, wired to ESP-IDF's P4 defaults
+(MDC 31, MDIO 52, PHY reset 51, the PHY's 50 MHz clock into GPIO50), PHY address 1. Verified on
+the bench: 100 Mbit/s full duplex, DHCP. The board has **no WiFi radio, no user LED** (its only
+light is power) **and no usable button**: BOOT is GPIO35, which is also the Ethernet transmit
+line TXD1, so the firmware cannot read it. With no button, firmware upload is open at all times
+(see "Firmware upload on the P4-ETH").
+
+With no radio, the RNG has true entropy only while the SAR ADC runs; the bootloader turns it
+off before the app starts, so the P4-ETH build turns it back on at the top of `app_main` and
+leaves it on - the TLS key made on first boot, every TLS session and Tailscale's keys draw on
+it, and nothing else uses the ADC.
+
+Sockets: Tailscale holds about four (WireGuard, STUN, the coordination server, the relay), so
+`control.h` keeps 16 back instead of 10 and the P4-ETH takes **38 users** to the XIAO's 44.
+
 ## Decisions
 
 - **TLS.** 1.2 only, one cipher suite (ECDHE-ECDSA-AES128-GCM-SHA256), P-256 only. The key is
   ECDSA P-256, made on the device at first boot with a self-signed certificate and kept in NVS
-  (namespace `tls`); its SHA-256 is what stations pin. No client certificates are requested,
+  (namespace `tls`); its SHA-256 is what stations pin. The certificate carries basic constraints
+  (not a CA), key usage (digital signature) and extended key usage (TLS server). Firmware before
+  2026-12-15 made it with none, and mbedTLS then writes an empty extensions field: invalid DER
+  that OpenSSL and desktop Mumble accept but Apple's TLS rejects, so Mumble for iOS failed with
+  "OSStatus error -9810" (the server logs `tls event="handshake_failed" ... reason="SSL - The
+  connection indicated an EOF"`: the phone hangs up mid-handshake). Such a certificate is kept,
+  since stations pinned it; the page's Certificate card says so and offers **Make a new
+  certificate**, which signs a new one with the same key, used from the next restart. Its
+  fingerprint differs, so stations that pinned the old one must pick the server again. No client certificates are requested,
   there is no session cache and no renegotiation, and one handshake runs at a time.
 - **Dynamic TLS buffers** (`CONFIG_MBEDTLS_DYNAMIC_BUFFER`). A connection holds its 16 KB
   receive and 4 KB send buffers only while a record is in flight, so an idle client costs a few
@@ -40,6 +81,8 @@ holds the choice. The user LED is GPIO15.
   low-value device on a trusted network). Configuration, live status, and OTA with rollback
   opened by the button - physical presence instead of signed images (see "The LED and the button").
 - **WiFi power save is off.** Every voice packet crosses the air twice.
+- **Tailscale on the P4-ETH only.** Mumble clients outside the layout's network reach the
+  server over a tailnet; the stations stay on the LAN. Discovery and mDNS stay LAN-only.
 
 ## Milestones
 
@@ -174,7 +217,7 @@ logins and the pings), twice the admission reserve.
   certificate fingerprint with a Copy button; the settings, rendered from `/api/schema`;
   firmware upload; restart. The WiFi password is never sent to the page; an empty field keeps it.
 - **OTA with rollback.** `POST /ota` (the page's Upload, or `make server-ota HOST=`)
-  writes the inactive slot, while upload is open (the button, below); `esp_ota_end` checks the
+  writes the inactive slot, while upload is open (the button, below; at any time on the P4-ETH); `esp_ota_end` checks the
   image's header, chip and SHA-256. A new image is confirmed after a minute with WiFi; one that never joins WiFi restarts
   after five minutes and the bootloader returns to the old one. A restart from the page within
   that minute confirms it first: it has just served the page, and without that the bootloader
@@ -254,14 +297,26 @@ Each join writes a `wifi` line naming the access point, its channel and the sign
 
 ## The log
 
-The page has a **Log** card: the last 64 syslog lines, newest first, refreshed every 2 s, with
-a filter box. It holds the server's own lines whether or not a syslog host is set (boot, join,
-leave, move, talk, config, ota, rollback, restart, time) and, with **Accept syslog from
-stations** on (the default), every line a station sends to UDP 514 on the server. Each line is
+The page has a **Log** card: the last syslog lines (64 on the XIAO, 1024 on the P4-ETH, whose
+ring is in PSRAM), newest first, refreshed every 2 s, with a filter box. It holds the server's
+own lines whether or not a syslog host is set (boot, join, leave, move, talk, config, ota,
+rollback, restart, time, tls, ethernet, tailscale) and, with **Accept syslog from stations** on
+(the default), every line a station sends to UDP 514 on the server.
+
+**Everything the firmware prints goes there too.** `logsink_init`, first thing in `app_main`,
+puts a hook in front of ESP-IDF's console writer: every info, warning and error line from any
+part of the firmware - the server's code, ESP-IDF's drivers and WiFi, mbedTLS, the Tailscale
+client - still goes to the serial port and is also copied into the log and to the syslog host,
+with its tag as the MSGID (`W (1234) tls: ...` becomes MSGID `tls`, severity warning). The hook
+only formats and queues; a task parses and stores, so a task with little stack can log safely.
+The core's `event` lines are not copied, since the structured join/leave/talk lines already
+cover them. A failed TLS handshake is one of these: `tls` with the client's address, mbedTLS's
+error code and its text, so a client that cannot connect shows why without a serial cable.
+Lines printed before `app_main` (the bootloader, ESP-IDF's start-up) are on the serial port only. Each line is
 parsed from RFC 5424 into time, source, event and message; warnings and errors show in red.
 With a syslog host configured, the received lines are forwarded there as they are, beside the
 server's own (never back to the server itself). The ring (`srv_logring.c`, `test_logring`)
-is ~15 KB; one UDP socket on port 514 both receives and forwards. `GET /api/log?after=N`
+is ~15 KB on the XIAO; one UDP socket on port 514 both receives and forwards. `GET /api/log?after=N`
 returns the lines after N, streamed a line at a time.
 
 A station sends to the server when its Syslog host setting is the server's address.
@@ -290,14 +345,42 @@ server's name is its root channel). A typed address still wins over discovery.
 both platforms). macOS does not hand a machine's own broadcasts back to it, so a station and a
 server on the same Mac cannot find each other; on the layout they never share a machine.
 
-The XIAO also **advertises over mDNS** (Espressif's `mdns` component): `_mumble._tcp`, which
+The server also **advertises over mDNS** on the LAN (Espressif's `mdns` component): `_mumble._tcp`, which
 desktop Mumble lists under its LAN servers, `_http._tcp` for the page, and the name
 `ntrak-server.local`.
+
+## Tailscale
+
+The P4-ETH runs **MicroLink** (`camm2325/microlink`, MIT and BSD-3-Clause), a Tailscale client
+for ESP32, on the regular Tailscale service. It starts once Ethernet has an address and gives
+the server a tailnet address on an ordinary lwIP interface, so the Mumble port, voice over UDP
+and the page all answer on it with nothing in the server aware of Tailscale. Verified on the
+bench: TCP and UDP 64738, the page and ping over the tailnet, 5-8 ms from a Mac on the same LAN.
+The tailnet's access rules apply to what reaches the server.
+
+Two settings, in their own group on the page: **Auth key** (write-only, like the WiFi password:
+never sent back, an empty field keeps it) and **Device name** (default `ntrak-server`). With a
+key the server joins by itself; turn off key expiry for the device in the admin console, or it
+drops off the tailnet when the key expires. With no key, Tailscale hands out a login link: the
+page's Tailscale card shows it until someone signs the server in. The card then shows the
+tailnet address; it also says when Tailscale refused the key. The status line in the log and
+syslog (`tailscale`, `ethernet` MSGIDs) carry the same.
+
+Not done: making the server an exit node or subnet router for the tailnet (MicroLink supports
+both); only the server itself is reachable over Tailscale.
+
+### Firmware upload on the P4-ETH
+
+The P4-ETH accepts `POST /ota` at any time - **anyone who can open its page, on the LAN or over
+the tailnet, can replace its firmware.** The page says so on its Firmware card. Protection is
+to come; until then the tailnet's access rules are the only control. Rollback is unchanged:
+confirmed after a minute with the network, rolled back after five minutes without it.
 
 ## Using a desktop Mumble client
 
 Any Mumble 1.4 or later connects: server address, port 64738, any user name; accept the
-self-signed certificate. On macOS, Mumble needs the Local Network permission (System Settings >
+self-signed certificate. For the P4-ETH from outside the layout's network, the address is its
+tailnet address, from a machine signed in to the tailnet. On macOS, Mumble needs the Local Network permission (System Settings >
 Privacy & Security > Local Network); an unsigned build cannot hold it and fails with "host
 unreachable" for every machine on the LAN - give it an ad-hoc signature
 (`codesign --force --deep --sign - /Applications/Mumble.app`) and allow it when asked.
@@ -319,3 +402,17 @@ Then open `http://<ip>/`: the server's address is on the page header, and in the
 client list as `ntrak-server`. Without WiFi settings, join `ntrak-server-XXXX` and open
 `http://192.168.4.1/` instead. A short press on the server's button blinks the last number of
 its address.
+
+The P4-ETH, on Ethernet:
+
+```
+make server-p4-build
+make server-p4-flash             # hardware access
+make server-p4-flash-config      # hardware access: the same server.csv, its WiFi and light left out
+make server-p4-log               # hardware access: resets the board (its USB-serial chip does)
+make server-p4-ota HOST=<ip>     # hardware access: a LAN or tailnet address, no button needed
+```
+
+Its address is in the router's client list as `ntrak-server`. Open its page and sign it in to
+Tailscale from the link on the Tailscale card, or put an auth key in `server.csv` (`ts_key`)
+before `server-p4-flash-config`.

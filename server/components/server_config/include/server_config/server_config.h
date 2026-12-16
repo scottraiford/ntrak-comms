@@ -14,6 +14,11 @@
 
 typedef enum { SCF_TEXT, SCF_PASSWORD, SCF_NUMBER, SCF_SSID, SCF_CHOICE } scf_kind_t;
 
+// What a board has, for the rows that only make sense on some boards.
+#define SCF_CAP_WIFI       0x01      // a WiFi radio: network, password, antenna
+#define SCF_CAP_LED        0x02      // a status light
+#define SCF_CAP_TAILSCALE  0x04      // a Tailscale client
+
 typedef struct {
     const char *key, *label, *group, *help;
     scf_kind_t  kind;
@@ -24,6 +29,7 @@ typedef struct {
     const char *ns, *nvs_key;        // where NVS keeps it
     char        type;                // 's' string, 'h' uint16, 'b' uint8
     size_t      off, size;           // in server_config_t
+    unsigned    caps;                // SCF_CAP_* the row needs; 0 everywhere
 } scf_field_t;
 
 typedef struct { const char *id, *title; } scf_group_t;
@@ -45,6 +51,8 @@ typedef struct {
     uint16_t syslog_port;
     uint8_t  syslog_listen;          // 0 off, 1 on: accept stations' syslog on UDP 514
     uint8_t  led;                    // 0 off, 1 on
+    char     ts_key[128];            // Tailscale auth key; empty: sign in from the page
+    char     ts_name[64];            // the device's name on the tailnet
 } server_config_t;
 
 void server_config_defaults(server_config_t *c, uint16_t max_users_limit);
@@ -52,6 +60,11 @@ void server_config_defaults(server_config_t *c, uint16_t max_users_limit);
 const scf_group_t *server_config_groups(size_t *n);
 const scf_field_t *server_config_fields(size_t *n);
 const scf_field_t *server_config_field(const char *key);
+
+// Whether a board with capabilities `caps` has this row; a group is shown when
+// any of its rows is.
+bool server_config_shown(const scf_field_t *f, unsigned caps);
+bool server_config_group_shown(const scf_group_t *g, unsigned caps);
 
 // Values, through the table. Strings are NUL-terminated within the field.
 const char *server_config_str(const server_config_t *c, const scf_field_t *f);

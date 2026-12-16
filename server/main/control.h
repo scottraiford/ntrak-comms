@@ -13,16 +13,19 @@
 // Admission: a client is refused while free heap is below CONTROL_HEAP_RESERVE
 // or CONTROL_MAX_CONNS connections are open. Sockets run out before memory
 // does (milestone 0): lwIP has CONFIG_LWIP_MAX_SOCKETS of them, and this leaves
-// CONTROL_SOCKETS_KEPT for the listeners, UDP, the web page and syslog.
+// CONTROL_SOCKETS_KEPT for the listeners, UDP, the web page and syslog - and on
+// a board with Tailscale, its six (WireGuard, STUN, the coordination server and
+// the relay, with room for a reconnect overlapping).
 
 #include <stdint.h>
 #include "esp_err.h"
+#include "board.h"
 #include "server_core/server.h"
 #include "tls_identity.h"
 
 #define CONTROL_PORT          64738
 #define CONTROL_HEAP_RESERVE  (40 * 1024)
-#define CONTROL_SOCKETS_KEPT  10
+#define CONTROL_SOCKETS_KEPT  (10 + (BOARD_TAILSCALE ? 6 : 0))
 #define CONTROL_MAX_CONNS     (CONFIG_LWIP_MAX_SOCKETS - CONTROL_SOCKETS_KEPT)
 #define CONTROL_HANDSHAKE_MS  10000
 #define CONTROL_SEND_WAIT_MS  100       // a client not reading for this long is dropped

@@ -50,18 +50,21 @@ code{font-size:13px;word-break:break-all;background:#f4f4f4;padding:2px 5px;bord
 <div class="status" id="status"></div>
 <div class="card warn" id="restartCard" hidden><b>Saved changes are waiting for a restart.</b>
   <button type="button" class="r" id="restart2">Restart now</button></div>
+<div class="card" id="tsCard" hidden><h2>Tailscale</h2><p id="ts"></p></div>
 <div class="card"><h2>On the air</h2><div class="chans" id="chans"></div></div>
 <div class="card"><h2>Log</h2>
 <div class="row"><div><input id="logq" placeholder="Filter: a station, an event, a channel..." autocomplete="off"></div></div>
 <div class="log" id="log"><div class="none">Nothing logged yet.</div></div>
-<small>The server's own events and, with "Accept syslog from stations" on, what the stations log - the
-last 64 lines, newest first. A station sends its log here when its "Syslog to" setting is "The server".</small></div>
+<small>The server's own events and messages and, with "Accept syslog from stations" on, what the stations
+log - the most recent lines, newest first. A station sends its log here when its "Syslog to" setting is "The server".</small></div>
 <div class="card"><h2>Certificate</h2>
 <p>A station that has pinned this certificate connects only to this server, wherever the network puts it.
 A station pins it when this server is picked from its list of servers found (Audio configuration, Server),
 or when this fingerprint is entered as its Certificate. The certificate was made on this server the first
 time it started and stays until its flash is erased.</p>
-<p><code id="fp"></code> <button type="button" class="o" id="copy">Copy</button></p></div>
+<p><code id="fp"></code> <button type="button" class="o" id="copy">Copy</button></p>
+<p id="certNote"></p>
+<p><button type="button" class="o" id="newCert">Make a new certificate</button> <span id="certMsg"></span></p></div>
 <form id="f"></form>
 <div class="card"><h2>Firmware</h2><p id="fw"></p>
 <div class="row"><div><input type="file" id="img" accept=".bin"></div><button type="button" class="o" id="up">Upload</button></div>
@@ -89,13 +92,17 @@ async function load() {
   setInterval(logPoll, 2000);
 }
 
-// Upload opens for ten minutes when someone holds the button on the server.
+// Upload opens for ten minutes when someone holds the button on the server; a
+// server without a usable button (otaAlways) takes an upload at any time.
 function fwCard() {
-  const open = T.otaOpen > 0;
-  $('#fw').textContent = `Running firmware ${T.version} (built ${T.built}). ` + (open
-    ? `Upload is open for another ${Math.ceil(T.otaOpen / 60)} min: choose the new firmware file and press Upload. ` +
-      `The server restarts into it (everyone reconnects for a moment) and goes back to this version if the new one cannot ` +
-      `join WiFi within five minutes. Voice may stutter while it is written.`
+  const open = T.otaAlways || T.otaOpen > 0;
+  const how = `The server restarts into it (everyone reconnects for a moment) and goes back to this version if the new one cannot ` +
+      `reach the network within five minutes. Voice may stutter while it is written.`;
+  $('#fw').textContent = `Running firmware ${T.version} (built ${T.built}). ` + (T.otaAlways
+    ? `To install new firmware, choose the file and press Upload. ${how} Upload is open at all times on this server: ` +
+      `anyone who can open this page, on the local network or over Tailscale, can replace its firmware.`
+    : open
+    ? `Upload is open for another ${Math.ceil(T.otaOpen / 60)} min: choose the new firmware file and press Upload. ${how}`
     : `To install new firmware, hold the button on the server for 3 seconds - its light flashes - and upload within ` +
       `ten minutes. (A short press blinks the last number of the server's address; a 10-second hold opens its ` +
       `setup network.)`);
@@ -106,8 +113,40 @@ function status() {
   $('#who').textContent = (T.name || 'Server') + (T.ip ? ' at http://' + T.ip + '/' : '') +
     (T.ap ? ' — setup network ' + T.apSsid + ' is open' : '');
   $('#fp').textContent = T.fingerprint;
+  $('#certNote').innerHTML = T.fingerprintNext
+    ? `<b>A new certificate takes over when the server restarts:</b> <code>${esc(T.fingerprintNext)}</code>. ` +
+      `Stations that pinned the one above must then pick this server again from their list of servers found, ` +
+      `or have the new fingerprint entered.`
+    : T.certFlawed
+    ? `<b>iPhones cannot connect with this certificate</b> (Mumble for iOS reports "OSStatus error -9810"): it was ` +
+      `made by older firmware with a field Apple's devices reject. Make a new certificate to fix it - stations that ` +
+      `pinned this one will need to pick the server again.`
+    : '';
   fwCard();
   $('#restartCard').hidden = !(C._restartNeeded || T.restartNeeded);
+}
+
+// "Ethernet 100 Mbit/s", or "Ethernet unplugged".
+function ethText(e) {
+  if (!e) return '';
+  return `<span>${e.link ? `Ethernet ${e.mbps} Mbit/s${e.full ? '' : ' half duplex'}` : 'Ethernet unplugged'}</span>`;
+}
+
+// Tailscale: the tailnet address once joined; until then what it is doing, and
+// the link to sign the server in when Tailscale asks for one.
+function tsCard(t) {
+  $('#tsCard').hidden = !t;
+  if (!t) return '';
+  let h;
+  if (t.on) h = `On the tailnet as <b>${esc(t.name)}</b> at <b>${esc(t.address)}</b>. Mumble clients signed in to the ` +
+      `tailnet connect to that address, port 64738; this page is at <a href="http://${esc(t.address)}/">http://${esc(t.address)}/</a>.`;
+  else if (t.login && t.login.startsWith('https://')) h = `Not on the tailnet yet: <a href="${esc(t.login)}" target="_blank" rel="noopener">sign the server in to ` +
+      `Tailscale</a> with an account of the tailnet it should join. Or enter an auth key below, save, and restart.`;
+  else if (t.refused) h = `Tailscale did not accept this server: its auth key may have expired or been revoked, or the device ` +
+      `waits for approval in the admin console. Enter a new key below, save, and restart.`;
+  else h = `Tailscale: ${esc(t.state)}…`;
+  $('#ts').innerHTML = h;
+  return t.on ? `<span>Tailnet ${esc(t.address)}</span>` : `<span>Tailscale ${esc(t.state)}</span>`;
 }
 
 // "WiFi -52 dBm on the built-in antenna (measured: built-in -52, external -61)".
@@ -125,7 +164,8 @@ async function live() {
   let L;
   try { L = await (await fetch('/api/status')).json(); } catch (e) { return; }
   $('#status').innerHTML = (L.clock ? `<span>${esc(L.clock)}</span>` : '') + `<span>Firmware ${esc(T.version)}</span><span>Up ${dur(L.uptime)}</span>` +
-    `<span>${L.users.length} of ${T.maxUsers} users</span><span>${L.free / 1024 | 0} KB free</span>` + antennaText(L.antenna);
+    `<span>${L.users.length} of ${T.maxUsers} users</span><span>${L.free / 1024 | 0} KB free</span>` +
+    antennaText(L.antenna) + ethText(L.ethernet) + tsCard(L.tailscale);
   $('#chans').innerHTML = L.channels.filter(c => c !== '/' || L.users.some(u => u.channel === '/')).map(c => {
     const us = L.users.filter(u => u.channel === c);
     const name = c === '/' ? (T.name || 'Root') : c.split('/').pop();
@@ -158,7 +198,7 @@ async function logPoll() {
   logNext = L.next;
   if (!L.lines.length) return;
   for (const e of L.lines) logRows.unshift(Object.assign({ time: e.time, up: e.up }, parse5424(e)));
-  logRows = logRows.slice(0, 64);
+  logRows = logRows.slice(0, T.logLines || 64);
   logRender();
 }
 $('#logq').oninput = logRender;
@@ -230,6 +270,17 @@ $('#f').onsubmit = async e => {
   } catch (e) { msg('Not saved: ' + e.message, true); }
 };
 $('#copy').onclick = () => navigator.clipboard && navigator.clipboard.writeText(T.fingerprint);
+$('#newCert').onclick = async () => {
+  if (!confirm('Make a new certificate? It takes over when the server restarts, and every station that pinned the ' +
+               'current one must then pick this server again.')) return;
+  try {
+    const r = await fetch('/api/certificate', { method: 'POST' });
+    if (!r.ok) throw new Error(await r.text());
+    T = await r.json();
+    status();
+    $('#certMsg').textContent = 'Made. Restart the server to use it.';
+  } catch (e) { $('#certMsg').textContent = 'Failed: ' + e.message; }
+};
 $('#up').onclick = async () => {
   const x = $('#img').files[0];
   if (!x) return;

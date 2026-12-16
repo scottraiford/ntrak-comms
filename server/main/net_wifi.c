@@ -1,3 +1,4 @@
+// WiFi, for boards with a radio (net.h).
 #include "net.h"
 
 #include <stdio.h>
@@ -13,7 +14,6 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "logsink.h"
-#include "mdns.h"
 #include "server_core/srv_syslog.h"
 
 static const char *TAG = "net";
@@ -170,8 +170,10 @@ void net_tick(uint32_t uptime_ms)
     if (ap_on && have_network && !up && uptime_ms / 1000 % 30 == 0) esp_wifi_connect();
 }
 
-esp_err_t net_start(const char *ssid, const char *psk, uint8_t antenna)
+esp_err_t net_start(const server_config_t *c)
 {
+    const char *ssid = c->wifi_ssid, *psk = c->wifi_psk;
+    uint8_t antenna = c->antenna;
     ant_mode = antenna <= NET_ANT_EXTERNAL ? antenna : NET_ANT_AUTO;
     use_antenna(ant_mode == NET_ANT_EXTERNAL);
     snprintf(net_ssid, sizeof net_ssid, "%s", ssid ? ssid : "");
@@ -192,7 +194,7 @@ esp_err_t net_start(const char *ssid, const char *psk, uint8_t antenna)
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     if (have_network) {
         wifi_config_t wc = { 0 };
-        snprintf((char *)wc.sta.ssid, sizeof wc.sta.ssid, "%s", ssid);
+        memcpy(wc.sta.ssid, ssid, strnlen(ssid, sizeof wc.sta.ssid));   // 32 bytes, no terminator needed
         snprintf((char *)wc.sta.password, sizeof wc.sta.password, "%s", psk ? psk : "");
         // Join the strongest access point with this name, not the first one found: a
         // mesh network has several, and the first can be the far one.
@@ -208,6 +210,7 @@ esp_err_t net_start(const char *ssid, const char *psk, uint8_t antenna)
 }
 
 bool net_up(void) { return up; }
+const char *net_kind(void) { return "WiFi"; }
 const char *net_ip(void) { return ip; }
 bool net_ap_active(void) { return ap_on; }
 const char *net_ap_ssid(void) { return ap_ssid; }
@@ -234,17 +237,4 @@ int net_scan(net_ap_t *out, int cap)
     }
     free(recs);
     return k;
-}
-
-esp_err_t net_advertise(const char *name, uint16_t mumble_port)
-{
-    esp_err_t err = mdns_init();
-    if (err != ESP_OK) { ESP_LOGE(TAG, "mdns_init: %s", esp_err_to_name(err)); return err; }
-    mdns_hostname_set(NET_HOSTNAME);
-    mdns_instance_name_set(name);
-    err = mdns_service_add(name, "_mumble", "_tcp", mumble_port, NULL, 0);
-    if (err == ESP_OK) err = mdns_service_add(name, "_http", "_tcp", 80, NULL, 0);
-    if (err != ESP_OK) ESP_LOGE(TAG, "mdns_service_add: %s", esp_err_to_name(err));
-    else ESP_LOGI(TAG, "advertising %s.local: _mumble._tcp %u and _http._tcp 80 as '%s'", NET_HOSTNAME, mumble_port, name);
-    return err;
 }
