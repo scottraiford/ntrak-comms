@@ -95,6 +95,7 @@ void app_main(void)
     static tls_identity_t id;                       // after the network starts: the RNG needs its noise source
     if (tls_identity_load(&id) != ESP_OK) return;
     if (web_start(&id, &conf, USERS_LIMIT) != ESP_OK) return;
+    web_ota_open_at_boot();                         // upload open for 10 minutes only if someone reset it by hand
 
     static srv_cfg_t sc;
     server_config_to_srv(&conf, &sc);

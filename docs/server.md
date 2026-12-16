@@ -38,8 +38,8 @@ Ethernet is the P4's own EMAC with an **IP101GRI** PHY on RMII, wired to ESP-IDF
 (MDC 31, MDIO 52, PHY reset 51, the PHY's 50 MHz clock into GPIO50), PHY address 1. Verified on
 the bench: 100 Mbit/s full duplex, DHCP. The board has **no WiFi radio, no user LED** (its only
 light is power) **and no usable button**: BOOT is GPIO35, which is also the Ethernet transmit
-line TXD1, so the firmware cannot read it. With no button, firmware upload is open at all times
-(see "Firmware upload on the P4-ETH").
+line TXD1, so the firmware cannot read it. Firmware upload opens after a power-on or its RESET
+button (see "Opening firmware upload").
 
 With no radio, the RNG has true entropy only while the SAR ADC runs; the bootloader turns it
 off before the app starts, so the P4-ETH build turns it back on at the top of `app_main` and
@@ -78,8 +78,9 @@ Sockets: Tailscale holds about four (WireGuard, STUN, the coordination server, t
   take effect on restart.
 - **Addressing.** DHCP, and discovery (below): stations need no address configured.
 - **Administration.** The web server is always on, port 80, no password (the server is a
-  low-value device on a trusted network). Configuration, live status, and OTA with rollback
-  opened by the button - physical presence instead of signed images (see "The LED and the button").
+  low-value device on a trusted network). Configuration, live status, and OTA with rollback,
+  open only to someone at the server - physical presence instead of signed images (see
+  "Opening firmware upload").
 - **WiFi power save is off.** Every voice packet crosses the air twice.
 - **Tailscale on the P4-ETH only.** Mumble clients outside the layout's network reach the
   server over a tailnet; the stations stay on the LAN. Discovery and mDNS stay LAN-only.
@@ -248,7 +249,7 @@ logins and the pings), twice the admission reserve.
   certificate fingerprint with a Copy button; the settings, rendered from `/api/schema`;
   firmware upload; restart. The WiFi password is never sent to the page; an empty field keeps it.
 - **OTA with rollback.** `POST /ota` (the page's Upload, or `make server-ota HOST=`)
-  writes the inactive slot, while upload is open (the button, below; at any time on the P4-ETH); `esp_ota_end` checks the
+  writes the inactive slot, while upload is open (see "Opening firmware upload"); `esp_ota_end` checks the
   image's header, chip and SHA-256. A new image is confirmed after a minute with WiFi; one that never joins WiFi restarts
   after five minutes and the bootloader returns to the old one. A restart from the page within
   that minute confirms it first: it has just served the page, and without that the bootloader
@@ -282,11 +283,7 @@ through a reset it puts the chip in download mode instead) has two uses (`button
   The rest of the address is the network's. Without WiFi it blinks the setup network's 1
   (192.168.4.1).
 - **Held for 3 s** and released, **firmware upload opens for ten minutes**: the page's Upload,
-  or `make server-ota HOST=`. Outside that window an upload is
-  refused with a message saying to hold the button; one upload closes it. Someone standing at
-  the server, rather than a signing key, is what stops a stranger on the network replacing the
-  firmware, so server images are not signed and there is no key to keep. While upload is open
-  the LED pulses twice every two seconds.
+  or `make server-ota HOST=` (as after a power-on; see "Opening firmware upload"). While upload is open the LED pulses twice every two seconds.
 - **Held for 10 s** and released, **the setup network opens for fifteen minutes** even with WiFi
   working (upload does not open): join `ntrak-server-XXXX` and open `http://192.168.4.1/`, for
   when nobody knows the server's address or its network has changed. The LED blinks slowly while
@@ -400,12 +397,26 @@ syslog (`tailscale`, `ethernet` MSGIDs) carry the same.
 Not done: making the server an exit node or subnet router for the tailnet (MicroLink supports
 both); only the server itself is reachable over Tailscale.
 
-### Firmware upload on the P4-ETH
+### Opening firmware upload
 
-The P4-ETH accepts `POST /ota` at any time - **anyone who can open its page, on the LAN or over
-the tailnet, can replace its firmware.** The page says so on its Firmware card. Protection is
-to come; until then the tailnet's access rules are the only control. Rollback is unchanged:
-confirmed after a minute with the network, rolled back after five minutes without it.
+Server images are not signed, so there is no key to keep; what stops a stranger on the network
+(or the tailnet) replacing the firmware is that **upload opens only for someone at the
+server**. Both boards:
+
+- **For ten minutes after a power-on or a hand reset**: unplug the server and plug it back
+  in, or press its RESET button, or reset it over its
+  USB connection - opening the P4-ETH's serial port does that (`make server-p4-log`), and so
+  does a reset over JTAG. Counted from boot, so a slow network shortens it.
+- **Never after a restart the server made itself**: Restart now on the page, a firmware
+  update, the rollback after five minutes without a network - nor after a crash, a watchdog or
+  a brownout, so nothing that can be reached or provoked over the network opens it.
+- **On the XIAO, also for ten minutes after holding its button for 3 s** (above). The P4-ETH has
+  no button it can read.
+
+One upload closes it; outside it `POST /ota` is refused (403) with a message saying how to open
+it, and the refusal is logged. At boot the log says which it was: `ota event="open"` with the
+cause and the seconds, or `ota event="closed"` with the reset that started it. The page's
+Firmware card shows the minutes left, or how to open it.
 
 ## Using a desktop Mumble client
 
@@ -427,7 +438,7 @@ make server-flash-config     # hardware access: writes only the nvs partition
 make server-log              # hardware access: 20 s of serial, no reset
 make server-load HOST=<ip>   # how many clients, and what each costs
 make server-voice-load HOST=<ip>   # how many can talk at once, cleanly
-make server-ota HOST=<ip>    # hardware access: a new build over WiFi, after holding the button 3 s
+make server-ota HOST=<ip>    # hardware access: a new build over WiFi, after a power-on or holding the button 3 s
 ```
 
 Then open `http://<ip>/`: the server's address is on the page header, and in the router's
@@ -442,7 +453,7 @@ make server-p4-build
 make server-p4-flash             # hardware access
 make server-p4-flash-config      # hardware access: the same server.csv, its WiFi and light left out
 make server-p4-log               # hardware access: resets the board (its USB-serial chip does)
-make server-p4-ota HOST=<ip>     # hardware access: a LAN or tailnet address, no button needed
+make server-p4-ota HOST=<ip>     # hardware access: a LAN or tailnet address, within 10 min of a power-on or RESET
 ```
 
 Its address is in the router's client list as `ntrak-server`. Open its page and sign it in to

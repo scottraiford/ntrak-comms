@@ -191,7 +191,7 @@ server-provision: check-idf
 	@$(IDF) python tools/server_provision.py --csv "$(SERVER_CSV)" $(if $(PROVISION_BOARD),--board $(PROVISION_BOARD) --out "$(HOST_BUILD)/server-nvs-$(PROVISION_BOARD).bin")
 
 # Pushes the image to the server's page; the server restarts into it. Upload is open
-# only for ten minutes after someone holds the server's button.
+# only for ten minutes after a power-on or RESET, or after holding the button 3 s.
 server-ota: check-idf
 	@test -n "$(HOST)" || { echo "usage: make server-ota HOST=<server ip>"; exit 1; }
 	@test -f $(SERVER_DIR)/build/ntrak-server.bin || { echo "run: make server-build"; exit 1; }
@@ -205,7 +205,8 @@ server-flash-config: check-port
 # The Waveshare ESP32-P4-ETH: Ethernet and Tailscale, no WiFi, button or light.
 # Its console is a CH343P on UART0, which resets the board when the port opens, so
 # server-p4-log shows the boot (and drops the server's clients: say so first).
-# Firmware upload is open at any time on this board; server-p4-ota needs no button.
+# Firmware upload opens for ten minutes after a power-on or RESET (opening the port
+# counts), never after a restart from the page.
 server-p4-build: check-idf
 	@$(SERVER_P4_IDF) build
 

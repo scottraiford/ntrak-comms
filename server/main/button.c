@@ -30,7 +30,7 @@ static void blink_address(void)
 
 static void open_upload(void)
 {
-    web_ota_open();
+    web_ota_open(WEB_OTA_OPEN_S);
     ESP_LOGW(TAG, "held: firmware upload open for %d s", WEB_OTA_OPEN_S);
     char m[80];
     size_t n = srv_syslog_kv(m, sizeof m, 0, "event", "opened");

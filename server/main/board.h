@@ -44,8 +44,8 @@
 
 // Waveshare ESP32-P4-ETH: wired Ethernet, a Tailscale client, no radio. Its BOOT
 // button shares GPIO35 with the Ethernet transmit line TXD1, so it cannot be read
-// while the server runs, and its only LED is the power light: firmware upload is
-// open at any time instead of after a button hold.
+// while the server runs, and its only LED is the power light: firmware upload
+// opens only after a power-on or RESET (web_ota_open_at_boot).
 #define BOARD_NAME       "Waveshare ESP32-P4-ETH"
 #define BOARD_WIFI       0
 #define BOARD_ETHERNET   1

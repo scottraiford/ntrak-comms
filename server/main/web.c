@@ -247,11 +247,8 @@ static cJSON *state_json(void)
     cJSON_AddStringToObject(root, "clock", logsink_clock(clock, sizeof clock) ? clock : "");
     cJSON_AddNumberToObject(root, "maxUsers", running.max_users);
     cJSON_AddBoolToObject(root, "restartNeeded", restart_needed());
-#if BOARD_BUTTON
     cJSON_AddNumberToObject(root, "otaOpen", web_ota_seconds_left());
-#else
-    cJSON_AddBoolToObject(root, "otaAlways", true);                    // no button to open it with
-#endif
+    cJSON_AddBoolToObject(root, "otaButton", BOARD_BUTTON);           // the button can open it too
 #if BOARD_WIFI
     cJSON *sc = cJSON_AddArrayToObject(root, "scan");
     for (int i = 0; i < scan_n; i++) {
@@ -446,30 +443,61 @@ static esp_err_t post_certificate(httpd_req_t *req)
 
 // ---------------------------------------------------------------- firmware
 
-#if BOARD_BUTTON
-// Firmware upload is open only for WEB_OTA_OPEN_S after someone holds the
-// server's button (button.c): physical presence, instead of signed images, is
-// what keeps a stranger on the network from replacing the firmware.
+// Firmware upload is open only for someone at the server: physical presence,
+// instead of signed images, is what keeps a stranger on the network (or the
+// tailnet) from replacing the firmware. Powering the server on or pressing its
+// reset button opens upload for WEB_OTA_OPEN_S, and so does holding the XIAO's
+// button. A restart from this page, after an update or
+// after a crash does not open it, so nothing reachable over the network can.
 static volatile int64_t ota_open_until_us;
 
-void web_ota_open(void) { ota_open_until_us = esp_timer_get_time() + (int64_t)WEB_OTA_OPEN_S * 1000000; }
+void web_ota_open(int seconds)
+{
+    int64_t until = esp_timer_get_time() + (int64_t)seconds * 1000000;
+    if (until > ota_open_until_us) ota_open_until_us = until;
+}
 
 int web_ota_seconds_left(void)
 {
     int64_t left = ota_open_until_us - esp_timer_get_time();
     return left > 0 ? (int)((left + 999999) / 1000000) : 0;
 }
-#endif
-// A board without a usable button (BOARD_BUTTON 0) accepts an upload at any time:
-// anyone who can reach the page, on the LAN or the tailnet, can replace the firmware.
+
+void web_ota_open_at_boot(void)
+{
+    esp_reset_reason_t r = esp_reset_reason();
+    const char *why = NULL;                             // a reset someone at the board caused
+    switch (r) {
+    case ESP_RST_POWERON: why = "power on or the reset button"; break;
+    case ESP_RST_EXT:     why = "the reset pin"; break;
+    case ESP_RST_USB:     why = "a reset over USB"; break;
+    case ESP_RST_JTAG:    why = "a reset over JTAG"; break;
+    default: break;
+    }
+    char m[160];
+    if (why) {
+        int64_t until = (int64_t)WEB_OTA_OPEN_S * 1000000;              // counted from boot
+        if (until > ota_open_until_us) ota_open_until_us = until;
+        snprintf(m, sizeof m, "event=\"open\" by=\"%s\" seconds=%d", why, web_ota_seconds_left());
+        ESP_LOGW("ota", "%s", m);                       // the console, the page's log and syslog
+    } else {
+        snprintf(m, sizeof m, "event=\"closed\" reset=\"%s\"", r == ESP_RST_SW ? "restarted by the server" :
+                 r == ESP_RST_PANIC ? "crash" : r == ESP_RST_BROWNOUT ? "brownout" :
+                 (r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT) ? "watchdog" : "other");
+        ESP_LOGI("ota", "%s", m);
+    }
+}
 
 static esp_err_t post_image(httpd_req_t *req)
 {
-#if BOARD_BUTTON
-    if (!web_ota_seconds_left())
-        return reply_text(req, "403 Forbidden", "Firmware upload is closed. Hold the button on the server for 3 seconds "
-                                                "(its light flashes), then upload within 10 minutes.");
-#endif
+    if (!web_ota_seconds_left()) {
+        logsink_line(SRV_LOG_WARNING, "ota", "event=\"refused\" reason=\"upload is closed\"");
+        return reply_text(req, "403 Forbidden", BOARD_BUTTON
+            ? "Firmware upload is closed. Unplug the server and plug it back in (or press its reset button), or hold its "
+              "button for 3 seconds (its light flashes), then upload within 10 minutes."
+            : "Firmware upload is closed. Unplug the server and plug it back in (or press its reset button), then upload "
+              "within 10 minutes. Restarting it from this page does not open upload.");
+    }
     const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
     if (!part) return reply_text(req, "500 Internal Server Error", "This server has nowhere to put new firmware.");
     char msg[200];
@@ -504,9 +532,7 @@ static esp_err_t post_image(httpd_req_t *req)
     }
     esp_app_desc_t d;
     const char *ver = esp_ota_get_partition_description(part, &d) == ESP_OK ? d.version : "?";
-#if BOARD_BUTTON
-    ota_open_until_us = 0;                              // one upload per press
-#endif
+    ota_open_until_us = 0;                              // one upload per opening
     snprintf(msg, sizeof msg, "Firmware %s received. The server restarts into it now; if it cannot reach the network "
              "within 5 minutes it goes back to the version it was running.", ver);
     ESP_LOGW(TAG, "%s", msg);
