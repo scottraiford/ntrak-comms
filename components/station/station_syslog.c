@@ -135,7 +135,11 @@ size_t station_syslog_config(char *out, size_t cap, const station_config_t *old,
     for (size_t i = 0; i < nf; i++) {
         int count = sc[i].per_button ? STATION_BUTTONS : 1;
         for (int b = 0; b < count; b++) {
-            char a[96], c[96], key[24];
+            if (sc[i].kind == STATION_KIND_TOKENS) {             // how many, never the codes; compared in place, the list is long
+                if (strcmp(old->access_tokens, new->access_tokens)) n = station_syslog_kvn(msg, sizeof msg, n, sc[i].key, station_tokens_count(new->access_tokens));
+                continue;
+            }
+            char a[96], c[96], key[24];                          // every other field fits
             station_config_get_field(old, sc[i].field, b, a, sizeof a);
             station_config_get_field(new, sc[i].field, b, c, sizeof c);
             if (!strcmp(a, c)) continue;

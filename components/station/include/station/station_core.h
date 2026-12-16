@@ -19,6 +19,7 @@ typedef struct {
     void (*server_disconnect)(void *ctx);
     void (*server_join)(void *ctx, const char *channel);                // confirmation -> on_self_channel
     void (*resolve_channels)(void *ctx, const station_config_t *cfg);   // -> on_channels
+    void (*server_tokens)(void *ctx, const char *tokens);              // the access tokens changed (comma-joined); NULL: the next connection carries them
     void (*mic_enable)(void *ctx, bool on);
     void (*set_bitrate)(void *ctx, uint32_t bitrate);                  // the encoder's bitrate, after the server's limit
     void (*config_save)(void *ctx, const station_config_t *cfg);

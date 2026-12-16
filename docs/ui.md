@@ -148,7 +148,7 @@ anywhere in the tree, so a flat server works without paths. Up to 16 channels ar
 
 ### Audio configuration
 
-The **station name**; the Mumble **server address, port and certificate**; **bitrate** (the pane's
+The **station name**; the Mumble **server address, port and certificate**; the **access tokens**; **bitrate** (the pane's
 information area shows the server's limit when it caps the configured value); **initial volume**
 (the earpiece volume at boot; the PTT screen's drag changes it live and is not saved);
 **sidetone** (Off / Low -18 dB / Medium -12 dB / High -6 dB, chosen from a list); and any other
@@ -168,6 +168,18 @@ parameter the Mumble client exposes.
 
 Information: the address (or "found on the network"), what is pinned (by name when the last
 discovery saw it), how many servers were found, and the station's status.
+
+**Access tokens** (specified 2026-12-16) opens a pane whose information area lists the configured
+tokens and whose list offers **Add** and **Delete**. **Add** opens the keyboard for a new token,
+which joins the list. **Delete** opens a list of the tokens; tapping one removes it. The pane's
+Save sends the list to the station; Back drops the changes.
+
+Tokens are Mumble's access tokens: codes a server's locked channels ask for. The station sends
+them when it connects and again whenever they are saved, without reconnecting; the server then
+admits it to, and lets it hear, the channels whose codes it holds. At most 16, each 1-31
+characters with no comma (the keyboard refuses one) and no space at either end; the same code
+twice is kept once, and Add disappears from a full list. The station's syslog records how many
+tokens were saved, never the codes.
 
 ### Mic gate configuration
 
@@ -196,6 +208,7 @@ The data model (`station_nvs.c`):
 | `wifi` | `ssid`, `psk` | str | empty `ssid` = "no configuration set" |
 | `station` | `name` | str | root pane; Mumble username |
 | `station` | `host`, `port`, `cert_fp` | str, u16, str | Audio configuration pane |
+| `station` | `tokens` | str | the access tokens, comma-joined: at most 16 codes of 1-31 bytes; empty = none |
 | `ch0`..`ch3` | `label`, `channel`, `color` | str, str (path, ≤63), u8 | `color` indexes the palette |
 | `audio` | `bitrate`, `init_vol`, `sidetone_db`, `ptt_mode`, `aec` | u32, u8, i8, u8, u8 | init_vol: the volume at boot, 0..100 (the PTT drag is never stored); sidetone: -60 = off, never above 0; ptt_mode: 0 latching (default), 1 momentary; aec: the echo canceller, 1 on (default), 0 off |
 | `audio` | `gate`, `gate_lvl`, `gate_att`, `gate_hold`, `gate_rel` | u8, i8, u16, u16, u16 | the mic gate: 0 off (default), 1 on; opens at -70..-20 dBFS (-40); attack 1..50 ms (2), hold 0..2000 ms (300), release 10..2000 ms (150) |

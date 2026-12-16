@@ -35,7 +35,10 @@ to 1.5 accept a 1.2.x client and, for one, use the legacy voice packet format an
 than the protobuf UDP format 1.5 introduced. One code path covers both ends. `Authenticate`
 sets `opus = true` and no CELT versions; if a server ever answers `CodecVersion.opus = false`
 the station cannot talk and says so. Server passwords are supported in `Authenticate`; client
-certificates are not.
+certificates are not. **Access tokens** (`Authenticate.tokens`, field 3, one per code) go with the
+first `Authenticate`; a change while connected goes out at once as a second `Authenticate`
+carrying only the tokens, which Mumble servers take as the client's whole list - an empty one
+clears it. A change made while still signing in follows `ServerSync`.
 
 ## Resource budget
 

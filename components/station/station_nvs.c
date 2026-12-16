@@ -1,5 +1,6 @@
 // NVS layout per docs/ui.md §6: namespaces wifi, station, ch0..ch3, audio.
 #include "station_nvs.h"
+#include "contracts/station_config.h"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include <string.h>
@@ -67,6 +68,8 @@ esp_err_t station_nvs_load(station_config_t *cfg)
         get_str(h, "name", cfg->name, sizeof cfg->name);
         get_str(h, "host", cfg->host, sizeof cfg->host);
         get_str(h, "cert_fp", cfg->cert_fp, sizeof cfg->cert_fp);
+        get_str(h, "tokens", cfg->access_tokens, sizeof cfg->access_tokens);
+        station_tokens_normalize(cfg->access_tokens, sizeof cfg->access_tokens, cfg->access_tokens);   // a hand-made image may be loose
         nvs_get_u16(h, "port", &cfg->port);
         nvs_close(h);
     }
@@ -118,6 +121,7 @@ esp_err_t station_nvs_save(const station_config_t *cfg)
     nvs_set_str(h, "name", cfg->name);
     nvs_set_str(h, "host", cfg->host);
     nvs_set_str(h, "cert_fp", cfg->cert_fp);
+    nvs_set_str(h, "tokens", cfg->access_tokens);
     nvs_set_u16(h, "port", cfg->port);
     nvs_commit(h); nvs_close(h);
 

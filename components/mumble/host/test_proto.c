@@ -8,7 +8,7 @@ int main(void)
     uint8_t buf[256];
 
     // Authenticate round-trips through the generic reader with the right field numbers.
-    size_t n = proto_encode_authenticate(buf, sizeof buf, "station-3", "secret", true);
+    size_t n = proto_encode_authenticate(buf, sizeof buf, "station-3", "secret", NULL, 0, true);
     CHECK(n > 0);
     pb_reader_t r; pb_field_t f;
     pb_r_init(&r, buf, n);
@@ -17,10 +17,23 @@ int main(void)
     CHECK(pb_r_next(&r, &f)); CHECK(f.field == 5 && f.varint == 1);
     CHECK(!pb_r_next(&r, &f));
     // empty password is omitted, not sent as ""
-    n = proto_encode_authenticate(buf, sizeof buf, "x", "", true);
+    n = proto_encode_authenticate(buf, sizeof buf, "x", "", NULL, 0, true);
     pb_r_init(&r, buf, n);
     CHECK(pb_r_next(&r, &f)); CHECK(f.field == 1);
     CHECK(pb_r_next(&r, &f)); CHECK(f.field == 5);
+    // access tokens: field 3, once per code; without a username, only the codes (a later Authenticate)
+    static const char toks[2][MUMBLE_TOKEN_MAX] = { "yard", "east end" };
+    n = proto_encode_authenticate(buf, sizeof buf, "x", NULL, toks, 2, true);
+    pb_r_init(&r, buf, n);
+    CHECK(pb_r_next(&r, &f)); CHECK(f.field == 1);
+    CHECK(pb_r_next(&r, &f)); CHECK(f.field == 3 && f.wire == 2 && f.len == 4 && !memcmp(f.data, "yard", 4));
+    CHECK(pb_r_next(&r, &f)); CHECK(f.field == 3 && f.len == 8 && !memcmp(f.data, "east end", 8));
+    CHECK(pb_r_next(&r, &f)); CHECK(f.field == 5);
+    n = proto_encode_authenticate(buf, sizeof buf, NULL, NULL, toks, 1, false);
+    pb_r_init(&r, buf, n);
+    CHECK(pb_r_next(&r, &f)); CHECK(f.field == 3 && f.len == 4);
+    CHECK(!pb_r_next(&r, &f));
+    CHECK(proto_encode_authenticate(buf, sizeof buf, NULL, NULL, toks, 0, false) == 0);   // an empty list: an empty message
 
     // Version
     n = proto_encode_version(buf, sizeof buf, 0x010204, "rel", "os", "osv");

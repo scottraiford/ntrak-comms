@@ -26,6 +26,9 @@ struct mumble_client {
     mumble_config_t cfg;
     char host[MUMBLE_HOST_MAX], username[MUMBLE_NAME_MAX], password[MUMBLE_PASS_MAX];
     char fp_hex[65], os[32], os_version[32];
+    char tokens[MUMBLE_TOKENS_MAX][MUMBLE_TOKEN_MAX];
+    int  n_tokens;
+    bool tokens_pending;              // changed while signing in: sent once READY
     uint16_t port;
     const mumble_transport_t *tr;
     const mumble_udp_t *udp;
@@ -122,6 +125,7 @@ static void reset_session(mumble_client_t *c)
     c->rx_len = 0; c->skip = 0;
     c->session = 0; c->self_channel = -1; c->opus = false;
     c->welcome[0] = 0;
+    c->tokens_pending = false;                        // the next Authenticate carries the current list
     if (c->udp_open) { c->udp->close(c->udp->ctx); c->udp_open = false; }
     c->udp_up = false; c->udp_bad = 0;
     memset(&c->crypt, 0, sizeof c->crypt);
@@ -164,6 +168,16 @@ static int send_tx(mumble_client_t *c, uint16_t type, size_t len)
         return MUMBLE_ERR_IO;
     }
     return MUMBLE_OK;
+}
+
+// A later Authenticate with only the access tokens: servers take it as the whole list.
+static int send_tokens(mumble_client_t *c)
+{
+    c->tokens_pending = false;
+    size_t n = proto_encode_authenticate(c->tx + 6, TX_CAP - 6, NULL, NULL, c->tokens, c->n_tokens, false);
+    if (!n && c->n_tokens) return MUMBLE_ERR_NOMEM;               // an empty list is an empty message
+    LOGI(c, "sending %d access tokens", c->n_tokens);
+    return send_tx(c, MT_AUTHENTICATE, n);
 }
 
 static int send_ping(mumble_client_t *c)
@@ -324,6 +338,7 @@ static void handle_message(mumble_client_t *c, uint16_t type, const uint8_t *p, 
             ev.kind = MUMBLE_EVT_SELF_CHANNEL; ev.self_channel.channel = (uint32_t)c->self_channel;
             emit(c, &ev);
         }
+        if (c->tokens_pending && c->state == MUMBLE_READY) send_tokens(c);
         break;
     }
     case MT_PERMISSIONDENIED: {
@@ -480,6 +495,13 @@ static void copy_str(char *dst, size_t cap, const char *src)
     dst[cap - 1] = 0;
 }
 
+static void store_tokens(mumble_client_t *c, const char *const *tokens, int n)
+{
+    c->n_tokens = 0;
+    for (int i = 0; tokens && i < n && c->n_tokens < MUMBLE_TOKENS_MAX; i++)
+        if (tokens[i] && tokens[i][0] && strlen(tokens[i]) < MUMBLE_TOKEN_MAX) copy_str(c->tokens[c->n_tokens++], MUMBLE_TOKEN_MAX, tokens[i]);
+}
+
 int mumble_client_create(mumble_client_t **out, const mumble_config_t *cfg,
                          const mumble_transport_t *transport, const mumble_udp_t *udp)
 {
@@ -498,6 +520,7 @@ int mumble_client_create(mumble_client_t **out, const mumble_config_t *cfg,
     copy_str(c->os, sizeof c->os, cfg->os ? cfg->os : "unknown");
     copy_str(c->os_version, sizeof c->os_version, cfg->os_version ? cfg->os_version : "");
     c->port = cfg->port ? cfg->port : 64738;
+    store_tokens(c, cfg->tokens, cfg->n_tokens);
     if (!c->cfg.ping_interval_ms) c->cfg.ping_interval_ms = 5000;
     if (!c->cfg.liveness_ms) c->cfg.liveness_ms = 30000;
     c->self_channel = -1;
@@ -539,7 +562,7 @@ int mumble_client_connect(mumble_client_t *c)
     int r = send_tx(c, MT_VERSION, n);
     if (r) return r;
 
-    n = proto_encode_authenticate(c->tx + 6, TX_CAP - 6, c->username, c->password, true);
+    n = proto_encode_authenticate(c->tx + 6, TX_CAP - 6, c->username, c->password, c->tokens, c->n_tokens, true);
     if (!n) { fail(c, MUMBLE_ERR_NOMEM); return MUMBLE_ERR_NOMEM; }
     r = send_tx(c, MT_AUTHENTICATE, n);
     if (r) return r;
@@ -693,4 +716,13 @@ int mumble_send_voice(mumble_client_t *c, const uint8_t *opus, size_t len,
     n += len;
     if (c->udp_up) { udp_send_plain(c, b, n); return MUMBLE_OK; }
     return send_tx(c, MT_UDPTUNNEL, n);
+}
+
+int mumble_set_tokens(mumble_client_t *c, const char *const *tokens, int n)
+{
+    if (!c) return MUMBLE_ERR_ARG;
+    store_tokens(c, tokens, n);
+    if (c->state == MUMBLE_READY) return send_tokens(c);
+    if (c->state == MUMBLE_AUTHENTICATING) c->tokens_pending = true;   // the Authenticate already sent had the old list
+    return MUMBLE_OK;
 }

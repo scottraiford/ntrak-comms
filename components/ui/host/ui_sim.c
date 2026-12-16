@@ -418,6 +418,24 @@ static void s_gate_moved(void)  { shot("config-gate-hold-moved"); }
 static void s_gate_saved(void)  { sdl_mouse(SDL_MOUSEMOTION, 288, 18); sdl_mouse(SDL_MOUSEBUTTONDOWN, 288, 18); }
 static void s_gate_saved_up(void) { sdl_mouse(SDL_MOUSEBUTTONUP, 288, 18); }
 static void s_gate_after(void)  { shot("config-gate-staged"); }
+// Access tokens: the empty pane from the Audio group, a new one typed, two more, the delete list,
+// one deleted, then Save back to the Audio group with its row scrolled into view.
+static void type_token(const char *s) { ui_config_debug_goto(7, STATION_FIELD_ACCESS_TOKENS); for (; *s; s++) ui_key((uint8_t)*s); }
+static void s_tok_empty(void)  { ui_debug_close_config(); ui_open_config(); ui_config_debug_goto(6, 2); ui_config_debug_goto(13, 0); shot("config-tokens-empty"); }
+static void s_tok_typed(void)  { type_token("yard,4"); shot("config-token-new"); ui_key(LV_KEY_ENTER); }   // the comma is refused
+static void s_tok_more(void)   { type_token("east end"); ui_key(LV_KEY_ENTER); type_token("helpers"); ui_key(LV_KEY_ENTER);
+                                 type_token("yard4"); ui_key(LV_KEY_ENTER); shot("config-tokens"); }   // already there: not added twice
+static void s_tok_delete(void) { ui_config_debug_goto(14, 0); shot("config-token-delete"); }
+static void s_tok_del_down(void) { sdl_mouse(SDL_MOUSEMOTION, 120, 214); sdl_mouse(SDL_MOUSEBUTTONDOWN, 120, 214); }   // the second row
+static void s_tok_del_up(void)   { sdl_mouse(SDL_MOUSEBUTTONUP, 120, 214); }
+static void s_tok_deleted(void)  { shot("config-tokens-after-delete"); }
+static void s_tok_save_down(void) { sdl_mouse(SDL_MOUSEMOTION, 288, 18); sdl_mouse(SDL_MOUSEBUTTONDOWN, 288, 18); }
+static void s_tok_save_up(void)   { sdl_mouse(SDL_MOUSEBUTTONUP, 288, 18); }
+static void s_tok_scroll0(void) { sdl_mouse(SDL_MOUSEMOTION, 160, 232); sdl_mouse(SDL_MOUSEBUTTONDOWN, 160, 232); }
+static void s_tok_scroll1(void) { sdl_mouse(SDL_MOUSEMOTION, 160, 160); }
+static void s_tok_scroll2(void) { sdl_mouse(SDL_MOUSEMOTION, 160, 86); }
+static void s_tok_scroll3(void) { sdl_mouse(SDL_MOUSEBUTTONUP, 160, 86); }   // after a pause: no fling
+static void s_tok_audio(void)  { shot("config-audio-tokens"); }
 static void s_done(void)
 {
     note_lv_heap();
@@ -441,7 +459,10 @@ static const step_t tour[] = {
     { 19800, s_syslog_choice }, { 19900, s_syslog_down }, { 20000, s_syslog_up }, { 20150, s_syslog_shot },
     { 20200, s_back_down }, { 20280, s_back_pressed }, { 20320, s_back_up }, { 20450, s_back_done },
     { 20600, s_gate }, { 20700, s_gate_hold }, { 20800, s_gate_plus }, { 20900, s_gate_plus_up }, { 21000, s_gate_drag0 }, { 21100, s_gate_drag1 },
-    { 21200, s_gate_drag2 }, { 21300, s_gate_moved }, { 21400, s_gate_saved }, { 21500, s_gate_saved_up }, { 21650, s_gate_after }, { 21800, s_done },
+    { 21200, s_gate_drag2 }, { 21300, s_gate_moved }, { 21400, s_gate_saved }, { 21500, s_gate_saved_up }, { 21650, s_gate_after },
+    { 21800, s_tok_empty }, { 21900, s_tok_typed }, { 22000, s_tok_more }, { 22100, s_tok_delete }, { 22200, s_tok_del_down }, { 22300, s_tok_del_up },
+    { 22450, s_tok_deleted }, { 22550, s_tok_save_down }, { 22650, s_tok_save_up }, { 22800, s_tok_scroll0 }, { 22850, s_tok_scroll1 },
+    { 22900, s_tok_scroll2 }, { 23200, s_tok_scroll3 }, { 23500, s_tok_audio }, { 23700, s_done },
 };
 
 // ---------------------------------------------------------------- main

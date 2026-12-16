@@ -344,6 +344,7 @@ static void save_config(station_core_t *s)
     bool wifi_changed = strcmp(old->wifi_ssid, new->wifi_ssid) || strcmp(old->wifi_psk, new->wifi_psk);
     bool server_changed = strcmp(old->host, new->host) || old->port != new->port ||
                           strcmp(old->name, new->name) || strcmp(old->cert_fp, new->cert_fp);
+    bool tokens_changed = strcmp(old->access_tokens, new->access_tokens) != 0;
     bool channels_changed = false;
     for (int i = 0; i < STATION_BUTTONS; i++)
         if (strcmp(old->buttons[i].channel, new->buttons[i].channel)) channels_changed = true;
@@ -368,8 +369,11 @@ static void save_config(station_core_t *s)
         leave_session(s);
         s->retry_pending = false;
         if (s->wifi_up) start_connecting(s);
-    } else if (channels_changed && s->snap.state == STATION_STATE_READY) {
-        s->ops.resolve_channels(s->ops.ctx, &s->snap.config);
+    } else {
+        // A new list goes to the server as it is; one that lacks the code of the channel the
+        // station is in gets it moved to Lobby, which arrives as a channel change like any other.
+        if (tokens_changed && s->ops.server_tokens) s->ops.server_tokens(s->ops.ctx, s->snap.config.access_tokens);
+        if (channels_changed && s->snap.state == STATION_STATE_READY) s->ops.resolve_channels(s->ops.ctx, &s->snap.config);
     }
 }
 

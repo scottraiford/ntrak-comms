@@ -21,7 +21,12 @@ enum { STATION_SYSLOG_OFF = 0, STATION_SYSLOG_SERVER = 1, STATION_SYSLOG_ADDRESS
 #define STATION_GATE_ATTACK_DEFAULT  2
 #define STATION_GATE_HOLD_DEFAULT    300
 #define STATION_GATE_RELEASE_DEFAULT 150
-#define STATION_STR_MAX  65   // the longest field (cert_fp, 64 hex) plus its terminator
+// Access tokens: codes a server's locked channels ask for (Mumble's own), sent when connecting
+// and again whenever they change. Kept as one comma-joined list, so a code has no comma.
+#define STATION_TOKENS_MAX   16     // the server keeps this many per user
+#define STATION_TOKEN_LEN    31     // bytes in one code, without its terminator
+#define STATION_TOKENS_LIST  (STATION_TOKENS_MAX * (STATION_TOKEN_LEN + 1))   // the joined list with its terminator
+#define STATION_STR_MAX  STATION_TOKENS_LIST   // the longest field (the access tokens) plus its terminator
 #define STATION_SCAN_MAX 12
 #define STATION_CHANNELS_MAX 16
 #define STATION_SERVERS_MAX 6       // servers kept from one discovery (docs/server.md, "Discovery")
@@ -54,6 +59,7 @@ typedef struct {
     char     host[64];
     uint16_t port;
     char     cert_fp[65];            // SHA-256 hex, empty = accept any
+    char     access_tokens[STATION_TOKENS_LIST];   // "code1,code2": station_tokens_* in station_config.h
     station_button_cfg_t buttons[STATION_BUTTONS];
     uint32_t bitrate;
     uint8_t  initial_volume;         // 0..100, the earpiece volume at boot; the PTT drag changes it live, unsaved
@@ -78,6 +84,7 @@ typedef enum {
     STATION_FIELD_BITRATE, STATION_FIELD_INITIAL_VOLUME, STATION_FIELD_SIDETONE, STATION_FIELD_PTT_MODE, STATION_FIELD_ECHO_CANCEL,
     STATION_FIELD_NTP_SERVER, STATION_FIELD_TIMEZONE, STATION_FIELD_SYSLOG_TO, STATION_FIELD_SYSLOG_HOST, STATION_FIELD_SYSLOG_PORT, STATION_FIELD_LED_BRIGHTNESS,
     STATION_FIELD_GATE, STATION_FIELD_GATE_LEVEL, STATION_FIELD_GATE_ATTACK, STATION_FIELD_GATE_HOLD, STATION_FIELD_GATE_RELEASE,
+    STATION_FIELD_ACCESS_TOKENS,
     STATION_FIELD_COUNT,             // one past the last field; the schema covers 0..COUNT-1
 } station_field_t;
 

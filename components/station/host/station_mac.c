@@ -138,7 +138,7 @@ static const char *CSV_HEADER =
     "station,name,wifi_ssid,wifi_psk,host,port,cert_fp,"
     "b1_label,b1_channel,b1_color,b2_label,b2_channel,b2_color,"
     "b3_label,b3_channel,b3_color,b4_label,b4_channel,b4_color,bitrate,initial_volume,sidetone_db,ptt_mode,echo_cancel,mic_gate,gate_level_dbfs,gate_attack_ms,gate_hold_ms,gate_release_ms,"
-    "ntp_server,timezone,syslog_to,syslog_host,syslog_port,led_brightness";
+    "ntp_server,timezone,syslog_to,syslog_host,syslog_port,led_brightness,access_tokens";
 
 // Splits a CSV line in place; a field in double quotes may hold commas (the time zone does).
 static int split(char *line, char **f, int max)
@@ -181,6 +181,7 @@ static bool column_field(const char *col, int *field, int *index)
         { "gate_hold_ms", STATION_FIELD_GATE_HOLD }, { "gate_release_ms", STATION_FIELD_GATE_RELEASE },
         { "ntp_server", STATION_FIELD_NTP_SERVER }, { "timezone", STATION_FIELD_TIMEZONE }, { "syslog_to", STATION_FIELD_SYSLOG_TO },
         { "syslog_host", STATION_FIELD_SYSLOG_HOST }, { "syslog_port", STATION_FIELD_SYSLOG_PORT }, { "led_brightness", STATION_FIELD_LED_BRIGHTNESS },
+        { "access_tokens", STATION_FIELD_ACCESS_TOKENS },
     };
     *index = 0;
     for (size_t k = 0; k < sizeof plain / sizeof plain[0]; k++) if (!strcmp(col, plain[k].col)) { *field = plain[k].field; return true; }
@@ -206,10 +207,10 @@ static void cfg_row(const station_config_t *c, const char *station, char *out, s
         "b1_label", "b1_channel", "b1_color", "b2_label", "b2_channel", "b2_color",
         "b3_label", "b3_channel", "b3_color", "b4_label", "b4_channel", "b4_color", "bitrate", "initial_volume", "sidetone_db", "ptt_mode", "echo_cancel",
         "mic_gate", "gate_level_dbfs", "gate_attack_ms", "gate_hold_ms", "gate_release_ms",
-        "ntp_server", "timezone", "syslog_to", "syslog_host", "syslog_port", "led_brightness" };
+        "ntp_server", "timezone", "syslog_to", "syslog_host", "syslog_port", "led_brightness", "access_tokens" };
     size_t n = (size_t)snprintf(out, cap, "%s", station);
     for (size_t k = 0; k < sizeof cols / sizeof cols[0] && n < cap; k++) {
-        char v[80] = "";
+        char v[STATION_STR_MAX] = "";
         int field, index;
         if (column_field(cols[k], &field, &index)) station_config_get_field(c, field, index, v, sizeof v);
         for (char *p = v; *p; p++) if (*p == '\n' || *p == '\r' || *p == '"') *p = ' ';
@@ -581,6 +582,7 @@ int main(int argc, char **argv)
         .ctx = bridge, .now_ms = op_now, .wifi_connect = op_wifi_connect, .wifi_scan = op_wifi_scan,
         .server_connect = station_bridge_server_connect, .server_disconnect = station_bridge_server_disconnect,
         .server_join = station_bridge_server_join, .resolve_channels = station_bridge_resolve_channels,
+        .server_tokens = station_bridge_server_tokens,
         .mic_enable = op_mic, .set_bitrate = op_bitrate, .config_save = op_save, .publish = op_publish,
         .update_mode = op_update_mode, .ota_serve = op_ota_serve, .set_volume = op_volume,
         .server_discover = station_discover,

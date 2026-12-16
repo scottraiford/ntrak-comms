@@ -123,6 +123,7 @@ int main(int argc, char **argv)
         .ctx = bridge, .now_ms = ops_now, .wifi_connect = op_wifi_connect, .wifi_scan = op_wifi_scan,
         .server_connect = station_bridge_server_connect, .server_disconnect = station_bridge_server_disconnect,
         .server_join = station_bridge_server_join, .resolve_channels = station_bridge_resolve_channels,
+        .server_tokens = station_bridge_server_tokens,
         .mic_enable = op_mic, .set_bitrate = op_bitrate, .config_save = op_save, .publish = op_publish,
         .server_discover = station_discover,
     };

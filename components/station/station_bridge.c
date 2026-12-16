@@ -1,4 +1,5 @@
 #include "station/station_bridge.h"
+#include "contracts/station_config.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -101,12 +102,24 @@ void station_bridge_destroy(station_bridge_t *b)
     free(b);
 }
 
+// The comma-joined list as the client's array of codes.
+static int split_tokens(const char *list, const char **tok, char buf[][STATION_TOKEN_LEN + 1])
+{
+    int n = 0;
+    while (n < STATION_TOKENS_MAX && station_tokens_get(list, n, buf[n], sizeof buf[n])) { tok[n] = buf[n]; n++; }
+    return n;
+}
+
 void station_bridge_server_connect(void *ctx, const station_config_t *cfg)
 {
     station_bridge_t *b = ctx;
     if (b->client) { mumble_client_destroy(b->client); b->client = NULL; }   // the configuration may have changed
+    const char *tok[STATION_TOKENS_MAX];
+    char tokbuf[STATION_TOKENS_MAX][STATION_TOKEN_LEN + 1];
+    int ntok = split_tokens(cfg->access_tokens, tok, tokbuf);
     mumble_config_t mc = {
         .host = cfg->host, .port = cfg->port, .username = cfg->name,     // a found server's address, filled in by the core
+        .tokens = tok, .n_tokens = ntok,
         .cert_sha256_hex = cfg->cert_fp[0] ? cfg->cert_fp : NULL,
         .os = "ntrak-comms", .os_version = "station",
         .now_ms = b->io.now_ms, .on_event = on_event, .user = b,
@@ -131,6 +144,16 @@ void station_bridge_server_join(void *ctx, const char *channel)
     station_bridge_t *b = ctx;
     int id = b->client ? mumble_find_channel_path(b->client, channel) : -1;
     if (id < 0 || mumble_join_channel(b->client, (uint32_t)id) != MUMBLE_OK) station_core_on_join_denied(b->core);
+}
+
+void station_bridge_server_tokens(void *ctx, const char *tokens)
+{
+    station_bridge_t *b = ctx;
+    if (!b->client) return;                                  // the next connection signs in with them
+    const char *tok[STATION_TOKENS_MAX];
+    char buf[STATION_TOKENS_MAX][STATION_TOKEN_LEN + 1];
+    int n = split_tokens(tokens, tok, buf);
+    mumble_set_tokens(b->client, tok, n);                    // a failed send closes the connection, which reports itself
 }
 
 void station_bridge_resolve_channels(void *ctx, const station_config_t *cfg)

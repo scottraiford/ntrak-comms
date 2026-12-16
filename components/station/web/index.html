@@ -93,6 +93,9 @@ function field(f, i) {
   } else if (f.kind === 'ssid') {
     w = `<div class="row"><div><input name="${id}" list="ssids" maxlength="${f.maxLen}" value="${esc(v)}" autocomplete="off"></div>` +
         `<button type="button" class="o" id="scan">Scan</button></div><datalist id="ssids">${ssidOptions()}</datalist>`;
+  } else if (f.kind === 'tokens') {
+    w = `<input name="${id}" maxlength="${f.maxLen}" value="${esc(v)}" placeholder="none" autocomplete="off" spellcheck="false">` +
+        `<small>Separate them with commas.</small>`;
   } else if (f.kind === 'channel') {
     w = `<input name="${id}" list="chans" maxlength="${f.maxLen}" value="${esc(v)}" autocomplete="off">`;
   } else {

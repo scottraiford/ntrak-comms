@@ -57,6 +57,9 @@ over USB once.
   Make the server's certificate final first: one made before 2026-12-16 stops iPhones
   connecting, and the page's **Make a new certificate** replaces it with a new fingerprint
   (`docs/server.md`, "TLS"). Pins of the old one then fail until updated.
+- **Access tokens.** A channel locked on the server's page admits only stations holding its
+  token. List each station's tokens in the `access_tokens` column, comma-separated and quoted
+  (`"yard,east end"`), or add them on the station under Audio configuration, Access tokens.
 - **Button labels.** `Button 1`-`4` are the firmware defaults; labels such as `Dispatch` or
   `Yard` go in the `b<N>_label` columns.
 - **Syslog.** Off. `syslog_to` = `server` sends every connection, join and transmission to the

@@ -21,6 +21,7 @@ typedef enum {
     STATION_KIND_DB,         // integer min..max in dB, offered station_db_presets
     STATION_KIND_CHOICE,     // an index 0..n_choices-1 into `choices`
     STATION_KIND_SLIDER,     // integer min..max in `unit`, set with a slider
+    STATION_KIND_TOKENS,     // a list of codes, comma-joined (station_tokens_*); added and deleted one at a time
 } station_kind_t;
 
 // Kinds whose value is an integer (the rest are strings).

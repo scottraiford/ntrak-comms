@@ -13,8 +13,9 @@
 // ---- encoders: return payload length, 0 if it did not fit ----
 size_t proto_encode_version(uint8_t *buf, size_t cap, uint32_t version,
                             const char *release, const char *os, const char *os_version);
+// username NULL: a later Authenticate that carries only the access tokens.
 size_t proto_encode_authenticate(uint8_t *buf, size_t cap, const char *username,
-                                 const char *password, bool opus);
+                                 const char *password, const char tokens[][MUMBLE_TOKEN_MAX], int n_tokens, bool opus);
 size_t proto_encode_ping(uint8_t *buf, size_t cap, uint64_t timestamp);
 size_t proto_encode_userstate_move(uint8_t *buf, size_t cap, uint32_t session, uint32_t channel_id);
 size_t proto_encode_cryptsetup(uint8_t *buf, size_t cap, const uint8_t *client_nonce);   // NULL = resync request

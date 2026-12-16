@@ -34,6 +34,7 @@ void station_bridge_set_core(station_bridge_t *b, station_core_t *core);
 void station_bridge_server_connect(void *ctx, const station_config_t *cfg);
 void station_bridge_server_disconnect(void *ctx);
 void station_bridge_server_join(void *ctx, const char *channel);
+void station_bridge_server_tokens(void *ctx, const char *tokens);
 void station_bridge_resolve_channels(void *ctx, const station_config_t *cfg);
 
 // Drive the client. Returns true while a connection is being serviced.

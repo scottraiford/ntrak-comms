@@ -14,7 +14,8 @@
 #include <time.h>
 
 enum { PANE_ROOT, PANE_WIFI, PANE_WIFI_SCAN, PANE_CHANNELS, PANE_CHANNEL, PANE_PALETTE,
-       PANE_GROUP, PANE_KEYBOARD, PANE_SIDETONE, PANE_CHANNEL_LIST, PANE_CHOICE, PANE_SERVER, PANE_SLIDER };   // PANE_GROUP: index = station_groups() index
+       PANE_GROUP, PANE_KEYBOARD, PANE_SIDETONE, PANE_CHANNEL_LIST, PANE_CHOICE, PANE_SERVER, PANE_SLIDER,
+       PANE_TOKENS, PANE_TOKEN_DELETE };   // PANE_GROUP: index = station_groups() index
 
 // Sidetone presets (contracts/station_schema.c): your own voice in the earpiece; -60 dB is off.
 static const char *sidetone_name(int db)
@@ -83,6 +84,7 @@ static int pane_fields(const frame_t *fr, int *out)
     switch (fr->pane) {
     case PANE_WIFI: out[n++] = STATION_FIELD_WIFI_SSID; out[n++] = STATION_FIELD_WIFI_PSK; break;
     case PANE_SERVER: out[n++] = STATION_FIELD_HOST; out[n++] = STATION_FIELD_PORT; out[n++] = STATION_FIELD_CERT_FP; break;
+    case PANE_TOKENS: out[n++] = STATION_FIELD_ACCESS_TOKENS; break;
     case PANE_CHANNEL: out[n++] = STATION_FIELD_BUTTON_LABEL; out[n++] = STATION_FIELD_BUTTON_CHANNEL;
                        out[n++] = STATION_FIELD_BUTTON_COLOR; break;
     case PANE_GROUP: {                                                // every non-button field of the group
@@ -127,7 +129,7 @@ static void commit_pane(const frame_t *fr)
 static void revert_pane(const frame_t *fr)
 {
     const station_config_t *cur = &ui_snapshot()->config;
-    int fields[8], n = pane_fields(fr, fields);
+    int fields[16], n = pane_fields(fr, fields);
     for (int k = 0; k < n; k++) {
         if (fields[k] == STATION_FIELD_BUTTON_COLOR) edit.buttons[fr->index].color = cur->buttons[fr->index].color;
         else { char v[STATION_STR_MAX]; field_get(cur, fields[k], fr->index, v, sizeof v); field_set(&edit, fields[k], fr->index, v); }
@@ -167,7 +169,9 @@ static void on_save(lv_event_t *e)
     (void)e;
     frame_t *fr = top();
     if (fr->pane == PANE_KEYBOARD) {
-        field_set(&edit, fr->field, fr->index, lv_textarea_get_text(ta));
+        if (fr->field == STATION_FIELD_ACCESS_TOKENS)              // a new code joins the list; empty or already there: nothing
+            station_tokens_add(edit.access_tokens, sizeof edit.access_tokens, lv_textarea_get_text(ta));
+        else field_set(&edit, fr->field, fr->index, lv_textarea_get_text(ta));
         pop();
         return;
     }
@@ -337,6 +341,30 @@ static void scan_cb(lv_event_t *e)
 
 static void channels_cb(lv_event_t *e) { push(PANE_CHANNEL, (int)(intptr_t)lv_event_get_user_data(e), 0); }
 
+// Access tokens: "Add" types a new code, "Delete" lists them; a code tapped there is removed.
+enum { TOKEN_ADD = -1, TOKEN_DELETE = -2 };
+static void tokens_cb(lv_event_t *e)
+{
+    int id = (int)(intptr_t)lv_event_get_user_data(e);
+    if (id == TOKEN_ADD) push(PANE_KEYBOARD, 0, STATION_FIELD_ACCESS_TOKENS);
+    else if (id == TOKEN_DELETE) push(PANE_TOKEN_DELETE, 0, STATION_FIELD_ACCESS_TOKENS);
+}
+
+static void token_delete_cb(lv_event_t *e)
+{
+    station_tokens_remove(edit.access_tokens, sizeof edit.access_tokens, (int)(intptr_t)lv_event_get_user_data(e));
+    pop();                                         // back to the list, which shows what is left
+}
+
+static const char *tokens_text(const char *list)
+{
+    static char buf[16];
+    int n = station_tokens_count(list);
+    if (n == 0) return "none";
+    snprintf(buf, sizeof buf, "%d token%s", n, n == 1 ? "" : "s");
+    return buf;
+}
+
 // A field on the Channel or Audio pane: the schema's kind picks the editor.
 static void field_cb(lv_event_t *e)
 {
@@ -350,6 +378,7 @@ static void field_cb(lv_event_t *e)
     case STATION_KIND_PALETTE: push(PANE_PALETTE, i, 0); break;
     case STATION_KIND_DB:      push(PANE_SIDETONE, 0, 0); break;
     case STATION_KIND_CHOICE:  push(PANE_CHOICE, i, field); break;
+    case STATION_KIND_TOKENS:  push(PANE_TOKENS, 0, field); break;
     case STATION_KIND_SLIDER: {
         char v[16];
         field_get(&edit, field, i, v, sizeof v);
@@ -543,6 +572,23 @@ static void render_info(void)
         info_line("Range: %s", buf);
         break;
     }
+    case PANE_TOKENS:
+    case PANE_TOKEN_DELETE: {
+        int n = station_tokens_count(edit.access_tokens);
+        snprintf(buf, sizeof buf, "%d of %d tokens", n, STATION_TOKENS_MAX);
+        info_line("%s", buf);
+        if (n == 0) { info_line("%s", "Locked channels on the server refuse"); info_line("%s", "this station until it has their token."); break; }
+        if (fr->pane == PANE_TOKEN_DELETE) { info_line("%s", "Tap a token to delete it."); break; }
+        char list_text[STATION_TOKENS_LIST + 2 * STATION_TOKENS_MAX], t[STATION_TOKEN_LEN + 1];
+        size_t k = 0;
+        list_text[0] = 0;
+        for (int j = 0; j < n && station_tokens_get(edit.access_tokens, j, t, sizeof t); j++)
+            k += (size_t)snprintf(list_text + k, sizeof list_text - k, "%s%s", j ? ",  " : "", t);
+        lv_obj_t *l = ui_label(info, list_text, ui_font_small, lv_color_white());
+        lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);              // wraps; past the area's last line, dots
+        lv_obj_set_size(l, LV_PCT(100), UI_INFO_H - 44);
+        break;
+    }
     case PANE_SIDETONE:
         info_line("Sidetone: %s", sidetone_name(edit.sidetone_db));
         info_line("%s", "Your own voice in the earpiece.");
@@ -665,6 +711,7 @@ static void render_list(void)
                 edit.syslog_to != STATION_SYSLOG_ADDRESS) continue;     // only an Address needs them
             if (sc[k].kind == STATION_KIND_DB) { item_kv(sc[k].label, sidetone_name(edit.sidetone_db), field_cb, sc[k].field); continue; }
             if (sc[k].kind == STATION_KIND_CHOICE) { item_kv(sc[k].label, choice_name(sc[k].field, 0), field_cb, sc[k].field); continue; }
+            if (sc[k].kind == STATION_KIND_TOKENS) { item_kv(sc[k].label, tokens_text(edit.access_tokens), field_cb, sc[k].field); continue; }
             if (sc[k].kind == STATION_KIND_SLIDER) {
                 field_get(&edit, sc[k].field, 0, v, sizeof v);
                 item_kv(sc[k].label, with_unit(&sc[k], atoi(v)), field_cb, sc[k].field);
@@ -743,6 +790,15 @@ static void render_list(void)
         }
         break;
     }
+    case PANE_TOKENS: {
+        int n = station_tokens_count(edit.access_tokens);
+        if (n < STATION_TOKENS_MAX) item("Add", tokens_cb, TOKEN_ADD);    // full: the server keeps no more
+        if (n > 0) item("Delete", tokens_cb, TOKEN_DELETE);
+        break;
+    }
+    case PANE_TOKEN_DELETE:
+        for (int k = 0; station_tokens_get(edit.access_tokens, k, v, sizeof v); k++) item(v, token_delete_cb, k);
+        break;
     case PANE_SIDETONE:
         for (int k = 0; k < STATION_DB_PRESETS; k++) {
             char text[32];
@@ -754,13 +810,25 @@ static void render_list(void)
     }
 }
 
+// What a new access token may hold: printable ASCII but the comma that separates them.
+static const char *token_chars(void)
+{
+    static char buf[96];
+    if (!buf[0]) { int n = 0; for (char c = ' '; c <= '~'; c++) if (c != ',') buf[n++] = c; buf[n] = 0; }
+    return buf;
+}
+
 static void render_keyboard(void)
 {
     frame_t *fr = top();
+    const station_schema_t *sc = station_schema_find((station_field_t)fr->field);
+    bool token = fr->field == STATION_FIELD_ACCESS_TOKENS;
     char v[STATION_STR_MAX];
-    field_get(&edit, fr->field, fr->index, v, sizeof v);
+    if (token) v[0] = 0;                                 // a new code, not the list
+    else field_get(&edit, fr->field, fr->index, v, sizeof v);
+    lv_textarea_set_max_length(ta, token ? STATION_TOKEN_LEN : field_numeric(fr->field) ? 11 : sc && sc->max_len ? sc->max_len : STATION_STR_MAX - 1);
     lv_textarea_set_text(ta, v);
-    lv_textarea_set_accepted_chars(ta, field_numeric(fr->field) ? "0123456789-" : NULL);
+    lv_textarea_set_accepted_chars(ta, field_numeric(fr->field) ? "0123456789-" : token ? token_chars() : NULL);
     lv_keyboard_set_mode(kb, field_numeric(fr->field) ? LV_KEYBOARD_MODE_NUMBER : LV_KEYBOARD_MODE_TEXT_LOWER);
 }
 
@@ -796,11 +864,13 @@ static const char *pane_title(const frame_t *fr)
         snprintf(buf, sizeof buf, "%.*s", cut ? (int)(cut - t) : (int)strlen(t), t);
         return buf;
     }
-    case PANE_KEYBOARD: return field_name(fr->field);
+    case PANE_KEYBOARD: return fr->field == STATION_FIELD_ACCESS_TOKENS ? "New token" : field_name(fr->field);
     case PANE_SIDETONE: return "Sidetone";
     case PANE_CHOICE:
     case PANE_SLIDER: { const station_schema_t *sc = station_schema_find((station_field_t)fr->field); return sc ? sc->label : ""; }
     case PANE_CHANNEL_LIST: return "Channel";
+    case PANE_TOKENS: return "Access tokens";
+    case PANE_TOKEN_DELETE: return "Delete a token";
     case PANE_SERVER: return "Server";
     }
     return "";
@@ -812,7 +882,7 @@ static void render(void)
     lv_label_set_text(title_lbl, pane_title(fr));
     bool keyboard = fr->pane == PANE_KEYBOARD;
     bool saveable = keyboard || fr->pane == PANE_WIFI || fr->pane == PANE_CHANNEL || fr->pane == PANE_GROUP || fr->pane == PANE_SERVER ||
-                    fr->pane == PANE_SLIDER;
+                    fr->pane == PANE_SLIDER || fr->pane == PANE_TOKENS;
     if (saveable) lv_obj_set_hidden(save_btn, false); else lv_obj_set_hidden(save_btn, true);
     if (keyboard) {
         lv_obj_set_hidden(info, true);

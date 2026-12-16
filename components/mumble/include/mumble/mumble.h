@@ -28,6 +28,8 @@
 #define MUMBLE_NAME_MAX      32
 #define MUMBLE_HOST_MAX      64
 #define MUMBLE_PASS_MAX      64
+#define MUMBLE_TOKENS_MAX    16   // access tokens kept and sent; more are ignored
+#define MUMBLE_TOKEN_MAX     32   // one access token with its terminator; longer ones are ignored
 #define MUMBLE_WELCOME_MAX  128
 #define MUMBLE_VOICE_MAX   1000   // one Opus frame; the wire allows 8191
 
@@ -84,6 +86,8 @@ typedef struct {
     uint16_t    port;                // 0 -> 64738
     const char *username;
     const char *password;            // NULL or "" for an open server
+    const char *const *tokens;       // access tokens (codes for locked channels), sent with Authenticate; may be NULL
+    int         n_tokens;
     const char *cert_sha256_hex;     // 64 hex chars to pin, NULL to accept any
     const char *os;                  // announced in Version; NULL -> "unknown"
     const char *os_version;
@@ -128,6 +132,10 @@ bool           mumble_channel_path(const mumble_client_t *c, uint32_t id, char *
 // Exact path first ("/" is the root); then a bare name anywhere in the tree. -1 if none.
 int            mumble_find_channel_path(const mumble_client_t *c, const char *path);
 const char    *mumble_user_name(const mumble_client_t *c, uint32_t session);
+
+// Replaces the access tokens. Connected, they go to the server at once in a new Authenticate,
+// which servers take as the client's whole list; still signing in, they follow when it is done.
+int  mumble_set_tokens(mumble_client_t *c, const char *const *tokens, int n);
 
 // Asks to move; the server confirms with MUMBLE_EVT_SELF_CHANNEL or refuses
 // with MUMBLE_EVT_PERMISSION_DENIED. Not in the new channel until confirmed.

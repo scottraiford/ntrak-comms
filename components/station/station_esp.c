@@ -420,6 +420,7 @@ static station_ops_t ops = {
     .now_ms = now_ms, .wifi_connect = op_wifi_connect, .wifi_scan = op_wifi_scan,
     .server_connect = station_bridge_server_connect, .server_disconnect = station_bridge_server_disconnect,
     .server_join = station_bridge_server_join, .resolve_channels = station_bridge_resolve_channels,
+        .server_tokens = station_bridge_server_tokens,
     .mic_enable = op_mic_enable, .set_bitrate = op_set_bitrate, .config_save = op_config_save, .publish = op_publish,
     .alloc = psram_zalloc,
     .update_mode = op_update_mode, .ota_serve = op_ota_serve, .app_healthy = op_app_healthy,

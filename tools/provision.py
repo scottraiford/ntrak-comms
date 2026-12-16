@@ -23,6 +23,14 @@ def s(maxlen):
     return lambda v: v if len(v.encode()) <= maxlen else sys.exit(f"'{v}' longer than {maxlen} bytes")
 def n(lo, hi):
     return lambda v: str(int(v)) if lo <= int(v) <= hi else sys.exit(f"{v} not in {lo}..{hi}")
+def tokens(v):
+    # Access tokens: codes for the server's locked channels, comma-separated in the cell (quote it).
+    codes = [c.strip() for c in v.split(",") if c.strip()]
+    if len(codes) > 16: sys.exit(f"access_tokens: {len(codes)} codes, at most 16")
+    for c in codes:
+        if len(c.encode()) > 31: sys.exit(f"access token '{c}' longer than 31 bytes")
+        if '"' in c: sys.exit(f"access token '{c}' has a double quote")
+    return ",".join(dict.fromkeys(codes))
 def fp(v):
     if v and (len(v) != 64 or any(c not in "0123456789abcdefABCDEF" for c in v)): sys.exit("cert_fp must be 64 hex chars or empty")
     return v.lower()
@@ -34,6 +42,7 @@ FIELDS = {
     "host":        ("station", "host",        "string", s(63)),
     "port":        ("station", "port",        "u16",    n(1, 65535)),
     "cert_fp":     ("station", "cert_fp",     "string", fp),
+    "access_tokens": ("station", "tokens",    "string", tokens),
     "bitrate":     ("audio",   "bitrate",     "u32",    n(6000, 128000)),
     "initial_volume": ("audio", "init_vol",   "u8",     n(0, 100)),
     "ptt_mode":    ("audio",   "ptt_mode",    "u8",     lambda v: {"latching": "0", "momentary": "1"}.get(v.lower(), n(0, 1)(v))),   # 0 latching, 1 momentary

@@ -244,6 +244,38 @@ int main(void)
     CHECK(mumble_client_poll(c, 0) == MUMBLE_OK && mumble_client_state(c) == MUMBLE_READY);
     CHECK(mumble_client_channel(c) == -1);                     // never saw our own UserState
 
+    // ---- access tokens: a change while connected goes out at once, as a tokens-only Authenticate ----
+    while (pop_out(&type, payload, sizeof payload) >= 0) {}
+    static const char *const toks[] = { "yard", "", "east" };    // an empty one is skipped
+    CHECK(mumble_set_tokens(c, toks, 3) == MUMBLE_OK);
+    n = pop_out(&type, payload, sizeof payload); CHECK(n > 0 && type == MT_AUTHENTICATE);
+    pb_r_init(&r, payload, n);
+    CHECK(pb_r_next(&r, &f) && f.field == 3 && f.len == 4 && !memcmp(f.data, "yard", 4));
+    CHECK(pb_r_next(&r, &f) && f.field == 3 && f.len == 4 && !memcmp(f.data, "east", 4));
+    CHECK(!pb_r_next(&r, &f));                                 // no username, no opus: only the list
+    CHECK(mumble_set_tokens(c, NULL, 0) == MUMBLE_OK);         // cleared: an empty Authenticate says so
+    CHECK(pop_out(&type, payload, sizeof payload) == 0 && type == MT_AUTHENTICATE);
+    // the next connection signs in with the current list; a change while signing in follows ServerSync
+    mumble_client_disconnect(c);
+    CHECK(mumble_set_tokens(c, toks, 1) == MUMBLE_OK);
+    CHECK(pop_out(&type, payload, sizeof payload) < 0);        // not connected: kept, nothing sent
+    mem.in_len = mem.in_pos = 0;
+    CHECK(mumble_client_connect(c) == MUMBLE_OK);
+    n = pop_out(&type, payload, sizeof payload); CHECK(type == MT_VERSION);
+    n = pop_out(&type, payload, sizeof payload); CHECK(n > 0 && type == MT_AUTHENTICATE);
+    pb_r_init(&r, payload, n);
+    CHECK(pb_r_next(&r, &f) && f.field == 1);
+    CHECK(pb_r_next(&r, &f) && f.field == 3 && f.len == 4 && !memcmp(f.data, "yard", 4));
+    CHECK(pb_r_next(&r, &f) && f.field == 5);
+    CHECK(mumble_set_tokens(c, toks + 2, 1) == MUMBLE_OK);     // "east", while AUTHENTICATING
+    CHECK(pop_out(&type, payload, sizeof payload) < 0);
+    pb_w_init(&w, pb, sizeof pb); pb_w_varint(&w, 1, 9); MSG(MT_SERVERSYNC);
+    CHECK(mumble_client_poll(c, 0) == MUMBLE_OK && mumble_client_state(c) == MUMBLE_READY);
+    n = pop_out(&type, payload, sizeof payload); CHECK(n > 0 && type == MT_AUTHENTICATE);
+    pb_r_init(&r, payload, n);
+    CHECK(pb_r_next(&r, &f) && f.field == 3 && f.len == 4 && !memcmp(f.data, "east", 4));
+    CHECK(!pb_r_next(&r, &f));
+
     // ---- pinning ----
     mumble_client_destroy(c);
     mumble_transport_t tr2 = tr; tr2.peer_cert_sha256 = pinned_fp_fn;

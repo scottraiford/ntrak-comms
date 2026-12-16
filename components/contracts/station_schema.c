@@ -23,6 +23,7 @@ static const station_schema_t schema[] = {
     { STATION_FIELD_HOST,           "host",      "Server",       "audio",    STATION_KIND_TEXT,     false, 0, 0,          63, "Empty: the station finds the server on the network", NULL, 0, NULL },
     { STATION_FIELD_PORT,           "port",      "Port",         "audio",    STATION_KIND_NUMBER,   false, 1, 65535,      0, "Mumble's default is 64738", NULL, 0, NULL },
     { STATION_FIELD_CERT_FP,        "cert_fp",   "Certificate",  "audio",    STATION_KIND_TEXT,     false, 0, 0,          64, "The server's certificate fingerprint (SHA-256), as its page shows it; picking a server on the touch screen fills it in. Empty accepts any", NULL, 0, NULL },
+    { STATION_FIELD_ACCESS_TOKENS,  "access_tokens", "Access tokens", "audio", STATION_KIND_TOKENS, false, 0, 0, STATION_TOKENS_LIST - 1, "Codes for the server's locked channels: up to 16, each up to 31 characters, no commas", NULL, 0, NULL },
     { STATION_FIELD_BITRATE,        "bitrate",   "Bitrate",      "audio",    STATION_KIND_NUMBER,   false, 6000, 128000,  0, "bits per second; the server's limit caps it", NULL, 0, NULL },
     { STATION_FIELD_INITIAL_VOLUME, "initial_volume", "Initial volume", "audio", STATION_KIND_NUMBER, false, 0, 100, 0, "The earpiece volume at each boot; the PTT screen's drag changes it until the next", NULL, 0, NULL },
     { STATION_FIELD_SIDETONE,       "sidetone_db", "Sidetone",     "audio",    STATION_KIND_DB,       false, -60, 0,        0, "Your own voice in the earpiece while transmitting; -60 is off", NULL, 0, NULL },

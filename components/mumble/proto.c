@@ -16,12 +16,13 @@ size_t proto_encode_version(uint8_t *buf, size_t cap, uint32_t version,
 }
 
 size_t proto_encode_authenticate(uint8_t *buf, size_t cap, const char *username,
-                                 const char *password, bool opus)
+                                 const char *password, const char tokens[][MUMBLE_TOKEN_MAX], int n_tokens, bool opus)
 {
     pb_writer_t w; pb_w_init(&w, buf, cap);
-    pb_w_string(&w, 1, username);
-    if (password && password[0]) pb_w_string(&w, 2, password);
-    pb_w_bool(&w, 5, opus);
+    if (username) pb_w_string(&w, 1, username);
+    if (username && password && password[0]) pb_w_string(&w, 2, password);
+    for (int i = 0; i < n_tokens; i++) pb_w_string(&w, 3, tokens[i]);
+    if (username) pb_w_bool(&w, 5, opus);
     return finish(&w);
 }
 

@@ -44,6 +44,8 @@ static station_server_t server(const char *name, const char *host, uint16_t port
 static void m_srv_disconnect(void *c) { (void)c; n_srv_disconnect++; }
 static void m_join(void *c, const char *ch) { (void)c; n_join++; strncpy(last_join, ch, 31); }
 static void m_resolve(void *c, const station_config_t *cfg) { (void)c; (void)cfg; n_resolve++; }
+static int n_tokens; static char last_tokens[STATION_TOKENS_LIST];
+static void m_tokens(void *c, const char *list) { (void)c; n_tokens++; snprintf(last_tokens, sizeof last_tokens, "%s", list); }
 static void m_mic(void *c, bool on) { (void)c; mic_state = on; n_mic_calls++; }
 static uint32_t last_bitrate; static int n_bitrate;
 static void m_bitrate(void *c, uint32_t b) { (void)c; last_bitrate = b; n_bitrate++; }
@@ -65,11 +67,11 @@ static void m_publish(void *c, const station_evt_t *ev, const station_snapshot_t
 }
 static int count(station_evt_kind_t k) { int n = 0; for (int i = 0; i < ev_n; i++) if (evs[i].kind == k) n++; return n; }
 static const station_evt_t *last(station_evt_kind_t k) { for (int i = ev_n - 1; i >= 0; i--) if (evs[i].kind == k) return &evs[i]; return NULL; }
-static void reset_log(void) { ev_n = 0; n_discover = n_list_scanning = 0; n_bitrate = 0; last_bitrate = 0; n_wifi_connect = n_scan = n_srv_connect = n_srv_disconnect = n_join = n_resolve = n_save = n_mic_calls = n_update_mode = n_ota_serve = n_healthy = 0; mic_state = false; }
+static void reset_log(void) { ev_n = 0; n_discover = n_list_scanning = 0; n_bitrate = 0; last_bitrate = 0; n_wifi_connect = n_scan = n_srv_connect = n_srv_disconnect = n_join = n_resolve = n_save = n_mic_calls = n_update_mode = n_ota_serve = n_healthy = n_tokens = 0; mic_state = false; }
 
 static const station_ops_t ops = {
     .now_ms = now_ms, .wifi_connect = m_wifi_connect, .wifi_scan = m_scan, .server_connect = m_srv_connect,
-    .server_disconnect = m_srv_disconnect, .server_join = m_join, .resolve_channels = m_resolve,
+    .server_disconnect = m_srv_disconnect, .server_join = m_join, .resolve_channels = m_resolve, .server_tokens = m_tokens,
     .mic_enable = m_mic, .set_bitrate = m_bitrate, .config_save = m_save, .publish = m_publish,
     .update_mode = m_update_mode, .ota_serve = m_ota_serve, .app_healthy = m_healthy, .set_volume = m_volume,
     .server_discover = m_discover,
@@ -403,18 +405,64 @@ int main(void)
             for (size_t k = 0; k < ng; k++) if (!strcmp(g[k].id, sc[i].group)) known = true;
             CHECK(known);
             station_config_t cfg = { 0 };
-            char out[96];
+            char out[STATION_STR_MAX];
             int idx = sc[i].per_button ? STATION_BUTTONS - 1 : 0;
             if (station_kind_numeric(sc[i].kind)) {
                 CHECK(station_config_set_field(&cfg, sc[i].field, idx, NULL, sc[i].max));
                 CHECK(station_config_get_field(&cfg, sc[i].field, idx, out, sizeof out) && atoi(out) == sc[i].max);
+            } else if (sc[i].kind == STATION_KIND_TOKENS) {         // the longest list: 16 codes of 31 bytes
+                char v[STATION_STR_MAX] = "";
+                for (int k = 0; k < STATION_TOKENS_MAX; k++) {
+                    size_t l = strlen(v);
+                    if (k) v[l++] = ',';
+                    memset(v + l, 'a' + k, STATION_TOKEN_LEN); v[l + STATION_TOKEN_LEN] = 0;
+                }
+                CHECK(strlen(v) == sc[i].max_len);
+                CHECK(station_config_set_field(&cfg, sc[i].field, idx, v, 0));
+                CHECK(station_config_get_field(&cfg, sc[i].field, idx, out, sizeof out) && !strcmp(out, v));
             } else {
                 CHECK(sc[i].max_len > 0 && sc[i].max_len < sizeof out);
-                char v[96]; memset(v, 'x', sc[i].max_len); v[sc[i].max_len] = 0;
+                char v[STATION_STR_MAX]; memset(v, 'x', sc[i].max_len); v[sc[i].max_len] = 0;
                 CHECK(station_config_set_field(&cfg, sc[i].field, idx, v, 0));
                 CHECK(station_config_get_field(&cfg, sc[i].field, idx, out, sizeof out) && !strcmp(out, v));   // max_len fits the struct
             }
         }
+    }
+
+    // ---- access tokens: one comma-joined list, kept tidy ----
+    {
+        char l[STATION_TOKENS_LIST], t[STATION_TOKEN_LEN + 1];
+        station_tokens_normalize(l, sizeof l, "  yard , east end,,yard, 0123456789012345678901234567890123 ,b");
+        CHECK(!strcmp(l, "yard,east end,b"));                        // trimmed; empty, repeated and over-long dropped
+        CHECK(station_tokens_count(l) == 3 && station_tokens_count("") == 0);
+        CHECK(station_tokens_get(l, 1, t, sizeof t) && !strcmp(t, "east end") && !station_tokens_get(l, 3, t, sizeof t));
+        station_tokens_normalize(l, sizeof l, "1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17");
+        CHECK(!strcmp(l, "1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16"));   // the server keeps sixteen
+        CHECK(!station_tokens_add(l, sizeof l, "x"));                 // full
+        CHECK(station_tokens_remove(l, sizeof l, 0) && !strcmp(l, "2,3,4,5,6,7,8,9,10,11,12,13,14,15,16") && !station_tokens_remove(l, sizeof l, 15));
+        CHECK(station_tokens_add(l, sizeof l, " yard ") && !strcmp(l, "2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,yard"));
+        l[0] = 0;
+        CHECK(!station_tokens_add(l, sizeof l, "a,b") && !station_tokens_add(l, sizeof l, "  ") && l[0] == 0);
+        CHECK(station_tokens_add(l, sizeof l, "yard") && !station_tokens_add(l, sizeof l, "yard"));   // once each
+        CHECK(!station_tokens_add(l, sizeof l, "0123456789012345678901234567890123"));
+        CHECK(station_tokens_remove(l, sizeof l, 0) && l[0] == 0);
+
+        // a change while connected goes to the server as it is, without reconnecting
+        station_core_t *ts = ready_station();
+        reset_log();
+        station_cmd_t f = { .kind = STATION_CMD_SET_FIELD, .field = STATION_FIELD_ACCESS_TOKENS };
+        strcpy(f.str, " yard, east ");
+        station_core_command(ts, &f);
+        cmd(ts, STATION_CMD_SAVE_CONFIG, 0);
+        CHECK(n_tokens == 1 && !strcmp(last_tokens, "yard,east"));
+        CHECK(n_srv_disconnect == 0 && n_srv_connect == 0 && station_core_snapshot(ts)->state == STATION_STATE_READY);
+        cmd(ts, STATION_CMD_SAVE_CONFIG, 0);
+        CHECK(n_tokens == 1);                                        // unchanged: not sent again
+        // and the next connection signs in with them
+        station_core_on_server_lost(ts, -2, NULL);
+        clock_ms += STATION_BACKOFF_MAX_MS; station_core_tick(ts);
+        CHECK(n_srv_connect == 1 && !strcmp(last_cfg.access_tokens, "yard,east"));
+        station_core_destroy(ts);
     }
 
     // ---- latching PTT (the default): first tap joins, next tap transmits, next stops ----

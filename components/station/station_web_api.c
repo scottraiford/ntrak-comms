@@ -16,6 +16,7 @@ static const char *kind_name(station_kind_t k)
     case STATION_KIND_CHANNEL: return "channel"; case STATION_KIND_PALETTE: return "palette";
     case STATION_KIND_DB: return "db";
     case STATION_KIND_CHOICE: return "choice";   case STATION_KIND_SLIDER: return "slider";
+    case STATION_KIND_TOKENS: return "tokens";
     }
     return "text";
 }
@@ -81,7 +82,7 @@ char *station_web_schema_json(void)
 
 static cJSON *config_value(const station_config_t *cfg, const station_schema_t *f, int index)
 {
-    char v[96];
+    char v[STATION_STR_MAX];
     station_config_get_field(cfg, f->field, index, v, sizeof v);
     return kind_is_number(f->kind) ? cJSON_CreateNumber(atoi(v)) : cJSON_CreateString(v);
 }

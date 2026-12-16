@@ -33,6 +33,7 @@ bool station_config_set_field(station_config_t *c, int field, int index, const c
     case STATION_FIELD_GATE_ATTACK:    c->gate_attack_ms = (uint16_t)(arg < 1 ? 1 : arg > 50 ? 50 : arg); return true;
     case STATION_FIELD_GATE_HOLD:      c->gate_hold_ms = (uint16_t)(arg < 0 ? 0 : arg > 2000 ? 2000 : arg); return true;
     case STATION_FIELD_GATE_RELEASE:   c->gate_release_ms = (uint16_t)(arg < 10 ? 10 : arg > 2000 ? 2000 : arg); return true;
+    case STATION_FIELD_ACCESS_TOKENS:  station_tokens_normalize(c->access_tokens, sizeof c->access_tokens, str ? str : ""); return true;
     case STATION_FIELD_COUNT:          break;
     }
     return false;
@@ -67,8 +68,101 @@ bool station_config_get_field(const station_config_t *c, int field, int index, c
     case STATION_FIELD_GATE_ATTACK:    snprintf(out, cap, "%u", c->gate_attack_ms); return true;
     case STATION_FIELD_GATE_HOLD:      snprintf(out, cap, "%u", c->gate_hold_ms); return true;
     case STATION_FIELD_GATE_RELEASE:   snprintf(out, cap, "%u", c->gate_release_ms); return true;
+    case STATION_FIELD_ACCESS_TOKENS:  snprintf(out, cap, "%s", c->access_tokens); return true;
     case STATION_FIELD_COUNT:          break;
     }
     if (cap) out[0] = 0;
     return false;
+}
+
+// ---------------------------------------------------------------- access tokens
+
+// The entry starting at p, trimmed: its start and length; returns where the next one starts, or NULL.
+static const char *entry(const char *p, const char **start, size_t *len)
+{
+    const char *end = strchr(p, ',');
+    const char *e = end ? end : p + strlen(p);
+    while (p < e && (*p == ' ' || *p == '\t')) p++;
+    while (e > p && (e[-1] == ' ' || e[-1] == '\t')) e--;
+    *start = p;
+    *len = (size_t)(e - p);
+    return end ? end + 1 : NULL;
+}
+
+static bool has(const char *list, const char *s, size_t len)
+{
+    for (const char *p = list; p && *p; ) {
+        const char *st; size_t l;
+        p = entry(p, &st, &l);
+        if (l == len && !memcmp(st, s, len)) return true;
+    }
+    return false;
+}
+
+void station_tokens_normalize(char *dst, size_t cap, const char *src)
+{
+    char out[STATION_TOKENS_LIST] = "";
+    size_t n = 0;
+    int count = 0;
+    for (const char *p = src ? src : ""; p && *p && count < STATION_TOKENS_MAX; ) {
+        const char *st; size_t l;
+        p = entry(p, &st, &l);
+        if (l == 0 || l > STATION_TOKEN_LEN || has(out, st, l)) continue;
+        if (n + (n ? 1 : 0) + l >= sizeof out) break;
+        if (n) out[n++] = ',';
+        memcpy(out + n, st, l);
+        out[n += l] = 0;
+        count++;
+    }
+    put(dst, cap, out);
+}
+
+int station_tokens_count(const char *list)
+{
+    int n = 0;
+    for (const char *p = list; p && *p; n++) { const char *st; size_t l; p = entry(p, &st, &l); }
+    return n;
+}
+
+bool station_tokens_get(const char *list, int i, char *out, size_t cap)
+{
+    int k = 0;
+    for (const char *p = list; p && *p; k++) {
+        const char *st; size_t l;
+        p = entry(p, &st, &l);
+        if (k == i) { snprintf(out, cap, "%.*s", (int)l, st); return true; }
+    }
+    if (cap) out[0] = 0;
+    return false;
+}
+
+bool station_tokens_add(char *list, size_t cap, const char *token)
+{
+    const char *st; size_t l;
+    if (!token || strchr(token, ',')) return false;
+    entry(token, &st, &l);
+    if (l == 0 || l > STATION_TOKEN_LEN || has(list, st, l) || station_tokens_count(list) >= STATION_TOKENS_MAX) return false;
+    size_t n = strlen(list);
+    if (n + (n ? 1 : 0) + l >= cap) return false;
+    snprintf(list + n, cap - n, "%s%.*s", n ? "," : "", (int)l, st);
+    return true;
+}
+
+bool station_tokens_remove(char *list, size_t cap, int i)
+{
+    char out[STATION_TOKENS_LIST] = "";
+    size_t n = 0;
+    int k = 0;
+    bool found = false;
+    for (const char *p = list; p && *p; k++) {
+        const char *st; size_t l;
+        p = entry(p, &st, &l);
+        if (k == i) { found = true; continue; }
+        if (n + (n ? 1 : 0) + l >= sizeof out) break;
+        if (n) out[n++] = ',';
+        memcpy(out + n, st, l);
+        out[n += l] = 0;
+    }
+    if (found) put(list, cap, out);
+    return found;
 }
